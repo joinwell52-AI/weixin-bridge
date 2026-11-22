@@ -1,0 +1,160 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+
+const root = process.env.WX_TEST_PACKAGE_ROOT ? resolve(process.env.WX_TEST_PACKAGE_ROOT) :
+  fileURLToPath(new URL('../', import.meta.url));
+const load = path => import(pathToFileURL(join(root, path)));
+const { openChannel } = await load('core/channel.mjs');
+const { createChannelServer, createChannelClient } = await load('core/http.mjs');
+const { createILinkTransport } = await load('core/ilink.mjs');
+const secrets = Array.from({ length: 2 }, () => randomBytes(32).toString('base64url'));
+const origin = 'https://example.org';
+const training = { id: 'training-app', secret: secrets[0], accounts: ['training'], origins: [origin], allowProactive: true };
+const second = { id: 'other-app', secret: secrets[1], accounts: ['other'], origins: [], allowProactive: false };
+const grants = new Map([[training.id, training], [second.id, second]]);
+const message = (id, peer = 'person-a') => ({ id, peer, text: '我周几上课？', token: 'opaque-' + id, time: 1 });
+
+test('A1 独立培训应用进程通过标准 MCP 收信、回复、发送自备链接并查询两份回执', { timeout: 15000 }, async t => {
+  const channel = openChannel(':memory:');
+  channel.bind('training', 'bot-a', 'person-a');
+  channel.commitBatch('training', '', 'wx-cursor-1', [message('1')]);
+  const server = createChannelServer(channel, grants);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const sent = [];
+  let draining = false;
+  const timer = setInterval(async () => {
+    if (draining) return;
+    draining = true;
+    try {
+      await channel.drain('training', { send: async item => { sent.push(item); return 'accepted'; } }, grants);
+    } finally { draining = false; }
+  }, 30);
+  t.after(async () => {
+    clearInterval(timer);
+    await new Promise(done => server.close(done));
+    channel.close();
+  });
+  const port = server.address().port;
+  const child = spawn(process.execPath, [join(root, 'examples/training-app.mjs')], {
+    windowsHide: true, env: { ...process.env, WX_MCP_PORT: String(port), WX_MCP_TOKEN: training.secret }
+  });
+  t.after(() => child.kill());
+  let output = '', errors = '';
+  child.stdout.setEncoding('utf8').on('data', data => { output += data; });
+  child.stderr.setEncoding('utf8').on('data', data => { errors += data; });
+  assert.equal((await once(child, 'close'))[0], 0, errors);
+  const receipts = output.split(/\r?\n/).filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+  assert.deepEqual(receipts.map(({ type, state }) => ({ type, state })), [
+    { type: 'text', state: 'accepted' }, { type: 'link', state: 'accepted' }
+  ]);
+  assert.equal(new Set(receipts.map(receipt => receipt.delivery_id)).size, 2);
+  assert.deepEqual(sent.map(({ peer, token, body }) => [peer, token, body]), [
+    ['person-a', 'opaque-1', '你的培训安排在周二上午。'],
+    ['person-a', 'opaque-1', '查看培训示例页\nhttps://example.org/']
+  ]);
+  const call = createChannelClient({ port, secret: training.secret });
+  assert.deepEqual((await call('weixin_read_events', { account_id: 'training' })).events, []);
+  await assert.rejects(createChannelClient({ port, secret: second.secret })('weixin_read_events', { account_id: 'training' }), /not_found/);
+});
+
+test('A2 游标事务、两个独立账号和订阅、重启续读、撤销和重绑定', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wx-core-'));
+  const file = join(directory, 'store.sqlite');
+  let channel = openChannel(file);
+  t.after(async () => { channel.close(); await rm(directory, { recursive: true, force: true }); });
+  const read = (host, account_id, options) => channel.invoke(host, 'weixin_read_events', { account_id, ...options });
+  channel.bind('training', 'bot-a', 'person-a');
+  channel.bind('other', 'bot-b', 'person-b');
+  assert.throws(() => channel.commitBatch('training', '', 'c1', [message('1'), message(undefined)]), /invalid_upstream_message/);
+  assert.equal(channel.account('training').cursor, '');
+  assert.equal(read(training, 'training').events.length, 0);
+  channel.commitBatch('training', '', 'c1', [message('1'), message('1'), message('2'), message('3', 'person-b')]);
+  channel.commitBatch('other', '', 'c2', [message('3', 'person-b')]);
+  assert.equal(read(second, 'other').events.length, 1);
+  assert.throws(() => read(second, 'training'), /not_found/);
+  const extra = { ...second, accounts: ['training'] };
+  const previous = read(training, 'training', { limit: 1 });
+  assert.throws(() => channel.invoke(training, 'weixin_ack_events', { account_id: 'training', cursor: previous.next_cursor + 1 }), /invalid_cursor/);
+  channel.invoke(training, 'weixin_ack_events', { account_id: 'training', cursor: previous.next_cursor });
+  channel.invoke(training, 'weixin_ack_events', { account_id: 'training', cursor: previous.next_cursor });
+  channel.close();
+  channel = openChannel(file);
+  assert.equal(channel.account('training').cursor, 'c1');
+  const next = read(training, 'training');
+  assert.equal(next.events.length, 1);
+  assert.notEqual(next.events[0].event_id, previous.events[0].event_id);
+  assert.equal(next.events[0].content.text, previous.events[0].content.text);
+  assert.equal(JSON.stringify(next).includes('opaque-'), false);
+  assert.equal(read(extra, 'training').events.length, 2);
+  channel.revoke('training');
+  assert.throws(() => read(training, 'training'), /not_bound/);
+  channel.bind('training', 'bot-a', 'person-a');
+  const old = previous.events[0];
+  assert.throws(() => channel.invoke(training, 'weixin_send_message', {
+    account_id: 'training', conversation_id: old.conversation_id, request_id: 'old', reply_to: old.event_id,
+    content: { type: 'text', text: 'hello' }
+  }), /not_found/);
+  assert.equal(read(training, 'training').events.length, 0);
+});
+
+test('A3 幂等投递、链接域检查、未知状态对账和会话主动发送条件', async t => {
+  const channel = openChannel(':memory:');
+  t.after(() => channel.close());
+  channel.bind('training', 'bot-a', 'person-a');
+  channel.commitBatch('training', '', 'c1', [message('1'), message('2')]);
+  const { events: [first] } = channel.invoke(training, 'weixin_read_events', { account_id: 'training' });
+  const send = (options = {}) => channel.invoke(training, 'weixin_send_message', {
+    account_id: 'training', conversation_id: first.conversation_id, request_id: 'stable',
+    reply_to: first.event_id, content: { type: 'text', text: 'hello' }, ...options
+  });
+  const status = id => channel.invoke(training, 'weixin_delivery_status', { account_id: 'training', delivery_id: id });
+  const prior = send();
+  assert.deepEqual(send(), prior);
+  assert.throws(() => send({ content: { type: 'text', text: 'changed' } }), /conflict/);
+  assert.throws(() => send({ request_id: 'link', content: { type: 'link', url: 'https://other.invalid/' } }), /origin_denied/);
+  assert.throws(() => send({ request_id: 'link', content: { type: 'text', text: 'https://other.invalid/' } }), /use_link_content/);
+  const proactive = send({ request_id: 'auto', reply_to: undefined });
+  const writes = [];
+  await channel.drain('training', { send: async item => { writes.push(item); throw new Error('response_lost'); } }, grants);
+  assert.deepEqual(writes.map(item => item.token), ['opaque-1', 'opaque-2']);
+  assert.equal(status(prior.delivery_id).state, 'unknown');
+  await channel.drain('training', {
+    send: async () => assert.fail('Do not resend an unverified delivery'),
+    lookup: async id => id === prior.delivery_id ? 'accepted' : undefined
+  }, grants);
+  assert.equal(status(prior.delivery_id).state, 'accepted');
+  assert.equal(status(proactive.delivery_id).state, 'unknown');
+  assert.equal(status(proactive.delivery_id).reconciliation, 'unverified');
+  assert.equal(send().delivery_id, prior.delivery_id);
+});
+
+test('iLink 回执按平台返回值分类并在请求中保留会话上下文和稳定 client_id', async () => {
+  const payloads = [];
+  const transport = createILinkTransport({ baseUrl: 'https://ilinkai.weixin.qq.com', userId: 'me', token: 'local' },
+    async (url, request) => {
+      const body = JSON.parse(request.body);
+      payloads.push(body);
+      if (url.pathname.endsWith('/getupdates')) return Response.json({
+        ret: 0, get_updates_buf: 'next', msgs: [{ message_type: 1, from_user_id: 'me',
+          message_id: 2, context_token: 'token', item_list: [{ type: 1, text_item: { text: '你好' } }] }]
+      });
+      return Response.json(payloads.length === 2 ? { ret: 0 } : { errcode: -14 });
+    });
+  const batch = await transport.read('original', new AbortController().signal);
+  assert.equal(batch.cursor, 'next');
+  assert.equal(batch.messages[0].id, '2');
+  assert.equal(payloads[0].get_updates_buf, 'original');
+  const message = { id: 'stable', peer: 'me', token: 'token', body: '你好' };
+  assert.equal(await transport.send(message), 'accepted');
+  assert.equal(await transport.send(message), 'expired');
+  assert.equal(payloads[1].msg.client_id, 'stable');
+  assert.equal(payloads[1].msg.context_token, 'token');
+});

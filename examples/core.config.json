@@ -1,0 +1,11 @@
+{
+  "hosts": [
+    {
+      "id": "training-app",
+      "tokenEnv": "WX_TRAINING_TOKEN",
+      "accounts": ["training"],
+      "origins": ["https://example.org"],
+      "allowProactive": false
+    }
+  ]
+}

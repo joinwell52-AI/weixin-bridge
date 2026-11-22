@@ -1,0 +1,36 @@
+{
+  "name": "weixin-bridge-mcp",
+  "version": "0.1.0",
+  "description": "微信桥 · Weixin Bridge MCP",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "codeflowmu-weixin-mcp": "weixin-mcp/server.mjs",
+    "codeflowmu-weixin-service": "weixin-mcp/service.mjs",
+    "weixin-bridge-mcp": "core/server.mjs",
+    "weixin-bridge-service": "core/service.mjs",
+    "weixin-bridge-training-app": "examples/training-app.mjs",
+    "weixin-bridge-codeflowmu": "adapters/codeflowmu/service.mjs"
+  },
+  "files": [
+    "weixin-mcp/*.mjs",
+    "!weixin-mcp/*.test.mjs",
+    "README.md",
+    "docs",
+    "examples",
+    "core/*.mjs",
+    "!core/*.test.mjs",
+    "adapters/codeflowmu/*.mjs",
+    "!adapters/codeflowmu/*.test.mjs"
+  ],
+  "scripts": {
+    "test": "node --test core/*.test.mjs adapters/codeflowmu/*.test.mjs weixin-mcp/*.test.mjs page-demo/service.test.mjs page-preview/preview.test.mjs weixin-probe/probe.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "@wechatbot/wechatbot": "2.2.0",
+    "qrcode-terminal": "0.12.0"
+  }
+}

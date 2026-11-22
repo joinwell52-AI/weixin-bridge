@@ -1,0 +1,11 @@
+{
+  "name": "codeflowmu-weixin-connection-probe",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@wechatbot/wechatbot": "2.2.0",
+    "qrcode-terminal": "0.12.0"
+  }
+}

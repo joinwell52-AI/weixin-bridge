@@ -1,0 +1,67 @@
+import { randomBytes } from 'node:crypto';
+
+const version = '2.2.0';
+export class SessionExpired extends Error {}
+
+export function createILinkTransport(credentials, request = fetch) {
+  const base = new URL(credentials.baseUrl);
+  if (base.protocol !== 'https:' || !/(^|\.)weixin\.qq\.com$/i.test(base.hostname) ||
+      base.username || base.password || base.port) throw new Error('invalid_ilink_endpoint');
+  async function post(path, data, signal, timeout) {
+    const headers = {
+      'content-type': 'application/json', AuthorizationType: 'ilink_bot_token',
+      Authorization: 'Bearer ' + credentials.token, 'iLink-App-Id': 'bot',
+      'iLink-App-ClientVersion': String(0x020200),
+      'X-WECHAT-UIN': Buffer.from(String(randomBytes(4).readUInt32BE())).toString('base64')
+    };
+    const response = await request(new URL('/ilink/bot/' + path, base), {
+      method: 'POST', redirect: 'error', headers,
+      body: JSON.stringify({ ...data, base_info: { channel_version: version, bot_agent: 'WeixinBridge/0.1.0' } }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+    });
+    if (!response.ok) { await response.body?.cancel(); throw new Error('ilink_http_error'); }
+    const result = await response.json();
+    if (result.errcode === -14 || result.ret === -14) throw new SessionExpired();
+    return result;
+  }
+  return {
+    async read(cursor, signal) {
+      const response = await post('getupdates', { get_updates_buf: cursor }, signal, 45_000);
+      if ((response.ret ?? 0) !== 0 || (response.errcode ?? 0) !== 0 ||
+          (response.msgs !== undefined && !Array.isArray(response.msgs)) ||
+          (response.get_updates_buf !== undefined && typeof response.get_updates_buf !== 'string')) {
+        throw new Error('invalid_ilink_batch');
+      }
+      const messages = [];
+      for (const wire of response.msgs ?? []) {
+        if (wire?.message_type !== 1 || wire.group_id || wire.from_user_id !== credentials.userId ||
+            !Array.isArray(wire.item_list)) continue;
+        const body = wire.item_list.filter(item => item?.type === 1 && typeof item.text_item?.text === 'string')
+          .map(item => item.text_item.text).join('\n');
+        if (!body.trim()) continue;
+        const stable = Number.isSafeInteger(wire.message_id) && wire.message_id > 0 ? String(wire.message_id) :
+          typeof wire.client_id === 'string' && wire.client_id ? 'client:' + wire.client_id :
+            Number.isSafeInteger(wire.seq) && wire.seq > 0 ? 'seq:' + wire.seq : undefined;
+        messages.push({
+          id: stable, peer: wire.from_user_id, text: body, token: wire.context_token ?? '',
+          time: Number.isSafeInteger(wire.create_time_ms) && wire.create_time_ms >= 0 ? wire.create_time_ms : 0
+        });
+      }
+      return { cursor: response.get_updates_buf ?? '', messages };
+    },
+    async send({ id, peer, token, body }, signal = new AbortController().signal) {
+      try {
+        const result = await post('sendmessage', {
+          msg: { from_user_id: '', to_user_id: peer, client_id: id, message_type: 2, message_state: 2,
+            context_token: token, item_list: [{ type: 1, text_item: { text: body } }] }
+        }, signal, 10_000);
+        if ((typeof result.ret === 'number' && result.ret !== 0) ||
+            (typeof result.errcode === 'number' && result.errcode !== 0)) return 'failed';
+        return result.ret === 0 ? 'accepted' : 'unknown';
+      } catch (error) {
+        if (error instanceof SessionExpired) return 'expired';
+        throw error;
+      }
+    }
+  };
+}

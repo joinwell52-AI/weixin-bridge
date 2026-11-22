@@ -1,0 +1,14 @@
+{
+  "principal": "employee-001",
+  "workspace": "pilot",
+  "task": "delivery-draft",
+  "facts": {},
+  "tables": {},
+  "fields": {
+    "vehicle": {"label":"车牌号码","type":"text","required":true},
+    "handover_time": {"label":"预计交车时间","type":"text","required":true}
+  },
+  "actions": {
+    "create_delivery_task": {"kind":"submit_task_draft","label":"确认发起交车任务"}
+  }
+}

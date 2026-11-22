@@ -1,0 +1,8 @@
+node_modules/
+*.tgz
+*.zip
+*.sqlite*
+wx-data/
+.env
+*.local.json
+/development-package-v2/

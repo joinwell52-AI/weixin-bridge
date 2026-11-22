@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; connect-src 'none'; object-src 'none'">
+<title>按需工作页面 · CodeFlowMu</title>
+<style>
+:root{color-scheme:light;--navy:#162d39;--ink:#20383c;--muted:#506568;--line:#cbd8d2;--teal:#006957;--paper:#fff;--bg:#edf3ef;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);line-height:1.6}header{background:var(--navy);color:white;padding:.85rem max(1rem,calc((100vw - 74rem)/2));display:flex;gap:1rem;align-items:center;justify-content:space-between}header strong{font-size:1.12rem;letter-spacing:.02em}header span{color:#d7ebe2;font-size:.86rem}main{max-width:74rem;margin:auto;padding:2rem 1.2rem;display:grid;grid-template-columns:15.5rem minmax(0,1fr);gap:2rem;align-items:start}aside{position:sticky;top:1rem}h1,h2,h3,p{margin:0 0 .55rem}h2{font-size:1rem}h1{font-size:clamp(1.45rem,3vw,2.25rem);line-height:1.28;font-weight:700}nav{display:grid;gap:.55rem;margin:.8rem 0 1.4rem}button,input,textarea,select{font:inherit}button{border:1px solid var(--line);background:white;color:var(--ink);border-radius:.5rem;padding:.5rem .8rem;cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #e49611;outline-offset:2px}nav button{padding:.75rem 1rem;text-align:left}nav button[aria-pressed=true]{background:#d6e9dd;border-color:#5c9f89;color:#004e40;font-weight:700}aside p,.subtle{font-size:.89rem;color:var(--muted)}article{padding:clamp(1rem,4vw,2.2rem);background:white;border:1px solid var(--line);border-radius:.85rem;box-shadow:0 5px 21px #142d3120;min-width:0}#purpose{color:#415d60;margin:.7rem 0 1.4rem}#blocks{display:grid;gap:1.1rem}.block{border-top:1px solid var(--line);padding-top:1rem;min-width:0}.block:first-child{border-top-width:0;padding-top:0}.summary{background:#e9f4ed;border-left:3px solid var(--teal);padding:.85rem 1rem;margin:0}.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.5rem;margin:.55rem 0 0}.facts div{padding:.7rem .8rem;background:#f1f5f2;border-radius:.45rem}.facts dt{color:var(--muted);font-size:.85rem}.facts dd{margin:0;font-weight:650;overflow-wrap:anywhere}.tablebox{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.91rem}th,td{padding:.55rem .6rem;border-bottom:1px solid #dce4df;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eff3ef;font-weight:600}label{display:block;font-weight:650;margin-bottom:.35rem}input,textarea,select{border:1px solid #aabbb5;color:var(--ink);background:white;border-radius:.45rem;max-width:100%;width:100%;padding:.55rem .65rem}textarea{resize:vertical}#actions{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin-top:1.3rem}.action{background:var(--teal);color:white;border-color:var(--teal)}.status{padding:.55rem .75rem;background:#fff5ce;color:#59450a;border-radius:.4rem;margin:.85rem 0 0}.status:empty{display:none}details{margin:1rem 0 0;background:white;border:1px solid var(--line);border-radius:.6rem;padding:.75rem 1rem}summary{cursor:pointer;font-weight:650}details textarea{margin:.5rem 0;font-family:ui-monospace,Consolas,monospace;font-size:.84rem;line-height:1.5}#editor-msg{color:#914315}#editor-msg:empty{display:none}.actions{display:flex;gap:.5rem;flex-wrap:wrap}@media(max-width:700px){main{grid-template-columns:1fr;gap:.8rem;padding:1rem .65rem}aside{position:static}aside nav{grid-template-columns:1fr 1fr;margin:.35rem 0 .6rem}aside h2{font-size:.9rem}aside p{font-size:.8rem}header{padding:.6rem .85rem}article{border-radius:.6rem}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style></head><body>
+<header><strong>CodeFlowMu · 按需工作页</strong><span>离线演示 · 模拟数据</span></header>
+<main><aside><h2>选择请求</h2><nav aria-label="示例请求"><button data-case="vehicle" aria-pressed="true">核查车辆资料</button><button data-case="period" aria-pressed="false">发起时段申请</button></nav><p>选一个请求查看生成的页面，也可以编辑下方声明，调整本次需要的资料、字段和操作。</p></aside>
+<div><article aria-labelledby="page-title"><h1 id="page-title"></h1><p id="purpose"></p><form id="work" novalidate><div id="blocks"></div><div id="actions"></div></form><p id="result" class="status" role="status"></p></article>
+<details><summary>查看或编辑页面声明</summary><label for="editor" class="subtle">可修改标题、文字和区块顺序。数据及操作引用限于当前模拟任务。</label><textarea id="editor" rows="11" spellcheck="false"></textarea><div class="actions"><button type="button" id="apply">重新生成页面</button><button type="button" id="reset">恢复本例声明</button></div><p id="editor-msg" role="status"></p></details></div></main>
+<script id="page-engine">
+'use strict';
+const pageEngine = (() => {
+  const actionKinds = new Set(['submit_task_draft','decide_approval','submit_response','ask_followup']);
+  function keys(value, required, optional = []) {
+    return value && typeof value === 'object' && !Array.isArray(value) &&
+      required.every(k => Object.hasOwn(value,k)) &&
+      Object.keys(value).every(k => required.includes(k) || optional.includes(k));
+  }
+  const plainText = /^(?=\s*\S)(?![\s\S]*(?:[<>\u0000-\u001F\u007F]|\/\/|javascript:|data:|file:|mailto:|www\.))[^\r\n]+$/iu;
+  const textOk = (s,max) => typeof s === 'string' && plainText.test(s) && Array.from(s).length <= max;
+  const reference = s => typeof s === 'string' && /^[A-Za-z0-9_一-鿿][A-Za-z0-9_.一-鿿-]{0,127}$/u.test(s);
+  function lookup(dict,key) {
+    if (!reference(key) || !Object.hasOwn(dict,key)) throw Error('当前任务没有提供这个引用。');
+    return dict[key];
+  }
+  function validate(spec, registry) {
+    if (!keys(spec,['title','purpose','blocks','actions']) || !textOk(spec.title,80) || !textOk(spec.purpose,300) ||
+      !Array.isArray(spec.blocks) || spec.blocks.length < 1 || spec.blocks.length > 16 ||
+      !Array.isArray(spec.actions) || spec.actions.length > 4) throw Error('标题、用途、区块或操作数量不符合声明格式。');
+    for (const b of spec.blocks) {
+      if (b?.kind === 'narrative' && keys(b,['kind','text']) && textOk(b.text,1000)) continue;
+      if (b?.kind === 'facts' && keys(b,['kind','source_ref']) && lookup(registry.sources,b.source_ref).kind === 'facts') continue;
+      if (b?.kind === 'input' && keys(b,['kind','field_ref']) && lookup(registry.fields,b.field_ref)) continue;
+      if (b?.kind === 'table' && keys(b,['kind','source_ref'],['columns'])) {
+        const source = lookup(registry.sources,b.source_ref);
+        const cols = b.columns === undefined ? Object.keys(source.columns || {}) : b.columns;
+        if (source.kind === 'table' && Array.isArray(cols) && cols.length >= 1 && cols.length <= 8 &&
+            new Set(cols).size === cols.length && cols.every(k => typeof k === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k) && Object.hasOwn(source.columns,k))) continue;
+      }
+      throw Error('区块格式、表格列或资料类型不匹配。');
+    }
+    for (const a of spec.actions) {
+      if (!keys(a,['kind','reference']) || !actionKinds.has(a.kind) || lookup(registry.actions,a.reference).kind !== a.kind)
+        throw Error('当前任务没有提供这个操作。');
+    }
+  }
+  function render(doc, spec, registry, onAction) {
+    validate(spec, registry);
+    const node = (tag,text,cls) => { const el = doc.createElement(tag); if (text !== undefined) el.textContent = String(text); if (cls) el.className = cls; return el; };
+    const blocks = doc.createDocumentFragment(), actions = doc.createDocumentFragment(), fields = [];
+    spec.blocks.forEach((b,i) => {
+      const section = node('section',undefined,'block');
+      if (b.kind === 'narrative') section.append(node('p',b.text,'summary'));
+      if (b.kind === 'facts') {
+        const src = registry.sources[b.source_ref]; section.append(node('h2',src.label));
+        const list = node('dl',undefined,'facts');
+        for (const [name,value] of src.values) { const pair = node('div'); pair.append(node('dt',name),node('dd',value)); list.append(pair); }
+        section.append(list);
+      }
+      if (b.kind === 'table') {
+        const src = registry.sources[b.source_ref], cols = b.columns || Object.keys(src.columns);
+        section.append(node('h2',src.label)); const box = node('div',undefined,'tablebox'), table = node('table');
+        const head = node('thead'), hr = node('tr'); for (const k of cols) {const th = node('th',src.columns[k]); th.scope = 'col'; hr.append(th);} head.append(hr);
+        const body = node('tbody'); for (const record of src.rows) { const row = node('tr'); for (const k of cols) row.append(node('td',record[k] ?? '')); body.append(row); }
+        table.append(head,body); box.append(table); section.append(box);
+      }
+      if (b.kind === 'input') {
+        const field = registry.fields[b.field_ref], id = 'answer-'+i;
+        const label = node('label',field.label + (field.required ? '（必填）' : '')); label.htmlFor = id;
+        const control = node(field.options ? 'select' : field.multiline ? 'textarea' : 'input');
+        if (field.options) {const opt = node('option','请选择'); opt.value=''; control.append(opt); for (const value of field.options){const opt=node('option',value);opt.value=value;control.append(opt);}}
+        else if (field.multiline) control.rows=2;
+        else control.type=field.type || 'text';
+        control.id=id;control.required=Boolean(field.required);section.append(label,control);fields.push({ref:b.field_ref,field,control});
+      }
+      blocks.append(section);
+    });
+    spec.actions.forEach(a => {
+      const action = registry.actions[a.reference], button=node('button',action.label,'action');button.type='button';
+      button.addEventListener('click',()=>onAction(a,action,fields));actions.append(button);
+    });
+    return {title:spec.title,purpose:spec.purpose,blocks,actions};
+  }
+  return {render,validate};
+})();
+</script>
+<script id="sample-data">
+'use strict';
+const cases = {
+  vehicle: {
+    specification:{
+      title:'核对待交付车辆的缺项',purpose:'三辆样例车辆将在周五交付。请根据归档摘录，选择需要优先补齐的资料。',
+      blocks:[{kind:'facts',source_ref:'handover'},{kind:'table',source_ref:'missing_records',columns:['vehicle','missing','evidence']},{kind:'input',field_ref:'priority'}],
+      actions:[{kind:'submit_response',reference:'save_priority'},{kind:'ask_followup',reference:'ask_owner'}]
+    },
+    registry:{
+      sources:{
+        handover:{kind:'facts',label:'交付清单',values:[['待交付','3 辆'],['缺项','2 项'],['资料版本','模拟清单 V2']]},
+        missing_records:{kind:'table',label:'缺项与证据',columns:{vehicle:'车辆代号',missing:'缺少资料',evidence:'模拟归档摘录'},rows:[
+          {vehicle:'演示车 A',missing:'交强险新保单',evidence:'交车单 A-02 仅登记旧保单'},
+          {vehicle:'演示车 B',missing:'行驶证副页',evidence:'附件目录 B-07 仅有正页'},
+          {vehicle:'演示车 C',missing:'已齐',evidence:'核对单 C-03 已勾选两项'}]}},
+      fields:{priority:{label:'优先处理',required:true,options:['先补新保单','先补行驶证副页','两项同时补齐']}},
+      actions:{save_priority:{kind:'submit_response',label:'预览答复',requires:['priority']},ask_owner:{kind:'ask_followup',label:'预览追问',preview:'请 PM 核实资料负责人及预计补件时间。'}}
+    }
+  },
+  period: {
+    specification:{
+      title:'申请午间验车时段',purpose:'为接车员预留验车位。选择一个可用时段并填写申请说明，核对后再交给负责人。',
+      blocks:[{kind:'narrative',text:'模拟派车记录中，周五午间有两个可选时段。每次申请占用一个车位。'},{kind:'input',field_ref:'time_slot'},{kind:'input',field_ref:'reason'}],
+      actions:[{kind:'submit_task_draft',reference:'confirm_slot'}]
+    },
+    registry:{
+      sources:{},fields:{time_slot:{label:'申请时段',required:true,options:['周五 12:00–12:30','周五 12:30–13:00']},reason:{label:'申请说明',required:true,multiline:true}},
+      actions:{confirm_slot:{kind:'submit_task_draft',label:'预览申请确认单',requires:['time_slot','reason']}}
+    }
+  }
+};
+</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let selected;
+function previewAction(_declaration,action,fields) {
+  const values=[];
+  for(const ref of action.requires || []) {
+    const f=fields.find(x=>x.ref===ref);
+    if(!f){$('result').textContent='此操作需要当前声明中未包含的字段，请补充字段后重新预览。';return;}
+    const value=f.control.value.trim();
+    if(!value){$('result').textContent='请填写“'+f.field.label+'”后预览。';f.control.focus();return;}
+    values.push(f.field.label+'：'+value);
+  }
+  $('result').textContent='本地预览 · '+(action.preview || values.join('；') || action.label)+'。仅显示核对内容，未提交到业务系统。';
+}
+function renderSpec(spec) {
+  const rendered = pageEngine.render(document,spec,cases[selected].registry,previewAction);
+  $('page-title').textContent=rendered.title;$('purpose').textContent=rendered.purpose;
+  $('blocks').replaceChildren(rendered.blocks);$('actions').replaceChildren(rendered.actions);
+  $('result').textContent='';
+}
+function loadCase() {
+  const hash=location.hash.slice(1);selected=Object.hasOwn(cases,hash)?hash:'vehicle';
+  document.querySelectorAll('[data-case]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.case===selected)));
+  const spec=cases[selected].specification;$('editor').value=JSON.stringify(spec,null,2);
+  $('editor-msg').textContent='';renderSpec(spec);
+}
+document.querySelectorAll('[data-case]').forEach(b=>b.addEventListener('click',()=>{if(location.hash!=='#'+b.dataset.case)location.hash=b.dataset.case;}));
+$('apply').addEventListener('click',()=>{try{const spec=JSON.parse($('editor').value);renderSpec(spec);$('editor-msg').textContent='已在本机重新生成。';}catch(e){$('editor-msg').textContent='保留上次生成的页面。'+(e instanceof SyntaxError?'请输入有效的 JSON。':e.message);}});
+$('reset').addEventListener('click',loadCase);
+$('work').addEventListener('submit',e=>e.preventDefault());
+window.addEventListener('hashchange',loadCase);loadCase();
+</script></body></html>

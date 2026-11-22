@@ -1,0 +1,11 @@
+{
+  "hosts": [
+    {
+      "id": "codeflowmu-pilot-employee-001",
+      "tokenEnv": "WX_CODEFLOWMU_TOKEN",
+      "accounts": ["delivery"],
+      "origins": ["https://pages.example.com"],
+      "allowProactive": false
+    }
+  ]
+}

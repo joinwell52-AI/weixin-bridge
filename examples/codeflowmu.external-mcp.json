@@ -1,0 +1,21 @@
+{
+  "schema": "codeflowmu.external-mcp/v1",
+  "replaceLegacyUse": false,
+  "servers": [
+    {
+      "id": "codeflowmu-weixin-mcp",
+      "version": "0.1.0",
+      "enabled": true,
+      "roles": ["PM"],
+      "server": {
+        "type": "stdio",
+        "command": "C:/Program Files/nodejs/node.exe",
+        "args": ["E:/wx-install/node_modules/weixin-bridge-mcp/weixin-mcp/server.mjs"],
+        "env": {
+          "CFM_WEIXIN_PORT": "8767",
+          "CFM_WEIXIN_CAPABILITY": "REPLACE-WITH-LOCAL-CAPABILITY"
+        }
+      }
+    }
+  ]
+}

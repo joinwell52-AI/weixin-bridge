@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "weixin-bridge": {
+      "command": "C:/Program Files/nodejs/node.exe",
+      "args": ["E:/wx-install/node_modules/weixin-bridge-mcp/core/server.mjs"],
+      "env": {
+        "WX_MCP_PORT": "8766",
+        "WX_MCP_TOKEN": "REPLACE-WITH-THIS-HOST-CAPABILITY"
+      }
+    }
+  }
+}

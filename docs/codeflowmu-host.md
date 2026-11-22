@@ -1,0 +1,51 @@
+# CodeFlowMu 可选适配器
+
+适配器以独立的宿主凭据订阅一个微信账号，把已授权的原会话映射到指定员工、实例及工作区。不同员工或实例使用独立订阅、端口和数据目录。重新扫码后，用通用 `weixin_channel_status` 核对新会话编号，复核员工身份后再更新配置。
+
+## 安装和启动
+
+1. 按[微信桥安装说明](../README.md)绑定 `delivery`。合并[核心授权示例](../examples/core.codeflowmu.config.json)的宿主项，配置独立的 `WX_CODEFLOWMU_TOKEN` 并启动核心服务。
+2. 在同一安装目录再安装即页候选包。复制[授权目录](../examples/instant-page.context.json)和[适配器配置](../examples/bridge.config.json)，填写实际员工、实例、工作区、会话编号和路径。
+
+```powershell
+npm install --ignore-scripts 'E:\instant-page-mcp\release\instant-page-mcp-0.4.1.tgz'
+$env:PAGE_MCP_PORT = '8765'
+$env:PAGE_MCP_CAPABILITY = '<从本机秘密配置取得>'
+$env:PAGE_MCP_CONTEXT_FILE = 'E:\wx-install\instant-page.context.json'
+$env:PAGE_MCP_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-Pages'
+$env:PAGE_MCP_LINK_TTL_SECONDS = '1800'
+.\node_modules\.bin\instant-page-mcp-service.cmd
+```
+
+认证网关可用同一个由 `createPageService` 创建的即页实例，同时提供本机能力接口与手机路由。通过即页的 `createAuthenticatedBrowserHandler` 绑定原员工、工作空间与任务范围，对读取和提交分别校验。页面路由为 `/p/:page_id` 和 `/p/:page_id/submit`，转发链接不会获得原权限。即页 0.4.1 每个授权目录由独立实例提供。交车草稿使用[页面规格](../examples/delivery-page.spec.json)和对应目录。
+
+3. 新终端继承即页端口、能力值以及 `WX_MCP_PORT`，设定适配器环境。
+
+```powershell
+$env:WX_MCP_TOKEN = $env:WX_CODEFLOWMU_TOKEN
+$env:CFM_WEIXIN_CONFIG = 'E:\wx-install\bridge.local.json'
+$env:CFM_WEIXIN_PORT = '8767'
+$env:CFM_WEIXIN_CAPABILITY = '<为兼容 MCP 单独生成的能力值>'
+$env:CFM_WEIXIN_HOST_CAPABILITY = '<与 CodeFlowMu 业务端点一致的能力值>'
+.\node_modules\.bin\weixin-bridge-codeflowmu.cmd
+```
+
+4. 在 CodeFlowMu 的 `.codeflowmu/runtime/external-mcp.json` 中合并[兼容 MCP 清单](../examples/codeflowmu.external-mcp.json)，替换角色、绝对路径和兼容能力值。
+
+## 旧工具兼容
+
+从 `weixin-mcp/server.mjs` 仍可发现旧版四个工具。原有回复和页面参数保持不变，旧状态查询仍按 `request_id`。通用入口 `core/server.mjs` 的状态查询按 `delivery_id`，需分别注册。旧服务命令 `codeflowmu-weixin-service` 仍可启动适配器，账号与游标由 `weixin-bridge-service` 管理。试点旧数据库及扫码数据和新版分别存放，使用新版流程重新绑定。
+
+## CodeFlowMu 业务接线
+
+将配置中的 `hostUrl` 指向安装分支的私有接入路由。这些路由需核对独立 Bearer 能力值和已登记的 `binding_id`、`account_id`、`conversation_id`、`principal`、`workspace`、`instance`。接入业务时保留各入口的正式权限和版本检查。[任务会话](https://github.com/joinwell52-AI/codeflowmu/blob/794123058b8db012ca0da189b43fdf0c5ec2ff04/codeflowmu-shell/src/v3-task-conversation-routes.ts) · [任务创建与审批](https://github.com/joinwell52-AI/codeflowmu/blob/794123058b8db012ca0da189b43fdf0c5ec2ff04/codeflowmu-shell/src/mobile/mobileRoutes.ts)
+
+| POST | 合同 |
+| --- | --- |
+| `turn` | 接收 `turn_id`、`event_id`、`text`、可选 `active_task_id`、`idempotency_key`。返回 `kind:"reply"` 加 `text`；或 `kind:"task"` 加 `task_id` 和可选 `text`、`reference`；或 `kind:"clarify"`；或 `kind:"page"` 加 `request_id`、`specification` 和适用的 `task_id`。 |
+| `reply` | 输入 `reference`、`request_id`。核对员工及任务权限后读取已落盘的公开回复，返回同一 `reference`、原 `turn_id`、`task_id`、`text`。 |
+| `authorize-page` | 输入 `request_id`、`specification`、可选原 `turn_id`。核对数据、字段和操作，返回 `turn_id`、适用的 `task_id`。可提交页面还返回稳定的 `operation_id`、`action_kind`、`action_reference`。同一业务操作再次出页须沿用操作 ID。 |
+| `publish-page` | 输入 `request_id`、`page_id`、`turn_id` 和适用的 `task_id`。返回已接入认证网关的 `{"url":"https://配置中的域名/p/页面UUID"}`。 |
+| `submit` | 根据 `idempotency_key`、`request_id`、`page_id`、`turn_id`、适用的 `task_id` 及提交 `submission` 复核权限、当前版本及业务字段。正式写入与幂等回执原子保存，同键重试返回同一 `idempotency_key`、`receipt_id`、`task_id`、`status`。创建返回 `created`，审批返回 `approved`、`rejected` 或 `stale`，保存类返回 `saved`。 |
+
+宿主可先持久化对话轮次，再异步通过兼容工具投递迟到回复。应先响应 `turn`，再发起兼容 MCP 调用。仓库测试使用模拟业务端点。正式部署还需在目标 CodeFlowMu 分支挂载以上路由并部署认证 HTTPS 网关。

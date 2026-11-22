@@ -1,0 +1,11 @@
+{
+  "title": "发起交车任务",
+  "purpose": "填写交车资料并确认发起任务。",
+  "blocks": [
+    {"kind":"input","field_ref":"vehicle"},
+    {"kind":"input","field_ref":"handover_time"}
+  ],
+  "actions": [
+    {"kind":"submit_task_draft","reference":"create_delivery_task"}
+  ]
+}
