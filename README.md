@@ -1,6 +1,6 @@
 # 微信桥 · Weixin Bridge MCP
 
-**Weixin Bridge**（**WX-MCP**）是宿主无关的微信通信插件。应用通过通用 MCP 读取和确认入站事件，回复文字或发送自己准备的 HTTPS 页面链接，并查询投递状态。可选的 CodeFlowMu 适配器负责业务会话和任务关联，需要页面时才调用独立的即页 MCP。
+**Weixin Bridge**（**WX-MCP**）是宿主无关的微信通信插件。应用通过通用 MCP 读取和确认入站事件，回复文字或发送自己准备的 HTTPS 页面链接，并查询投递状态。CodeFlowMu 是首发必须接入的宿主，其适配器负责业务会话和任务关联，需要页面时才调用独立的即页 MCP。
 
 ## Windows 安装
 
@@ -45,6 +45,6 @@ stdio 入口是安装目录的 `core/server.mjs`。宿主将端口和能力值�
 - [工具、游标与投递合同](docs/tools.md)
 - [独立培训应用](examples/training-app.mjs)
 
-## 可选 CodeFlowMu 适配器
+## CodeFlowMu 首发接入
 
-独立启动 `weixin-bridge-codeflowmu`，在 CodeFlowMu 注册兼容 stdio 入口 `weixin-mcp/server.mjs`。适配器使用已发布的即页 npm 包。详见[适配器及即页接入](docs/codeflowmu-host.md)和[分项验收记录](docs/acceptance.md)。
+独立启动 `weixin-bridge-codeflowmu`，在 CodeFlowMu 注册兼容 stdio 入口 `weixin-mcp/server.mjs`。适配器使用已发布的即页 npm 包。首发验收包含正式 CodeFlowMu 的微信任务续聊、任务创建与审批。详见[适配器及即页接入](docs/codeflowmu-host.md)和[分项验收记录](docs/acceptance.md)。

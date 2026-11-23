@@ -24,6 +24,9 @@ npm test
 
 复验安装产物时设置 `WX_TEST_PACKAGE_ROOT` 为干净安装下 `node_modules\weixin-bridge-mcp` 的绝对路径，再执行 `node --test core/channel.test.mjs adapters/codeflowmu/bridge.test.mjs`。即页安装完成后，`WX_TEST_IPM_ENTRY` 指向该目录下的 `node_modules\instant-page-mcp\bin\mcp.mjs`。
 
+
+CodeFlowMu 插件挂载已在本机宿主源码上验证。使用临时工作区加载外部 MCP 清单，PM-01 可发现四个微信桥工具，DEV-01 依清单被排除。CodeFlowMu 的实际 MCP 调用成功查询了未绑定测试通道。首发验收还需在正式 CodeFlowMu 实例中验证任务续聊、创建和审批回执。
+
 ## 普通微信真机
 
 **2026-11-23，普通微信真机通过。** 用授权测试微信打开 ClawBot，扫描电脑浏览器里的二维码并完成绑定。手机发来「你好」，Windows 上独立 MCP 宿主收到该事件。测试人确认收到原会话里的文字和 HTTPS 链接，并在微信内打开了该链接。

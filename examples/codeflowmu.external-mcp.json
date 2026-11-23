@@ -6,7 +6,7 @@
       "id": "codeflowmu-weixin-mcp",
       "version": "0.1.0",
       "enabled": true,
-      "roles": ["PM"],
+      "roles": ["PM-01"],
       "server": {
         "type": "stdio",
         "command": "C:/Program Files/nodejs/node.exe",

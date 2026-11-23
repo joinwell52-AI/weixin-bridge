@@ -1,6 +1,6 @@
-# CodeFlowMu 可选适配器
+# CodeFlowMu 首发接入
 
-适配器以独立的宿主凭据订阅一个微信账号，把已授权的原会话映射到指定员工、实例及工作区。不同员工或实例使用独立订阅、端口和数据目录。重新扫码后，用通用 `weixin_channel_status` 核对新会话编号，复核员工身份后再更新配置。
+CodeFlowMu 是微信桥首发必接宿主。它通过外部 MCP 插件加载微信工具。适配器以独立的宿主凭据订阅一个微信账号，把已授权的原会话映射到指定员工、实例及工作区。不同员工或实例使用独立订阅、端口和数据目录。重新扫码后，用通用 `weixin_channel_status` 核对新会话编号，复核员工身份后再更新配置。
 
 ## 安装和启动
 
@@ -32,7 +32,7 @@ $env:CFM_WEIXIN_HOST_CAPABILITY = '<与 CodeFlowMu 业务端点一致的能力�
 .\node_modules\.bin\weixin-bridge-codeflowmu.cmd
 ```
 
-4. 在 CodeFlowMu 的 `.codeflowmu/runtime/external-mcp.json` 中合并[兼容 MCP 清单](../examples/codeflowmu.external-mcp.json)，替换角色、绝对路径和兼容能力值。
+4. 在 CodeFlowMu 的 `.codeflowmu/runtime/external-mcp.json` 中合并[兼容 MCP 清单](../examples/codeflowmu.external-mcp.json)，按团队角色配置权限，示例使用 `PM-01`。替换 Node.js 和已装包路径以及兼容能力值。
 
 ## 旧工具兼容
 
