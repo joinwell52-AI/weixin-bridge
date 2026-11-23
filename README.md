@@ -58,6 +58,8 @@ Set-Location E:\wx-install
 
 stdio 入口是安装目录的 `core/server.mjs`。宿主将端口和能力值传给 stdio 进程，通用服务据此确定账号和会话授权。同一服务支持配置多个宿主和账号，各宿主独立确认事件。
 
+通用工具以微信账号、会话、消息和附件标识工作。新宿主可先通过 tools/list 读取接口结构，再查询通道状态，按本账号获准的消息类型启用发送或附件操作。宿主自己的聊天 ID、任务 ID、审批规则写在适配器里。独立培训应用的测试覆盖只安装微信桥时的发现、收信、回复与查询回执。
+
 - [通用 MCP 配置示例](examples/mcp.config.json)
 - [通用服务配置示例](examples/core.config.json)
 - [工具、游标与投递合同](docs/tools.md)
