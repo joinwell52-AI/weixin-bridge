@@ -28,7 +28,13 @@ export function createILinkTransport(credentials, request = fetch) {
     if (result.errcode === -14 || result.ret === -14) throw new SessionExpired();
     return result;
   }
+  async function notify(state, signal = new AbortController().signal) {
+    const result = await post('msg/notify' + state, {}, signal, 4500);
+    if ((result.ret ?? 0) !== 0 || (result.errcode ?? 0) !== 0) throw new Error('ilink_notify_failed');
+  }
   return {
+    notifyStart: signal => notify('start', signal),
+    notifyStop: () => notify('stop'),
     async read(cursor, signal) {
       const response = await post('getupdates', { get_updates_buf: cursor }, signal, 45_000);
       if ((response.ret ?? 0) !== 0 || (response.errcode ?? 0) !== 0 ||

@@ -58,13 +58,26 @@ async function runAccount(channel, id, storage, grants, signal) {
   const wire = createILinkTransport(credentials);
   const local = new AbortController();
   const accountSignal = AbortSignal.any([signal, local.signal]);
+  let expired = false;
+  function expire() {
+    expired = true;
+    channel.setStatus(id, 'expired');
+    local.abort();
+  }
+  if (accountSignal.aborted) return;
+  try {
+    await wire.notifyStart(accountSignal);
+  } catch (error) {
+    if (error instanceof SessionExpired) {
+      expire();
+      return;
+    }
+    if (!accountSignal.aborted) console.error('微信通道上线通知未确认：' + id);
+  }
   const transport = {
     async send(item) {
       const result = await wire.send(item, accountSignal);
-      if (result === 'expired') {
-        channel.setStatus(id, 'expired');
-        local.abort();
-      }
+      if (result === 'expired') expire();
       return result;
     }
   };
@@ -80,8 +93,7 @@ async function runAccount(channel, id, storage, grants, signal) {
       } catch (error) {
         if (accountSignal.aborted) break;
         if (error instanceof SessionExpired) {
-          channel.setStatus(id, 'expired');
-          local.abort();
+          expire();
           break;
         }
         channel.setStatus(id, 'degraded');
@@ -101,7 +113,14 @@ async function runAccount(channel, id, storage, grants, signal) {
     channel.setStatus(id, 'degraded');
     local.abort();
   }));
-  await Promise.all(workers);
+  try {
+    await Promise.all(workers);
+  } finally {
+    if (!expired) {
+      channel.setStatus(id, 'offline');
+      await wire.notifyStop().catch(() => console.error('微信通道离线通知未确认：' + id));
+    }
+  }
 }
 async function main() {
   const [mode = 'serve', id] = process.argv.slice(2);

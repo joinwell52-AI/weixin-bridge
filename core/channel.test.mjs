@@ -182,3 +182,19 @@ test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 H
   assert.equal((await fetch(new URL('/scan/other', url))).status, 404);
   assert.equal((await fetch(url, { method: 'POST' })).status, 404);
 });
+
+test('iLink 通道启动和停止分别通知微信，停止通知使用独立信号', async () => {
+  const paths = [];
+  const transport = createILinkTransport({ baseUrl: 'https://ilinkai.weixin.qq.com', userId: 'me', token: 'local' },
+    async (url, request) => {
+      assert.equal(request.signal.aborted, false);
+      assert.equal(JSON.parse(request.body).base_info.bot_agent, 'WeixinBridge/0.1.0');
+      paths.push(url.pathname);
+      return Response.json({ ret: 0 });
+    });
+  const controller = new AbortController();
+  await transport.notifyStart(controller.signal);
+  controller.abort();
+  await transport.notifyStop();
+  assert.deepEqual(paths, ['/ilink/bot/msg/notifystart', '/ilink/bot/msg/notifystop']);
+});
