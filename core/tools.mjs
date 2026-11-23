@@ -9,14 +9,17 @@ const choices = (...values) => ({ type: 'string', enum: values });
 const array = items => ({ type: 'array', items });
 const content = { oneOf: [
   object({ type: literal('text'), text: text(4000) }),
-  object({ type: literal('link'), url: text(2048), title: text(160) }, ['type', 'url'])
+  object({ type: literal('link'), url: text(2048), title: text(160) }, ['type', 'url']),
+  object({ type: choices('image', 'file'), name: text(120) })
 ] };
 const account = { account_id: id };
 const scope = { ...account, conversation_id: id };
+const attachment = object({ attachment_id: id, type: choices('image', 'file'), name: text(120) });
 const event = object({
   ...scope, event_id: id, message_id: text(512), time_ms: cursor,
-  content: object({ type: literal('text'), text: text(16384) }), can_reply: { type: 'boolean' }
-});
+  content: { oneOf: [object({ type: literal('text'), text: text(16384) }), object({ type: literal('attachments') })] },
+  can_reply: { type: 'boolean' }, attachments: array(attachment)
+}, ['account_id', 'conversation_id', 'event_id', 'message_id', 'time_ms', 'content', 'can_reply']);
 const result = object({
   ...scope, delivery_id: id, request_id: id,
   state: choices('queued', 'sending', 'accepted', 'failed', 'unknown', 'expired'),
@@ -26,22 +29,25 @@ const status = object({
   accounts: array(object({
     ...scope, state: choices('unbound', 'binding', 'online', 'offline', 'expired', 'degraded', 'disabled')
   }, ['account_id', 'state'])),
-  receive_types: array(literal('text')), send_types: array(choices('text', 'link')), link_format: literal('text')
+  receive_types: array(choices('text', 'image', 'file')), send_types: array(choices('text', 'link', 'image', 'file')), link_format: literal('text')
 });
 const errorResult = object({ code: { type: 'string', pattern: '^[a-z_]{1,64}$' } });
 
 export const tools = [
   ['weixin_channel_status', 'List your granted accounts and channel capabilities.', object({}), status],
-  ['weixin_read_events', 'Read text events in cursor order. Omit cursor to resume from your acknowledged position.',
+  ['weixin_read_events', 'Read events and authorized attachment references in cursor order. Omit cursor to resume from your acknowledged position.',
     object({ ...account, cursor, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['account_id']),
     object({ next_cursor: cursor, events: array(event) })],
   ['weixin_ack_events', 'Acknowledge that all events through this returned cursor were processed.',
     object({ ...account, cursor }), object({ cursor })],
-  ['weixin_send_message', 'Queue text or an approved HTTPS link to an authorized conversation. Reuse request_id to retry.',
+  ['weixin_send_message', 'Queue text, an approved HTTPS link, an image or a file to an authorized conversation. Reuse request_id to retry.',
     object({ ...scope, request_id: id, reply_to: id, content },
       ['account_id', 'conversation_id', 'request_id', 'content']), result],
   ['weixin_delivery_status', 'Read the delivery state by delivery ID. Accepted means upstream accepted the send.',
-    object({ ...account, delivery_id: id }), result]
+    object({ ...account, delivery_id: id }), result],
+  ['weixin_download_attachment', 'Download an authorized inbound attachment by its event and attachment IDs.',
+    object({ ...account, event_id: id, attachment_id: id }),
+    object({ ...attachment.properties, path: text(4096), size: cursor })]
 ].map(([name, description, inputSchema, success]) => ({
   name, description, inputSchema, outputSchema: { type: 'object', oneOf: [success, errorResult] }
 }));

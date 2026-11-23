@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
+import { exportMedia, fetchMedia, snapshotMedia, validFileName } from './media.mjs';
 
 export class RequestError extends Error {
   constructor(code) { super(code); }
@@ -11,7 +12,7 @@ const number = value => Number.isSafeInteger(value) && value >= 0;
 const publicDelivery = ({ delivery_id, account_id, conversation_id, request_id, state, reconciliation }) =>
   ({ delivery_id, account_id, conversation_id, request_id, state, ...(reconciliation && { reconciliation }) });
 
-export function openChannel(file) {
+export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
   const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode=WAL;
@@ -37,7 +38,11 @@ export function openChannel(file) {
       reply TEXT, state TEXT NOT NULL, reconciliation TEXT,
       UNIQUE(epoch,host,request_id)
     );
+    CREATE TABLE IF NOT EXISTS delivery_files (
+      delivery_id TEXT PRIMARY KEY, data BLOB NOT NULL
+    );
     UPDATE deliveries SET state='unknown' WHERE state='sending';
+    DELETE FROM delivery_files WHERE delivery_id IN (SELECT delivery_id FROM deliveries WHERE state<>'queued');
   `);
   const get = (sql, ...args) => db.prepare(sql).get(...args);
   const list = (sql, ...args) => db.prepare(sql).all(...args);
@@ -60,7 +65,12 @@ export function openChannel(file) {
   function event(id, epoch) {
     return get('SELECT * FROM events WHERE id=? AND epoch=?', id, epoch);
   }
-  function checkContent(content, origins) {
+  function checkContent(content, host) {
+    if (content?.type === 'image' || content?.type === 'file') {
+      if (!host.mediaDirectory) fail('media_not_enabled');
+      if (!validFileName(content.name) || Object.keys(content).length !== 2) fail('invalid_media_name');
+      return { type: content.type, name: content.name };
+    }
     if (content?.type === 'text' && nonempty(content.text, 4000) &&
         Object.keys(content).length === 2) {
       // URL-shaped text must use the link variant so the origin policy applies.
@@ -72,7 +82,7 @@ export function openChannel(file) {
         (content.title !== undefined && (!nonempty(content.title, 160) || /[\r\n]|:\/\/|\bwww\./i.test(content.title)))) fail('invalid_content');
     let url;
     try { url = new URL(content.url); } catch { fail('invalid_content'); }
-    if (url.protocol !== 'https:' || url.username || url.password || !origins.includes(url.origin)) fail('origin_denied');
+    if (url.protocol !== 'https:' || url.username || url.password || !host.origins.includes(url.origin)) fail('origin_denied');
     return { type: 'link', url: url.href, ...(content.title !== undefined && { title: content.title }) };
   }
 
@@ -100,11 +110,16 @@ export function openChannel(file) {
       try {
         for (const message of messages) {
           if (message.peer !== row.peer) continue;
-          if (!nonempty(message.id, 512) || !nonempty(message.text, 16384) ||
+          const attachments = (message.attachments ?? []).map(attachment => ({ ...attachment, id: randomUUID() }));
+          const text = nonempty(message.text, 16384);
+          if (!nonempty(message.id, 512) || (!text && !attachments.length) ||
               typeof message.token !== 'string' || message.token.length > 4096 ||
               !number(message.time)) fail('invalid_upstream_message');
+          const body = text ? { type: 'text', text: message.text } : { type: 'attachments' };
           run('INSERT OR IGNORE INTO events (id,epoch,upstream_id,content,token) VALUES (?,?,?,?,?)',
-            randomUUID(), row.epoch, message.id, JSON.stringify({ type: 'text', text: message.text, time_ms: message.time }), message.token);
+            randomUUID(), row.epoch, message.id, JSON.stringify({
+              ...body, time_ms: message.time, ...(attachments.length && { attachments })
+            }), message.token);
         }
         if (nextCursor) run('UPDATE accounts SET cursor=? WHERE id=?', nextCursor, id);
         db.exec('COMMIT');
@@ -115,25 +130,41 @@ export function openChannel(file) {
     },
     invoke(host, name, args) {
       if (name === 'weixin_channel_status') {
+        const media = host.mediaDirectory ? ['image', 'file'] : [];
         return { accounts: host.accounts.map(id => {
           const row = account(id);
           return { account_id: id, state: row?.active ? status.get(id) ?? 'offline' : 'unbound',
             ...(row?.active && { conversation_id: row.conversation }) };
-        }), receive_types: ['text'], send_types: ['text', 'link'], link_format: 'text' };
+        }), receive_types: ['text', ...media], send_types: ['text', 'link', ...media], link_format: 'text' };
       }
       const row = authorized(host, args.account_id);
+      if (name === 'weixin_download_attachment') {
+        if (!host.mediaDirectory) fail('media_not_enabled');
+        const entry = event(args.event_id, row.epoch);
+        const attachment = entry && JSON.parse(entry.content).attachments?.find(a => a.id === args.attachment_id);
+        if (!attachment) fail('not_found');
+        return exportMedia(host.mediaDirectory, attachment, fetchAttachment)
+          .then(download => ({ ...download, attachment_id: attachment.id, type: attachment.type }))
+          .catch(() => fail('attachment_download_failed'));
+      }
       if (name === 'weixin_read_events') {
         const sub = subscription(host.id, row.epoch);
         const cursor = args.cursor ?? sub.ack;
         const limit = args.limit ?? 20;
         if (!number(cursor) || cursor > sub.issued || !number(limit) || limit < 1 || limit > 100) fail('invalid_cursor');
-        const rows = list('SELECT * FROM events WHERE epoch=? AND seq>? ORDER BY seq LIMIT ?', row.epoch, cursor, limit);
+        const rows = list(`SELECT * FROM events WHERE epoch=? AND seq>?
+          AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
+          row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit);
         const next_cursor = rows.at(-1)?.seq ?? cursor;
         run('UPDATE subscriptions SET issued=max(issued,?) WHERE host=? AND epoch=?', next_cursor, host.id, row.epoch);
         return { next_cursor, events: rows.map(item => {
-          const { time_ms, ...content } = JSON.parse(item.content);
+          const { time_ms, attachments, ...content } = JSON.parse(item.content);
           return { event_id: item.id, account_id: row.id, conversation_id: row.conversation,
-            message_id: item.upstream_id, time_ms, content, can_reply: Boolean(item.token) };
+            message_id: item.upstream_id, time_ms, content, can_reply: Boolean(item.token),
+            ...(host.mediaDirectory && attachments?.length && {
+              attachments: attachments.map(({ id, type, name }) => ({ attachment_id: id, type, name }))
+            })
+          };
         }) };
       }
       if (name === 'weixin_ack_events') {
@@ -149,7 +180,8 @@ export function openChannel(file) {
       }
       if (name !== 'weixin_send_message') fail('unknown_tool');
       if (args.conversation_id !== row.conversation || !identifier(args.request_id)) fail('not_found');
-      const body = JSON.stringify(checkContent(args.content, host.origins));
+      const content = checkContent(args.content, host);
+      const body = JSON.stringify(content);
       const reply = args.reply_to ?? null;
       const prior = get('SELECT * FROM deliveries WHERE epoch=? AND host=? AND request_id=?', row.epoch, host.id, args.request_id);
       if (prior) {
@@ -161,8 +193,21 @@ export function openChannel(file) {
         "SELECT * FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1", row.epoch);
       if (!target?.token) fail('no_reply_context');
       const delivery_id = randomUUID();
-      run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', delivery_id, row.id, row.conversation,
-        row.epoch, host.id, args.request_id, body, reply, 'queued');
+      let data;
+      if (content.name) {
+        try { data = snapshotMedia(host.mediaDirectory, content.name); }
+        catch { fail('attachment_unavailable'); }
+      }
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', delivery_id, row.id, row.conversation,
+          row.epoch, host.id, args.request_id, body, reply, 'queued');
+        if (data) run('INSERT INTO delivery_files VALUES (?,?)', delivery_id, data);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
       return publicDelivery({ delivery_id, account_id: row.id, conversation_id: row.conversation, request_id: args.request_id, state: 'queued' });
     },
     async drain(id, transport, grants, signal) {
@@ -170,8 +215,10 @@ export function openChannel(file) {
       const messages = list("SELECT * FROM deliveries WHERE epoch=? AND (state='queued' OR (state='unknown' AND reconciliation IS NULL)) ORDER BY rowid", row.epoch);
       for (const item of messages) {
         if (signal?.aborted) break;
-        const save = (state, reconciliation = null) => run(
-          'UPDATE deliveries SET state=?,reconciliation=? WHERE delivery_id=?', state, reconciliation, item.delivery_id);
+        const save = (state, reconciliation = null) => {
+          run('UPDATE deliveries SET state=?,reconciliation=? WHERE delivery_id=?', state, reconciliation, item.delivery_id);
+          if (state !== 'queued' && state !== 'sending') run('DELETE FROM delivery_files WHERE delivery_id=?', item.delivery_id);
+        };
         if (item.state === 'unknown') {
           if (!transport.lookup) { save('unknown', 'unsupported'); continue; }
           try {
@@ -184,15 +231,22 @@ export function openChannel(file) {
         const host = grants.get(item.host);
         if (!host?.accounts.includes(id) || (!item.reply && !host.allowProactive)) { save('failed'); continue; }
         const content = JSON.parse(item.body);
-        try { checkContent(content, host.origins); } catch { save('failed'); continue; }
+        try { checkContent(content, host); } catch { save('failed'); continue; }
         const target = item.reply ? event(item.reply, row.epoch) : get(
           "SELECT * FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1", row.epoch);
         if (!target?.token) { save('expired'); continue; }
         const body = content.type === 'text' ? content.text : [content.title, content.url].filter(Boolean).join('\n');
+        let attachment;
+        if (content.name) {
+          const file = get('SELECT data FROM delivery_files WHERE delivery_id=?', item.delivery_id);
+          if (!file) { save('failed'); continue; }
+          attachment = { type: content.type, name: content.name, data: Buffer.from(file.data) };
+        }
         save('sending');
         try {
-          const state = await transport.send({ id: item.delivery_id, peer: row.peer, token: target.token, body });
-          save(['accepted', 'failed', 'expired'].includes(state) ? state : 'unknown');
+          const state = await transport.send({ id: item.delivery_id, peer: row.peer, token: target.token, body,
+            ...(attachment && { attachment }) });
+          save(['accepted', 'failed', 'expired', 'queued'].includes(state) ? state : 'unknown');
           if (state === 'expired') break;
         } catch { save('unknown'); }
       }

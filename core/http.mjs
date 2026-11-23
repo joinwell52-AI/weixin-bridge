@@ -28,7 +28,7 @@ export function createChannelServer(channel, grants) {
       }
       const { name, args } = JSON.parse(Buffer.concat(chunks).toString('utf8')) ?? {};
       if (!validArguments(name, args)) return send(400, { code: 'invalid_arguments' });
-      send(200, channel.invoke(host, name, args));
+      send(200, await channel.invoke(host, name, args));
     } catch (error) {
       if (error instanceof RequestError) return send(400, { code: error.message });
       if (error instanceof SyntaxError) return send(400, { code: 'invalid_arguments' });
@@ -43,7 +43,7 @@ export function createChannelClient({ port, secret }) {
   }
   return async (name, args) => {
     const response = await fetch('http://127.0.0.1:' + Number(port) + '/v1/tools', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(name === 'weixin_download_attachment' ? 18000 : 5000),
       headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
       body: JSON.stringify({ name, args })
     }).catch(() => { throw new RequestError('channel_unavailable'); });

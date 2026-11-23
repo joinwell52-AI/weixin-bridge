@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { incomingAttachment, uploadItem } from './media.mjs';
 
 const version = '2.2.0';
 export class SessionExpired extends Error {}
@@ -48,22 +49,34 @@ export function createILinkTransport(credentials, request = fetch) {
             !Array.isArray(wire.item_list)) continue;
         const body = wire.item_list.filter(item => item?.type === 1 && typeof item.text_item?.text === 'string')
           .map(item => item.text_item.text).join('\n');
-        if (!body.trim()) continue;
+        const attachments = wire.item_list.slice(0, 16).map(incomingAttachment).filter(Boolean);
+        if (!body.trim() && !attachments.length) continue;
         const stable = messageId(wire.message_id) ? wire.message_id :
           typeof wire.client_id === 'string' && wire.client_id ? 'client:' + wire.client_id :
             Number.isSafeInteger(wire.seq) && wire.seq > 0 ? 'seq:' + wire.seq : undefined;
         messages.push({
-          id: stable, peer: wire.from_user_id, text: body, token: wire.context_token ?? '',
+          id: stable, peer: wire.from_user_id, text: body, attachments, token: wire.context_token ?? '',
           time: Number.isSafeInteger(wire.create_time_ms) && wire.create_time_ms >= 0 ? wire.create_time_ms : 0
         });
       }
       return { cursor: response.get_updates_buf ?? '', messages };
     },
-    async send({ id, peer, token, body }, signal = new AbortController().signal) {
+    async send({ id, peer, token, body, attachment }, signal = new AbortController().signal) {
+      let item = { type: 1, text_item: { text: body } };
+      if (attachment) {
+        try {
+          item = await uploadItem({ ...attachment, peer },
+            args => post('getuploadurl', args, signal, 10000), request, signal);
+        } catch (error) {
+          if (error instanceof SessionExpired) return 'expired';
+          return signal.aborted ? 'queued' : 'failed';
+        }
+      }
+      if (signal.aborted) return 'queued';
       try {
         const result = await post('sendmessage', {
           msg: { from_user_id: '', to_user_id: peer, client_id: id, message_type: 2, message_state: 2,
-            context_token: token, item_list: [{ type: 1, text_item: { text: body } }] }
+            context_token: token, item_list: [item] }
         }, signal, 10_000);
         if ((typeof result.ret === 'number' && result.ret !== 0) ||
             (typeof result.errcode === 'number' && result.errcode !== 0)) return 'failed';

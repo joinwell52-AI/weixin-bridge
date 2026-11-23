@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
@@ -298,4 +298,122 @@ test('管理入口预检配置并从实际运行服务查询授权范围', { tim
     service.kill();
     await stopped;
   }
+});
+
+test('图片和文件通过实际 MCP 下载及入队，重启后按首次快照投递', { timeout: 15000 }, async t => {
+  const { fetchMedia } = await load('core/media.mjs');
+  const directory = await mkdtemp(join(tmpdir(), 'wx-media-'));
+  const mediaDirectory = join(directory, 'host');
+  await mkdir(join(mediaDirectory, 'outgoing'), { recursive: true });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j/1sAAAAASUVORK5CYII=', 'base64');
+  const memo = Buffer.from('工作说明');
+  const inputKey = Buffer.from('0123456789abcdef0123456789abcdef', 'hex');
+  const encrypted = data => {
+    const cipher = createCipheriv('aes-128-ecb', inputKey, null);
+    return Buffer.concat([cipher.update(data), cipher.final()]);
+  };
+  const incomingRef = tag => ({
+    encrypt_query_param: 'private-' + tag, aes_key: inputKey.toString('base64')
+  });
+  const transportCalls = [];
+  const uploads = new Map();
+  const wire = createILinkTransport({ baseUrl: 'https://ilinkai.weixin.qq.com', userId: 'person-a', token: 'local' },
+    async (url, request) => {
+      if (url.pathname.endsWith('getupdates')) return Response.json({ get_updates_buf: 'media-next', msgs: [{
+        message_type: 1, from_user_id: 'person-a', message_id: '100', context_token: 'private-context',
+        item_list: [{ type: 2, image_item: { media: incomingRef('image') } },
+          { type: 4, file_item: { file_name: '说明.txt', media: incomingRef('file') } }]
+      }] });
+      if (url.pathname.endsWith('getuploadurl')) {
+        const args = JSON.parse(request.body);
+        assert.equal(args.to_user_id, 'person-a');
+        uploads.set(String(args.media_type), args);
+        return Response.json({ upload_param: String(args.media_type) });
+      }
+      if (url.pathname.endsWith('/upload')) {
+        const kind = url.searchParams.get('encrypted_query_param');
+        const args = uploads.get(kind);
+        const decipher = createDecipheriv('aes-128-ecb', Buffer.from(args.aeskey, 'hex'), null);
+        const data = Buffer.concat([decipher.update(request.body), decipher.final()]);
+        assert.deepEqual(data, kind === '1' ? png : memo);
+        return new Response('', { headers: { 'x-encrypted-param': 'sent-' + kind } });
+      }
+      const { msg } = JSON.parse(request.body);
+      assert.equal(msg.context_token, 'private-context');
+      transportCalls.push(msg);
+      return Response.json({ ret: 0 });
+    });
+  const fetchAttachment = attachment => fetchMedia(attachment, async (url, options) => {
+    assert.equal(url.hostname, 'novac2c.cdn.weixin.qq.com');
+    assert.equal(options.redirect, 'error');
+    const type = url.searchParams.get('encrypted_query_param');
+    return new Response(encrypted(type === 'private-image' ? png : memo));
+  });
+  const file = join(directory, 'channel.sqlite');
+  let channel = openChannel(file, { fetchAttachment });
+  let server;
+  const grant = { ...training, mediaDirectory };
+  const allGrants = new Map([[grant.id, grant], [second.id, { ...second, accounts: ['training'] }]]);
+  t.after(async () => {
+    if (server?.listening) await new Promise(done => server.close(done));
+    channel.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  channel.bind('training', 'bot-a', 'person-a');
+  const batch = await wire.read('', new AbortController().signal);
+  channel.commitBatch('training', '', batch.cursor, batch.messages);
+  server = createChannelServer(channel, allGrants);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = server.address().port;
+  const requireFromPackage = createRequire(join(root, 'package.json'));
+  const { Client } = requireFromPackage('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = requireFromPackage('@modelcontextprotocol/sdk/client/stdio.js');
+  const client = new Client({ name: 'media-contract-check', version: '0.1.0' });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [join(root, 'core/server.mjs')],
+    env: { WX_MCP_PORT: String(port), WX_MCP_TOKEN: grant.secret }
+  }));
+  const call = async (name, args) => (await client.callTool({ name, arguments: args })).structuredContent;
+  const receipts = [];
+  try {
+    assert.ok((await client.listTools()).tools.some(tool => tool.name === 'weixin_download_attachment'));
+    const account_id = 'training';
+    const { events: [entry] } = await call('weixin_read_events', { account_id });
+    assert.equal(entry.content.type, 'attachments');
+    assert.equal(JSON.stringify(entry).includes('private-'), false);
+    assert.deepEqual(entry.attachments.map(a => a.type), ['image', 'file']);
+    const args = { account_id, event_id: entry.event_id, attachment_id: entry.attachments[0].attachment_id };
+    const denied = createChannelClient({ port, secret: second.secret });
+    await assert.rejects(denied('weixin_download_attachment', args), /media_not_enabled/);
+    assert.deepEqual((await denied('weixin_read_events', { account_id })).events, []);
+    assert.deepEqual(await call('weixin_download_attachment', { ...args, event_id: 'different-event' }), { code: 'not_found' });
+    const picture = await call('weixin_download_attachment', args);
+    const report = await call('weixin_download_attachment', { ...args, attachment_id: entry.attachments[1].attachment_id });
+    assert.deepEqual(await readFile(picture.path), png);
+    assert.deepEqual(await readFile(report.path), memo);
+    const route = { account_id, conversation_id: entry.conversation_id, reply_to: entry.event_id };
+    assert.deepEqual(await call('weixin_send_message', {
+      ...route, request_id: 'unsafe', content: { type: 'file', name: '../说明.txt' }
+    }), { code: 'invalid_media_name' });
+    for (const [type, name, bytes] of [['image', 'chart.png', png], ['file', '说明.txt', memo]]) {
+      const path = join(mediaDirectory, 'outgoing', name);
+      await writeFile(path, bytes);
+      const send = { ...route, request_id: type, content: { type, name } };
+      const receipt = await call('weixin_send_message', send);
+      assert.equal(receipt.state, 'queued');
+      receipts.push(receipt);
+      await writeFile(path, 'changed after queueing');
+      assert.deepEqual(await call('weixin_send_message', send), receipt);
+    }
+  } finally { await client.close(); }
+  await new Promise(done => server.close(done));
+  channel.close();
+  channel = openChannel(file, { fetchAttachment });
+  await channel.drain('training', wire, allGrants);
+  assert.deepEqual(transportCalls.map(msg => msg.client_id), receipts.map(item => item.delivery_id));
+  assert.equal(transportCalls[0].item_list[0].image_item.media.encrypt_query_param, 'sent-1');
+  assert.equal(transportCalls[1].item_list[0].file_item.file_name, '说明.txt');
+  for (const receipt of receipts) assert.equal(channel.invoke(grant, 'weixin_delivery_status',
+    { account_id: 'training', delivery_id: receipt.delivery_id }).state, 'accepted');
 });

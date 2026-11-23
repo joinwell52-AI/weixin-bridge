@@ -19,7 +19,8 @@ async function call(name, args) {
 try {
   await client.connect(transport);
   const catalog = await client.listTools();
-  if (catalog.tools.length !== 5) throw new Error('unexpected_catalog');
+  if (!['weixin_read_events', 'weixin_ack_events', 'weixin_send_message', 'weixin_delivery_status']
+    .every(name => catalog.tools.some(tool => tool.name === name))) throw new Error('unexpected_catalog');
   const deadline = Date.now() + 300000;
   let tested = false;
   console.log('请在微信机器人会话发送：我周几上课？');
