@@ -17,10 +17,10 @@ $env:WX_MCP_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge'
 $env:WX_MCP_PORT = '8766'
 $env:WX_TRAINING_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
 $env:WX_MCP_TOKEN = $env:WX_TRAINING_TOKEN
-.\node_modules\.bin\weixin-bridge-service.cmd bind training
+.\node_modules\.bin\weixin-bridge-service.cmd bind training --qr-page
 ```
 
-用授权测试微信扫码，在手机确认。若提示配对码，将手机上显示的码输入本机终端。同一账号只保留一个轮询进程。绑成功后，在配置服务环境的终端执行 `.\node_modules\.bin\weixin-bridge-service.cmd serve`。
+在电脑浏览器打开终端输出的本地扫码页，用授权测试微信扫一扫，再在手机确认。若提示配对码，将手机上显示的码输入本机终端。同一账号只保留一个轮询进程。绑成功后，在配置服务环境的终端执行 `.\node_modules\.bin\weixin-bridge-service.cmd serve`。
 
 在另一个注入相同 `WX_MCP_PORT` 与 `WX_MCP_TOKEN` 的 PowerShell 运行：
 

@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { openChannel, RequestError } from './channel.mjs';
 import { createChannelServer, validSecret } from './http.mjs';
 import { createILinkTransport, SessionExpired } from './ilink.mjs';
+import { openQrPage } from './qr-page.mjs';
 
 const validId = value => typeof value === 'string' && /^[a-z0-9_.-]{1,128}$/.test(value);
 async function pin() {
@@ -105,7 +106,7 @@ async function runAccount(channel, id, storage, grants, signal) {
 async function main() {
   const [mode = 'serve', id] = process.argv.slice(2);
   if (mode === '--help') {
-    console.log('weixin-bridge-service [serve | bind <account_id> | revoke <account_id>]');
+    console.log('weixin-bridge-service [serve | bind <account_id> [--qr-page] | revoke <account_id>]');
     return;
   }
   if (!['serve', 'bind', 'revoke'].includes(mode) || (mode !== 'serve' && !validId(id))) throw new RequestError('invalid_command');
@@ -114,7 +115,7 @@ async function main() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = new DatabaseSync(join(directory, 'owner.sqlite'));
   const storage = alias => new FileStorage(join(directory, 'accounts', 'account-' + alias.toLowerCase()));
-  let channel, server;
+  let channel, server, qrPage;
   const shutdown = new AbortController();
   try {
     try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new RequestError('data_directory_in_use'); }
@@ -127,9 +128,16 @@ async function main() {
     }
     if (mode === 'bind') {
       if (channel.account(id)?.active) throw new RequestError('already_bound');
+      if (process.argv.includes('--qr-page')) {
+        qrPage = await openQrPage();
+        console.log('请在电脑浏览器打开扫码页：' + qrPage.url);
+      }
       const bot = new WeChatBot({ storage: storage(id), logLevel: 'silent', botAgent: 'WeixinBridge/0.1.0' });
       const credentials = await bot.login({ force: true, callbacks: {
-        onQrUrl: url => qr.generate(url, { small: true }),
+        onQrUrl: url => {
+          if (qrPage) qrPage.setCode(url);
+          else qr.generate(url, { small: true });
+        },
         onScanned: () => console.log('请在微信中确认。'),
         onVerifyCode: pin
       } });
@@ -154,6 +162,7 @@ async function main() {
     await Promise.all(jobs);
   } finally {
     shutdown.abort();
+    await qrPage?.close();
     if (server?.listening) await new Promise(done => server.close(done));
     channel?.close();
     lock.close();

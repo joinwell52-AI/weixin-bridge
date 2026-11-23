@@ -146,7 +146,10 @@ test('iLink 回执按平台返回值分类并在请求中保留会话上下文�
         ret: 0, get_updates_buf: 'next', msgs: [{ message_type: 1, from_user_id: 'me',
           message_id: 2, context_token: 'token', item_list: [{ type: 1, text_item: { text: '你好' } }] }]
       });
-      return Response.json(payloads.length === 2 ? { ret: 0 } : { errcode: -14 });
+      if (payloads.length === 2) return Response.json({ ret: 0 });
+      if (payloads.length === 3) return new Response('{"message_id":1234567890123456789}');
+      if (payloads.length === 4) return Response.json({});
+      return Response.json({ errcode: -14 });
     });
   const batch = await transport.read('original', new AbortController().signal);
   assert.equal(batch.cursor, 'next');
@@ -154,7 +157,28 @@ test('iLink 回执按平台返回值分类并在请求中保留会话上下文�
   assert.equal(payloads[0].get_updates_buf, 'original');
   const message = { id: 'stable', peer: 'me', token: 'token', body: '你好' };
   assert.equal(await transport.send(message), 'accepted');
+  assert.equal(await transport.send(message), 'accepted');
+  assert.equal(await transport.send(message), 'unknown');
   assert.equal(await transport.send(message), 'expired');
   assert.equal(payloads[1].msg.client_id, 'stable');
   assert.equal(payloads[1].msg.context_token, 'token');
+});
+
+test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 Host', async t => {
+  const { openQrPage } = await load('core/qr-page.mjs');
+  const page = await openQrPage();
+  t.after(() => page.close());
+  const url = new URL(page.url);
+  assert.equal(url.hostname, '127.0.0.1');
+  const pending = await fetch(url);
+  assert.equal(pending.headers.get('cache-control'), 'no-store');
+  assert.match(await pending.text(), /等待微信生成二维码/);
+  page.setCode('local-qr-check');
+  const response = await fetch(url);
+  const html = await response.text();
+  assert.equal(response.status, 200);
+  assert.match(html, /<canvas id="qr"/);
+  assert.equal(html.includes('local-qr-check'), false);
+  assert.equal((await fetch(new URL('/scan/other', url))).status, 404);
+  assert.equal((await fetch(url, { method: 'POST' })).status, 404);
 });

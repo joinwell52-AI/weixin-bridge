@@ -14,6 +14,6 @@
 
 入站内容与平台游标在同一事务提交。平台消息以稳定编号去重，原文相同但编号不同的消息各自保留。宿主应先持久保存处理结果或完成幂等投递，再确认游标。断线时省略游标可从最后确认点续读。撤销后，原会话、事件和投递编号失效。
 
-相同宿主、账号绑定及请求编号内，同一会话、回复引用和规范化内容复用原投递。重复编号配不同内容返回 `conflict`。投递状态包括 `queued`、`sending`、`accepted`、`failed`、`unknown`、`expired`。平台确认受理后为 `accepted`，手机收到和打开页面需单独核验。请求可能已发出而回执丢失时，保持 `unknown` 并停止重发。通道有查询能力时以投递 ID 对账。当前 iLink 路径没有已确认可用的查询 API，故记录 `reconciliation: "unsupported"`。
+相同宿主、账号绑定及请求编号内，同一会话、回复引用和规范化内容复用原投递。重复编号配不同内容返回 `conflict`。投递状态包括 `queued`、`sending`、`accepted`、`failed`、`unknown`、`expired`。平台返回成功码或有效服务端消息 ID 时为 `accepted`，手机收到和打开页面需单独核验。请求可能已发出而回执丢失时，保持 `unknown` 并停止重发。通道有查询能力时以投递 ID 对账。当前 iLink 路径没有已确认可用的查询 API，故记录 `reconciliation: "unsupported"`。
 
 主动通知须由管理员给宿主启用 `allowProactive`，且原会话至少收到一条带微信上下文的消息。此时省略 `reply_to` 使用该会话最新可用的上下文，平台仍可拒绝。当前启用扫码主体的一对一机器人会话，以及文本与文本形式的 HTTPS 链接。[腾讯公开协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)

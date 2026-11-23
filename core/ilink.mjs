@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 const version = '2.2.0';
 export class SessionExpired extends Error {}
+const messageId = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
 
 export function createILinkTransport(credentials, request = fetch) {
   const base = new URL(credentials.baseUrl);
@@ -20,7 +21,10 @@ export function createILinkTransport(credentials, request = fetch) {
       signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)])
     });
     if (!response.ok) { await response.body?.cancel(); throw new Error('ilink_http_error'); }
-    const result = await response.json();
+    const result = JSON.parse(await response.text(), (key, value, context) =>
+      key === 'message_id' && typeof value === 'number' && messageId(context?.source)
+        ? context.source : value);
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('invalid_ilink_response');
     if (result.errcode === -14 || result.ret === -14) throw new SessionExpired();
     return result;
   }
@@ -39,7 +43,7 @@ export function createILinkTransport(credentials, request = fetch) {
         const body = wire.item_list.filter(item => item?.type === 1 && typeof item.text_item?.text === 'string')
           .map(item => item.text_item.text).join('\n');
         if (!body.trim()) continue;
-        const stable = Number.isSafeInteger(wire.message_id) && wire.message_id > 0 ? String(wire.message_id) :
+        const stable = messageId(wire.message_id) ? wire.message_id :
           typeof wire.client_id === 'string' && wire.client_id ? 'client:' + wire.client_id :
             Number.isSafeInteger(wire.seq) && wire.seq > 0 ? 'seq:' + wire.seq : undefined;
         messages.push({
@@ -57,7 +61,7 @@ export function createILinkTransport(credentials, request = fetch) {
         }, signal, 10_000);
         if ((typeof result.ret === 'number' && result.ret !== 0) ||
             (typeof result.errcode === 'number' && result.errcode !== 0)) return 'failed';
-        return result.ret === 0 ? 'accepted' : 'unknown';
+        return result.ret === 0 || messageId(result.message_id) ? 'accepted' : 'unknown';
       } catch (error) {
         if (error instanceof SessionExpired) return 'expired';
         throw error;
