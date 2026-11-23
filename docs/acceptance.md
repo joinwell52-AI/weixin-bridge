@@ -11,12 +11,14 @@ Node.js 24.19.0，npm 11.17.0。新版开发包的原型回归 13 项全通过�
 | A3 幂等和未知回执 | 通过 | 同键复用、异文冲突。模拟发送回执丢失后保持未知，对账有证据时更新。中途停服时，尚未发送的项保留排队。iLink 通道缺少可验证的查询接口，实际未知送达保留未知。 |
 | A4 CodeFlowMu 会话 | 本机通过 | 模拟业务宿主处理普通文字和进度。切换 B 后 A 的迟到回复仍标注 A。指代不明时澄清。旧四工具有实际 stdio 回归。 |
 | A5 即页与业务回执 | 本机通过 | 实际即页 stdio 和浏览器处理器验证了鉴权、字段错误、重复提交。模拟 CodeFlowMu 创建正式记录后丢失回应，重启用同键取回同一业务编号。审批材料过期时转发已失效结果。 |
-| A6 npm 安装 | 通过 | 从 `npm pack` 生成的 tarball 在新目录安装，运行实际安装入口，复跑第三方工具链；再安装独立即页候选包复跑适配器测试。候选名 `weixin-bridge-mcp`，版本 `0.1.0`。 |
+| A6 npm 安装 | 通过 | 从 `npm pack` 生成的 tarball 在新目录安装，运行实际安装入口，复跑第三方工具链；再从 npm 安装已发布的即页 0.4.1，复跑适配器测试。候选名 `weixin-bridge-mcp`，版本 `0.1.0`。 |
 
 源码复验命令：
 
 ```powershell
-$env:WX_TEST_IPM_ENTRY = 'E:\instant-page-mcp\bin\mcp.mjs'
+$ipmTest = Join-Path $env:TEMP 'wx-mcp-instant-page-test'
+npm install --prefix $ipmTest --ignore-scripts instant-page-mcp@0.4.1
+$env:WX_TEST_IPM_ENTRY = Join-Path $ipmTest 'node_modules\instant-page-mcp\bin\mcp.mjs'
 npm test
 ```
 

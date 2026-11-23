@@ -5,10 +5,10 @@
 ## 安装和启动
 
 1. 按[微信桥安装说明](../README.md)绑定 `delivery`。合并[核心授权示例](../examples/core.codeflowmu.config.json)的宿主项，配置独立的 `WX_CODEFLOWMU_TOKEN` 并启动核心服务。
-2. 在同一安装目录再安装即页候选包。复制[授权目录](../examples/instant-page.context.json)和[适配器配置](../examples/bridge.config.json)，填写实际员工、实例、工作区、会话编号和路径。
+2. 在同一安装目录安装已发布的即页 0.4.1。复制[授权目录](../examples/instant-page.context.json)和[适配器配置](../examples/bridge.config.json)，填写实际员工、实例、工作区、会话编号和路径。
 
 ```powershell
-npm install --ignore-scripts 'E:\instant-page-mcp\release\instant-page-mcp-0.4.1.tgz'
+npm install --ignore-scripts instant-page-mcp@0.4.1
 $env:PAGE_MCP_PORT = '8765'
 $env:PAGE_MCP_CAPABILITY = '<从本机秘密配置取得>'
 $env:PAGE_MCP_CONTEXT_FILE = 'E:\wx-install\instant-page.context.json'
@@ -16,6 +16,8 @@ $env:PAGE_MCP_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-Pages'
 $env:PAGE_MCP_LINK_TTL_SECONDS = '1800'
 .\node_modules\.bin\instant-page-mcp-service.cmd
 ```
+
+即页安装和版本说明见[官方发布页](https://github.com/joinwell52-AI/instant-page-mcp/releases/tag/v0.4.1)。
 
 认证网关可用同一个由 `createPageService` 创建的即页实例，同时提供本机能力接口与手机路由。通过即页的 `createAuthenticatedBrowserHandler` 绑定原员工、工作空间与任务范围，对读取和提交分别校验。页面路由为 `/p/:page_id` 和 `/p/:page_id/submit`，转发链接不会获得原权限。即页 0.4.1 每个授权目录由独立实例提供。交车草稿使用[页面规格](../examples/delivery-page.spec.json)和对应目录。
 
