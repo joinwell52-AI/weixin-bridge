@@ -1,6 +1,24 @@
 # 微信桥 · Weixin Bridge MCP
 
-**Weixin Bridge**（**WX-MCP**）是宿主无关的微信通信插件。应用通过通用 MCP 读取和确认入站事件，回复文字、图片和文件，发送自己准备的 HTTPS 页面链接，并查询投递状态。CodeFlowMu 是首发必须接入的宿主，其适配器负责业务会话和任务关联，需要页面时才调用独立的即页 MCP。
+**在微信里找 CodeFlowMu 数字员工交办工作。** 同事用日常语言发起任务、补充资料、追问进展或确认审批。数字员工在 CodeFlowMu 里继续办理，进度和结果回到原微信会话。
+
+## 工作场景
+
+| 同事在微信里做什么 | 数字员工怎样办理 |
+| --- | --- |
+| 「帮我安排一项交车任务。」 | 明确办理所需的资料。需要填写时发即页链接，CodeFlowMu 创建成功后回送正式任务号。 |
+| 「A 任务做到哪了？」 | 根据员工与会话授权找出任务并回复进展。员工转去讨论 B 后，A 的迟到回复仍携带 A 的任务标识。 |
+| 「我收到这条审批了，要怎么处理？」 | 提供本次审批资料和可办理入口。CodeFlowMu 校验身份、权限与版本，返回正式结果后，数字员工在原会话告知。 |
+
+## 插件如何分工
+
+**微信桥**是本机微信通信插件，提供扫码、收发、账号隔离、队列及投递回执。**CodeFlowMu** 是首发宿主，数字员工身份、任务归属、执行、状态和审批由宿主负责。**即页**按当前任务生成手机可打开的填写或确认页面。
+
+六个通用 MCP 工具支持其他宿主复用收发能力。图片、文件按宿主授权目录办理。CodeFlowMu 的首发任务流程和通用工具的安装方式见下文。
+
+## 首发验收
+
+让同一位员工在微信交办并取得正式任务号，再切换到第二项任务验证迟到答复仍标记原任务。最后通过即页完成一次正式审批，核对微信中的业务回执和 CodeFlowMu 内的记录。任务续聊、创建和审批需要在正式运行实例联调。文字、链接和主动通知已通过手机验证，图片和文件已通过本机 MCP 往返测试，附件及双账号并行的真机验证待完成。[分项验收记录](docs/acceptance.md)
 
 ## Windows 安装
 
@@ -49,15 +67,6 @@ stdio 入口是安装目录的 `core/server.mjs`。宿主将端口和能力值�
 
 独立启动 `weixin-bridge-codeflowmu`，在 CodeFlowMu 注册兼容 stdio 入口 `weixin-mcp/server.mjs`。适配器使用已发布的即页 npm 包。首发验收包含正式 CodeFlowMu 的微信任务续聊、任务创建与审批。详见[适配器及即页接入](docs/codeflowmu-host.md)和[分项验收记录](docs/acceptance.md)。
 
-## 产品方向
+## 开源参照
 
-微信桥为本机宿主提供统一的微信会话工具。高相关的开源参照包括 cc-connect 的多宿主设计、WeClaw 的微信端会话接续，以及腾讯 iLink 的媒体协议。图片和文件已经进入通用工具合同；Codex、Cursor 等会话接续走独立适配器。[cc-connect](https://github.com/chenhg5/cc-connect) · [WeClaw](https://github.com/fastclaw-ai/weclaw) · [腾讯 iLink 媒体协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md#cdn-媒体流程)
-
-| 能力 | 微信桥的设计 | 验收 |
-| --- | --- | --- |
-| 多个 ClawBot | 每个已授权机器人独立长轮询和保存游标，宿主按账号划分权限 | 双账号隔离已通过本机测试，双真机并行待验证 |
-| 同员工并行任务 | CodeFlowMu 将同一聊天里的每轮消息绑定到任务，迟到回复携带原任务标识 | 同一聊天切换任务后，旧任务的答复仍回原会话并标注归属。指代不清先澄清 |
-| 附件与可靠投递 | 接收方按附件号读取，出站入队保存文件快照。按投递 ID 查询，回执未知保留记录供核对 | MCP 双向附件及重启快照已通过本机测试，附件真机待验证 |
-| 微信内办理业务 | CodeFlowMu 负责业务授权和写入，即页生成认证手机页面，微信桥回送正式业务回执 | 首发必验。插件挂载、即页与模拟业务已测，正式运行实例需联调 |
-
-首发用一条可重复的场景验收：员工在一个微信会话中切换两项任务，收到带原任务标识的迟到回复，再用即页分别完成任务创建和审批，并同时看到手机回执和 CodeFlowMu 中的正式记录。
+cc-connect 提供多宿主接入参考，WeClaw 提供微信端会话接续参考，腾讯 iLink 定义媒体传输协议。[cc-connect](https://github.com/chenhg5/cc-connect) · [WeClaw](https://github.com/fastclaw-ai/weclaw) · [iLink 媒体协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md#cdn-媒体流程)
