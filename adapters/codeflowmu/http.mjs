@@ -1,6 +1,7 @@
 import http from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { BridgeError } from './bridge.mjs';
+import { isObject } from '../../weixin-mcp/schema.mjs';
 
 const routes = new Map([
   ['/v1/channel/status', 'weixin_channel_status'],
@@ -8,21 +9,27 @@ const routes = new Map([
   ['/v1/channel/page', 'weixin_request_page'],
   ['/v1/channel/delivery', 'weixin_delivery_status']
 ]);
+const hostOperations = ['turn', 'reply', 'authorize-page', 'publish-page', 'submit'];
+const bindingFields = new Map([
+  ['binding_id', 'id'], ['account_id', 'accountId'], ['conversation_id', 'conversationId'],
+  ['principal', 'principal'], ['workspace', 'workspace'], ['instance', 'instance']
+]);
+const bindingKeys = [...bindingFields.values()];
 export const validCapability = token => typeof token === 'string' && /^[A-Za-z0-9._~-]{32,512}$/.test(token);
+const digest = text => createHash('sha256').update(text).digest('hex');
 
-export function createLocalServer(bridge, capability) {
-  if (!validCapability(capability)) throw new Error('invalid_capability');
-  const expected = Buffer.from('Bearer ' + capability);
-  return http.createServer({ requestTimeout: 10_000 }, async (req, res) => {
+function jsonHandler(routeMap, authorize, invoke) {
+  return async (req, res) => {
     const reply = (status, data) => {
+      const body = JSON.stringify(data);
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(JSON.stringify(data));
+      res.end(body);
     };
-    const name = routes.get(req.url);
+    const name = routeMap.get(req.url);
     if (req.method !== 'POST' || !name) return reply(404, {});
-    const supplied = Buffer.from(req.headers.authorization ?? '');
-    if (req.headers.origin || supplied.length !== expected.length ||
-        !timingSafeEqual(expected, supplied)) return reply(403, {});
+    const auth = req.headers.authorization;
+    const grant = !req.headers.origin && auth?.startsWith('Bearer ') && authorize(digest(auth.slice(7)));
+    if (!grant) return reply(403, {});
     if (req.headers['content-type'] !== 'application/json') return reply(400, {});
     const chunks = [];
     let size = 0;
@@ -32,10 +39,50 @@ export function createLocalServer(bridge, capability) {
         if (size > 65536) { reply(413, {}); return; }
         chunks.push(chunk);
       }
-      reply(200, await bridge.invoke(name, JSON.parse(Buffer.concat(chunks).toString('utf8'))));
+      const args = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      reply(200, await invoke(name, args, grant));
     } catch (error) {
       reply(error instanceof BridgeError ? error.status : error instanceof SyntaxError ? 400 : 503, {});
     }
+  };
+}
+
+export function createLocalServer(bridge, capability) {
+  if (!validCapability(capability)) throw new Error('invalid_capability');
+  const expected = Buffer.from(digest(capability), 'hex');
+  return http.createServer({ requestTimeout: 10_000 },
+    jsonHandler(routes, supplied => timingSafeEqual(expected, Buffer.from(supplied, 'hex')),
+      (name, args) => bridge.invoke(name, args)));
+}
+
+export function createCodeFlowMuHostHandler({ grants, operations, prefix = '/weixin' }) {
+  if (typeof prefix !== 'string' || !/^(?:\/[A-Za-z0-9_-]+)+$/.test(prefix) ||
+      !Array.isArray(grants) || grants.length === 0 ||
+      !hostOperations.every(name => typeof operations?.[name] === 'function')) {
+    throw new Error('invalid_host_handler_config');
+  }
+  const credentials = new Map();
+  const bindingIds = new Set();
+  for (const { capability, binding } of grants) {
+    if (!validCapability(capability) || bindingKeys.some(key => typeof binding?.[key] !== 'string' || !binding[key].trim())) {
+      throw new Error('invalid_host_grant');
+    }
+    const key = digest(capability);
+    if (credentials.has(key) || bindingIds.has(binding.id)) throw new Error('duplicate_host_grant');
+    credentials.set(key, Object.freeze(Object.fromEntries(bindingKeys.map(key => [key, binding[key]]))));
+    bindingIds.add(binding.id);
+  }
+  const callbacks = new Map(hostOperations.map(name => [name, operations[name]]));
+  const hostRoutes = new Map(hostOperations.map(name => [prefix + '/' + name, name]));
+  return jsonHandler(hostRoutes, supplied => credentials.get(supplied), async (name, args, binding) => {
+    if (!isObject(args)) throw new BridgeError(400);
+    for (const [field, key] of bindingFields) {
+      if (args[field] !== binding[key]) throw new BridgeError(403);
+      delete args[field];
+    }
+    const result = await callbacks.get(name)(args, binding);
+    if (!isObject(result)) throw new Error('invalid_host_result');
+    return result;
   });
 }
 

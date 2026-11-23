@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "weixin-bridge": {
+    "weixin-bridge-mcp": {
       "command": "C:/Program Files/nodejs/node.exe",
       "args": ["E:/wx-install/node_modules/weixin-bridge-mcp/core/server.mjs"],
       "env": {

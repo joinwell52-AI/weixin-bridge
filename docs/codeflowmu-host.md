@@ -42,7 +42,18 @@ $env:CFM_WEIXIN_HOST_CAPABILITY = '<与 CodeFlowMu 业务端点一致的能力�
 
 ## CodeFlowMu 业务接线
 
-将配置中的 `hostUrl` 指向安装分支的私有接入路由。这些路由需核对独立 Bearer 能力值和已登记的 `binding_id`、`account_id`、`conversation_id`、`principal`、`workspace`、`instance`。接入业务时保留各入口的正式权限和版本检查。[任务会话](https://github.com/joinwell52-AI/codeflowmu/blob/794123058b8db012ca0da189b43fdf0c5ec2ff04/codeflowmu-shell/src/v3-task-conversation-routes.ts) · [任务创建与审批](https://github.com/joinwell52-AI/codeflowmu/blob/794123058b8db012ca0da189b43fdf0c5ec2ff04/codeflowmu-shell/src/mobile/mobileRoutes.ts)
+将 `hostUrl` 指向 CodeFlowMu 进程中的私有接入路由。已安装的微信桥包提供 `adapters/codeflowmu/http.mjs` 中的 `createCodeFlowMuHostHandler`。在 CodeFlowMu 启动时，把宿主维护的绑定表和正式业务回调交给处理器，并挂载到本机 HTTP 服务或私有 HTTPS 服务。
+
+```js
+import { createServer } from 'node:http';
+import { createCodeFlowMuHostHandler } from './node_modules/weixin-bridge-mcp/adapters/codeflowmu/http.mjs';
+
+// 使用 CodeFlowMu 部署登记的绑定、能力值及业务回调。
+const handle = createCodeFlowMuHostHandler({ grants: [{ binding, capability }], operations });
+createServer({ requestTimeout: 10_000 }, handle).listen(8768, '127.0.0.1');
+```
+
+默认路由前缀为 `/weixin`。每个绑定使用独立的能力值，适配器的 `CFM_WEIXIN_HOST_CAPABILITY` 需与该绑定一致。处理器先核对 Bearer 和 `binding_id`、`account_id`、`conversation_id`、`principal`、`workspace`、`instance`，再调用 `operations[操作名](参数, 已登记的绑定)`。绑定对象由服务端配置提供。回调使用正式权限、版本和持久化接口，预期拒绝通过 `BridgeError(403 | 404 | 409)` 返回。[任务会话](https://github.com/joinwell52-AI/codeflowmu/blob/794123058b8db012ca0da189b43fdf0c5ec2ff04/codeflowmu-shell/src/v3-task-conversation-routes.ts) · [任务创建与审批](https://github.com/joinwell52-AI/codeflowmu/blob/794123058b8db012ca0da189b43fdf0c5ec2ff04/codeflowmu-shell/src/mobile/mobileRoutes.ts)
 
 | POST | 合同 |
 | --- | --- |
@@ -52,4 +63,4 @@ $env:CFM_WEIXIN_HOST_CAPABILITY = '<与 CodeFlowMu 业务端点一致的能力�
 | `publish-page` | 输入 `request_id`、`page_id`、`turn_id` 和适用的 `task_id`。返回已接入认证网关的 `{"url":"https://配置中的域名/p/页面UUID"}`。 |
 | `submit` | 根据 `idempotency_key`、`request_id`、`page_id`、`turn_id`、适用的 `task_id` 及提交 `submission` 复核权限、当前版本及业务字段。正式写入与幂等回执原子保存，同键重试返回同一 `idempotency_key`、`receipt_id`、`task_id`、`status`。创建返回 `created`，审批返回 `approved`、`rejected` 或 `stale`，保存类返回 `saved`。 |
 
-宿主可先持久化对话轮次，再异步通过兼容工具投递迟到回复。应先响应 `turn`，再发起兼容 MCP 调用。仓库测试使用模拟业务端点。正式部署还需在目标 CodeFlowMu 分支挂载以上路由并部署认证 HTTPS 网关。
+宿主可先持久化对话轮次，再异步通过兼容工具投递迟到回复。应先响应 `turn`，再发起兼容 MCP 调用。仓库测试经过上述私有路由，使用模拟业务回调。正式部署还需在目标 CodeFlowMu 分支挂载这些回调并部署认证 HTTPS 网关。

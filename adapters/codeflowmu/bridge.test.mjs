@@ -12,7 +12,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const packageRoot = process.env.WX_TEST_PACKAGE_ROOT ?? fileURLToPath(new URL('../../', import.meta.url));
 const load = name => import(pathToFileURL(join(packageRoot, 'adapters/codeflowmu', name)));
 const { createBridge } = await load('bridge.mjs');
-const { createLocalServer, createHostClient } = await load('http.mjs');
+const { createLocalServer, createHostClient, createCodeFlowMuHostHandler } = await load('http.mjs');
 const { openStore } = await load('store.mjs');
 const { createPageClient } = await load('page-client.mjs');
 const entry = join(packageRoot, 'weixin-mcp/server.mjs');
@@ -59,34 +59,43 @@ test('原微信轮次持久关联任务，迟到回复带 A 标记，四个工�
   const calls = [];
   const sent = [];
   let a;
-  const hostServer = http.createServer(async (req, res) => {
-    let raw = '';
-    for await (const chunk of req) raw += chunk;
-    const args = JSON.parse(raw);
-    assert.equal(req.headers.authorization, 'Bearer ' + capability);
-    assert.equal(args.principal, binding.principal);
-    let result;
-    if (req.url === '/bridge/turn') {
-      calls.push(args.text);
-      if (args.text === '任务 A 进度') {
-        a = args.turn_id;
-        result = { kind: 'task', task_id: 'A', text: '正在核对。', reference: 'R0' };
-      } else if (args.text === '切到任务 B') {
-        assert.equal(args.active_task_id, 'A');
-        result = { kind: 'task', task_id: 'B', text: '已切换。' };
-      } else if (args.text === '你是谁') result = { kind: 'reply', text: '我是这里的数字员工。' };
-      else result = { kind: 'clarify' };
-    } else {
-      result = { reference: args.reference, turn_id: a, task_id: args.reference === 'R-cross' ? 'B' : 'A', text: '已核对。' };
+  const hostServer = http.createServer(createCodeFlowMuHostHandler({
+    prefix: '/bridge', grants: [{ binding, capability }], operations: {
+      turn(args, authorizedBinding) {
+        assert.deepEqual(authorizedBinding, binding);
+        assert.equal(args.principal, undefined);
+        calls.push(args.text);
+        if (args.text === '任务 A 进度') {
+          a = args.turn_id;
+          return { kind: 'task', task_id: 'A', text: '正在核对。', reference: 'R0' };
+        }
+        if (args.text === '切到任务 B') {
+          assert.equal(args.active_task_id, 'A');
+          return { kind: 'task', task_id: 'B', text: '已切换。' };
+        }
+        if (args.text === '你是谁') return { kind: 'reply', text: '我是这里的数字员工。' };
+        return { kind: 'clarify' };
+      },
+      reply: args => ({ reference: args.reference, turn_id: a, task_id: args.reference === 'R-cross' ? 'B' : 'A', text: '已核对。' }),
+      'authorize-page': assert.fail,
+      'publish-page': assert.fail,
+      submit: assert.fail
     }
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(result));
-  });
+  }));
   const hostPort = await listen(hostServer);
   t.after(() => close(hostServer));
+  const endpoint = 'http://127.0.0.1:' + hostPort + '/bridge';
+  const host = createHostClient(endpoint, capability);
+  const scope = { binding_id: binding.id, account_id: binding.accountId, conversation_id: binding.conversationId,
+    principal: binding.principal, workspace: binding.workspace, instance: binding.instance };
+  for (const key of Object.keys(scope)) {
+    await assert.rejects(host('turn', { ...scope, [key]: 'unauthorized', text: '不可交给宿主' }), { status: 403 });
+  }
+  await assert.rejects(createHostClient(endpoint, randomBytes(32).toString('base64url'))('turn', scope), { status: 403 });
+  await assert.rejects(host('missing', scope), { status: 404 });
   const bridge = createBridge({
     store: f.store, binding, pages: {}, publicOrigin: origin, channelStatus: () => 'online',
-    host: createHostClient('http://127.0.0.1:' + hostPort + '/bridge', capability),
+    host,
     channel: simulatedChannel(sent)
   });
   const local = createLocalServer(bridge, capability);
@@ -160,20 +169,21 @@ test('实际即页 MCP、浏览器校验及重放、重启后重复请求获得�
   const receipts = new Map();
   let turnId, pageId, attempts = 0, turns = 0;
   const sent = [];
-  const host = async (operation, args) => {
-    if (operation === 'turn') {
+  const operations = {
+    turn(args) {
       turns++;
       turnId = args.turn_id;
       return { kind: 'page', request_id, specification };
-    }
-    if (operation === 'authorize-page') {
+    },
+    reply: assert.fail,
+    'authorize-page'() {
       return { turn_id: turnId, operation_id: 'draft-1', action_kind: 'submit_task_draft', action_reference: 'create' };
-    }
-    if (operation === 'publish-page') {
+    },
+    'publish-page'(args) {
       pageId = args.page_id;
       return { url: origin + '/p/' + pageId };
-    }
-    if (operation === 'submit') {
+    },
+    submit(args) {
       attempts++;
       assert.deepEqual(args.submission.values, { vehicle: '沪A12345' });
       if (!receipts.has(args.idempotency_key)) {
@@ -182,8 +192,11 @@ test('实际即页 MCP、浏览器校验及重放、重启后重复请求获得�
       }
       return receipts.get(args.idempotency_key);
     }
-    assert.fail(operation);
   };
+  const hostServer = http.createServer(createCodeFlowMuHostHandler({ grants: [{ binding, capability }], operations }));
+  const hostPort = await listen(hostServer);
+  t.after(() => close(hostServer));
+  const host = createHostClient('http://127.0.0.1:' + hostPort + '/weixin', capability);
   const init = () => createBridge({
     store: f.store, binding, host, pages, publicOrigin: origin, channelStatus: () => 'online',
     channel: simulatedChannel(sent)
