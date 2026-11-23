@@ -4,6 +4,22 @@ CodeFlowMu 是微信桥首发必接宿主。员工在微信把工作交给 CodeF
 
 同一个员工可以在同一微信原会话处理多个任务。绑定确定员工、实例和工作区，CodeFlowMu 再根据当轮内容和活动任务解析 task_id，并将它连同原始 turn_id 保存在适配器。切换任务只改变后续消息的默认上下文，已关联任务的延迟回复仍按原轮次标注。下次指令可能指向多个任务时，宿主返回 clarify 并由微信桥请求任务名或任务号。
 
+## 多人和多个数字员工怎么接
+
+| 用户场景 | 接法与首版状态 |
+| --- | --- |
+| 多个微信用户找同一个数字员工 | 每个用户各自授权一个 ClawBot 连接。同一个微信桥进程管理这些连接，分别把原会话映射到各自的 CodeFlowMu 用户。多个绑定可把任务交给同一个数字员工。双账号、本机模拟同一员工、各回原会话已验证，双账号真机及正式 CodeFlowMu 仍待联调。 |
+| 一个微信用户找多个数字员工 | 绑定一次，在同一 ClawBot 会话里点名「找交车员工」或「切到审批员工」。CodeFlowMu 适配层负责选人，微信桥负责收发。首版候选支持一个员工的多任务，跨员工切换待实现。 |
+| 一个普通微信号打开多个独立机器人窗口 | 个人微信 ClawBot 按一个微信用户保留一个现行连接设计。腾讯官方插件扫码后清理同用户的旧连接记录。需要独立业务入口时，可另行评估企业开通的「微信客服」账号。 |
+
+腾讯官方插件支持分别登录多个微信账号，并按账号、通道、对端隔离私聊会话。官方实现对同一微信用户保留最新连接记录。腾讯云智能工作台的 ClawBot 渠道也说明重复绑定会覆盖旧连接。[官方多账号说明](https://github.com/Tencent/openclaw-weixin#multiple-accounts) · [官方绑定源码](https://github.com/Tencent/openclaw-weixin/blob/main/src/auth/accounts.ts) · [腾讯云工作台绑定说明](https://cloud.tencent.com/document/product/1759/132562)
+
+WeClaw 已在同一普通微信会话实现指定 Agent、切换默认 Agent 和重启后恢复选择。cc-connect 为不同微信账号分别保存游标和会话令牌。微信桥借鉴这两种做法，由一个通道进程收信，由 CodeFlowMu 决定当前用户能找哪些员工和处理哪些任务。[WeClaw 微信命令](https://github.com/fastclaw-ai/weclaw/blob/main/README_CN.md#聊天命令) · [cc-connect 微信通道](https://github.com/chenhg5/cc-connect/blob/main/docs/weixin.md)
+
+跨员工切换应按原微信会话保存当前员工，并为每个员工分别保留当前任务。任务号、员工点名和原消息引用提供路由线索，宿主核对授权及归属，歧义时询问。转交时记录该轮的微信会话、员工和任务，迟到回复仍回原会话并标注归属。即页的办理权限和正式回执也使用该轮的身份与任务授权。
+
+需要在普通微信给用户提供交车、审批等独立入口时，可由企业开通不同「微信客服」账号。腾讯云已支持按客服渠道选择不同智能体，并用客服渠道 ID 和微信用户 ID 发送回复，受微信客服发送限制。若用户使用企业微信客户端，也可创建有独立名称、头像和 Bot ID 的企微智能机器人，支持单聊及群内 `@`。这两种渠道均待微信桥接入。[腾讯云微信客服接入](https://cloud.tencent.com/document/product/269/117050) · [腾讯云微信客服发送接口](https://cloud.tencent.com/document/product/679/116635) · [腾讯企微智能机器人指南](https://www.tencentcloud.com/zh/document/product/1316/84454)
+
 ## 安装和启动
 
 1. 按[微信桥安装说明](../README.md)绑定 `delivery`。合并[核心授权示例](../examples/core.codeflowmu.config.json)的宿主项，配置独立的 `WX_CODEFLOWMU_TOKEN` 并启动核心服务。
