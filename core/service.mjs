@@ -2,7 +2,7 @@
 import { WeChatBot, FileStorage } from '@wechatbot/wechatbot';
 import qr from 'qrcode-terminal';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
@@ -10,11 +10,11 @@ import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openChannel, RequestError } from './channel.mjs';
-import { createChannelServer, validSecret } from './http.mjs';
+import { createChannelClient, createChannelServer } from './http.mjs';
+import { loadServiceConfig, validAlias } from './config.mjs';
 import { createILinkTransport, SessionExpired } from './ilink.mjs';
 import { openQrPage } from './qr-page.mjs';
 
-const validId = value => typeof value === 'string' && /^[a-z0-9_.-]{1,128}$/.test(value);
 async function pin() {
   process.stdout.write('请输入手机显示的配对码（输入隐藏）：');
   const muted = new Writable({ write(_chunk, _encoding, done) { done(); } });
@@ -22,30 +22,6 @@ async function pin() {
   reader.on('SIGINT', () => process.exit(130));
   try { return (await reader.question('')).trim(); }
   finally { reader.close(); process.stdout.write('\n'); }
-}
-function loadConfig() {
-  const config = JSON.parse(readFileSync(process.env.WX_MCP_CONFIG, 'utf8').replace(/^\uFEFF/, ''));
-  const port = Number(process.env.WX_MCP_PORT);
-  if (!Number.isInteger(port) || port < 1 || port > 65535 || !Array.isArray(config.hosts) || !config.hosts.length) {
-    throw new RequestError('invalid_config');
-  }
-  const grants = new Map();
-  const secrets = new Set();
-  for (const entry of config.hosts) {
-    const secret = process.env[entry.tokenEnv];
-    if (!validId(entry.id) || grants.has(entry.id) || !validSecret(secret) || secrets.has(secret) ||
-        !Array.isArray(entry.accounts) || !entry.accounts.length || !entry.accounts.every(validId) ||
-        new Set(entry.accounts).size !== entry.accounts.length || !Array.isArray(entry.origins) ||
-        !entry.origins.every(value => {
-          const url = new URL(value);
-          return url.protocol === 'https:' && url.origin === value;
-        }) || (entry.allowProactive !== undefined && typeof entry.allowProactive !== 'boolean')) {
-      throw new RequestError('invalid_grant');
-    }
-    grants.set(entry.id, { ...entry, secret });
-    secrets.add(secret);
-  }
-  return { port, grants };
 }
 async function runAccount(channel, id, storage, grants, signal) {
   const row = channel.account(id);
@@ -104,7 +80,7 @@ async function runAccount(channel, id, storage, grants, signal) {
   }
   async function deliver() {
     while (!accountSignal.aborted) {
-      await channel.drain(id, transport, grants);
+      await channel.drain(id, transport, grants, accountSignal);
       await delay(750, null, { signal: accountSignal }).catch(() => {});
     }
   }
@@ -125,10 +101,26 @@ async function runAccount(channel, id, storage, grants, signal) {
 async function main() {
   const [mode = 'serve', id] = process.argv.slice(2);
   if (mode === '--help') {
-    console.log('weixin-bridge-service [serve | bind <account_id> [--qr-page] | revoke <account_id>]');
+    console.log('weixin-bridge-service [serve | check | status | bind <account_id> [--qr-page] | revoke <account_id>]');
     return;
   }
-  if (!['serve', 'bind', 'revoke'].includes(mode) || (mode !== 'serve' && !validId(id))) throw new RequestError('invalid_command');
+  if (mode === 'status' && id === undefined) {
+    const call = createChannelClient({ port: process.env.WX_MCP_PORT, secret: process.env.WX_MCP_TOKEN });
+    console.log(JSON.stringify(await call('weixin_channel_status', {}), null, 2));
+    return;
+  }
+  let configuration;
+  if (['serve', 'check'].includes(mode) && id === undefined) {
+    configuration = loadServiceConfig();
+    if (mode === 'check') {
+      const { port, grants } = configuration;
+      const accounts = [...new Set([...grants.values()].flatMap(host => host.accounts))];
+      console.log(JSON.stringify({ ready: true, port, hosts: grants.size, accounts }, null, 2));
+      return;
+    }
+  } else if (!['bind', 'revoke'].includes(mode) || !validAlias(id)) {
+    throw new RequestError('invalid_command');
+  }
   if (mode === 'bind' && (!process.stdin.isTTY || !process.stdout.isTTY)) throw new RequestError('interactive_terminal_required');
   const directory = resolve(process.env.WX_MCP_DATA_DIR || join(process.env.LOCALAPPDATA || homedir(), 'Weixin-Bridge'));
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -164,10 +156,14 @@ async function main() {
       console.log('已绑定本机账号别名 ' + id);
       return;
     }
-    const { port, grants } = loadConfig();
+    const { port, grants } = configuration;
     server = createChannelServer(channel, grants);
     server.listen(port, '127.0.0.1');
-    await once(server, 'listening');
+    try { await once(server, 'listening'); }
+    catch (error) {
+      if (error.code === 'EADDRINUSE') throw new RequestError('port_in_use');
+      throw error;
+    }
     console.log('微信桥已监听本机端口 ' + port);
     const stopped = new Promise(resolve => {
       function stop() { shutdown.abort(); resolve(); }

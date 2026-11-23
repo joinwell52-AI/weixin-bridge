@@ -17,6 +17,7 @@ $env:WX_MCP_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge'
 $env:WX_MCP_PORT = '8766'
 $env:WX_TRAINING_TOKEN = node -p "require('node:crypto').randomBytes(32).toString('base64url')"
 $env:WX_MCP_TOKEN = $env:WX_TRAINING_TOKEN
+.\node_modules\.bin\weixin-bridge-service.cmd check
 .\node_modules\.bin\weixin-bridge-service.cmd bind training --qr-page
 ```
 
@@ -30,6 +31,8 @@ Set-Location E:\wx-install
 ```
 
 在机器人会话发送「我周几上课？」，确认手机收到文字和链接，再点开链接。示例默认投递公共演示页，改用自有地址时，把该 HTTPS 来源加入对应宿主的 `origins`，重启服务。两条 `accepted` 是平台回执，手机显示和页面打开需分别核对。
+
+可在另一个配置了同一端口和宿主能力值的终端运行 `.\node_modules\.bin\weixin-bridge-service.cmd status`，查看该宿主获准的账号及通道状态。`check` 预检服务配置和能力值环境变量，`status` 查询正在运行的桥接服务。
 
 退出常驻服务后运行 `weixin-bridge-service revoke training` 撤销本机绑定。平台侧在微信机器人管理中解除授权。重新扫码会创建新的会话编号。凭据和数据库保存在本机账户受限目录。
 

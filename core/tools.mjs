@@ -5,37 +5,71 @@ const id = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9
 const cursor = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 const literal = value => ({ type: 'string', const: value });
 const text = maxLength => ({ type: 'string', minLength: 1, maxLength });
+const choices = (...values) => ({ type: 'string', enum: values });
+const array = items => ({ type: 'array', items });
 const content = { oneOf: [
   object({ type: literal('text'), text: text(4000) }),
   object({ type: literal('link'), url: text(2048), title: text(160) }, ['type', 'url'])
 ] };
 const account = { account_id: id };
+const scope = { ...account, conversation_id: id };
+const event = object({
+  ...scope, event_id: id, message_id: text(512), time_ms: cursor,
+  content: object({ type: literal('text'), text: text(16384) }), can_reply: { type: 'boolean' }
+});
+const result = object({
+  ...scope, delivery_id: id, request_id: id,
+  state: choices('queued', 'sending', 'accepted', 'failed', 'unknown', 'expired'),
+  reconciliation: choices('unsupported', 'confirmed', 'unverified')
+}, ['account_id', 'conversation_id', 'delivery_id', 'request_id', 'state']);
+const status = object({
+  accounts: array(object({
+    ...scope, state: choices('unbound', 'binding', 'online', 'offline', 'expired', 'degraded', 'disabled')
+  }, ['account_id', 'state'])),
+  receive_types: array(literal('text')), send_types: array(choices('text', 'link')), link_format: literal('text')
+});
+const errorResult = object({ code: { type: 'string', pattern: '^[a-z_]{1,64}$' } });
 
 export const tools = [
-  ['weixin_channel_status', 'List your granted accounts and channel capabilities.', object({})],
+  ['weixin_channel_status', 'List your granted accounts and channel capabilities.', object({}), status],
   ['weixin_read_events', 'Read text events in cursor order. Omit cursor to resume from your acknowledged position.',
-    object({ ...account, cursor, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['account_id'])],
+    object({ ...account, cursor, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['account_id']),
+    object({ next_cursor: cursor, events: array(event) })],
   ['weixin_ack_events', 'Acknowledge that all events through this returned cursor were processed.',
-    object({ ...account, cursor })],
-  ['weixin_send_message', 'Queue text or an approved HTTPS link to an authorized conversation.',
-    object({ ...account, conversation_id: id, request_id: id, reply_to: id, content },
-      ['account_id', 'conversation_id', 'request_id', 'content'])],
-  ['weixin_delivery_status', 'Read the delivery state by delivery ID.', object({ ...account, delivery_id: id })]
-].map(([name, description, inputSchema]) => ({ name, description, inputSchema }));
+    object({ ...account, cursor }), object({ cursor })],
+  ['weixin_send_message', 'Queue text or an approved HTTPS link to an authorized conversation. Reuse request_id to retry.',
+    object({ ...scope, request_id: id, reply_to: id, content },
+      ['account_id', 'conversation_id', 'request_id', 'content']), result],
+  ['weixin_delivery_status', 'Read the delivery state by delivery ID. Accepted means upstream accepted the send.',
+    object({ ...account, delivery_id: id }), result]
+].map(([name, description, inputSchema, success]) => ({
+  name, description, inputSchema, outputSchema: { type: 'object', oneOf: [success, errorResult] }
+}));
 
-const schemas = new Map(tools.map(tool => [tool.name, tool.inputSchema]));
+const schemas = new Map(tools.map(tool => [tool.name, tool]));
 function matches(schema, value) {
   if (schema.oneOf) return schema.oneOf.some(option => matches(option, value));
   if (schema.type === 'object') return value && typeof value === 'object' && !Array.isArray(value) &&
     schema.required.every(key => Object.hasOwn(value, key)) &&
     Object.entries(value).every(([key, item]) => Object.hasOwn(schema.properties, key) && matches(schema.properties[key], item));
   if (schema.type === 'integer') return Number.isSafeInteger(value) && value >= schema.minimum && value <= schema.maximum;
+  if (schema.type === 'boolean') return typeof value === 'boolean';
+  if (schema.type === 'array') return Array.isArray(value) && value.every(item => matches(schema.items, item));
   return typeof value === 'string' && (schema.const === undefined || value === schema.const) &&
+    (!schema.enum || schema.enum.includes(value)) &&
     (schema.minLength === undefined || value.length >= schema.minLength) &&
     (schema.maxLength === undefined || value.length <= schema.maxLength) &&
     (!schema.pattern || new RegExp(schema.pattern).test(value));
 }
 
 export function validArguments(name, args) {
-  return schemas.has(name) && matches(schemas.get(name), args);
+  return schemas.has(name) && matches(schemas.get(name).inputSchema, args);
+}
+
+export function validSuccess(name, data) {
+  return schemas.has(name) && matches(schemas.get(name).outputSchema.oneOf[0], data);
+}
+
+export function validError(data) {
+  return matches(errorResult, data);
 }

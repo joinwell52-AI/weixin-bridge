@@ -4,9 +4,11 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 
 const root = process.env.WX_TEST_PACKAGE_ROOT ? resolve(process.env.WX_TEST_PACKAGE_ROOT) :
   fileURLToPath(new URL('../', import.meta.url));
@@ -63,6 +65,20 @@ test('A1 独立培训应用进程通过标准 MCP 收信、回复、发送自备
   const call = createChannelClient({ port, secret: training.secret });
   assert.deepEqual((await call('weixin_read_events', { account_id: 'training' })).events, []);
   await assert.rejects(createChannelClient({ port, secret: second.secret })('weixin_read_events', { account_id: 'training' }), /not_found/);
+  const requireFromPackage = createRequire(join(root, 'package.json'));
+  const { Client } = requireFromPackage('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = requireFromPackage('@modelcontextprotocol/sdk/client/stdio.js');
+  const client = new Client({ name: 'contract-check', version: '0.1.0' });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [join(root, 'core/server.mjs')],
+    env: { WX_MCP_PORT: String(port), WX_MCP_TOKEN: second.secret }
+  }));
+  try {
+    assert.ok((await client.listTools()).tools.every(tool => tool.outputSchema?.type === 'object'));
+    const denied = await client.callTool({ name: 'weixin_read_events', arguments: { account_id: 'training' } });
+    assert.equal(denied.isError, true);
+    assert.deepEqual(denied.structuredContent, { code: 'not_found' });
+  } finally { await client.close(); }
 });
 
 test('A2 游标事务、两个独立账号和订阅、重启续读、撤销和重绑定', async t => {
@@ -197,4 +213,89 @@ test('iLink 通道启动和停止分别通知微信，停止通知使用独立�
   controller.abort();
   await transport.notifyStop();
   assert.deepEqual(paths, ['/ilink/bot/msg/notifystart', '/ilink/bot/msg/notifystop']);
+});
+
+test('停服中断当前请求后，其余待发项保留为 queued 并可继续投递', async t => {
+  const channel = openChannel(':memory:');
+  t.after(() => channel.close());
+  channel.bind('training', 'bot-a', 'person-a');
+  channel.commitBatch('training', '', 'c1', [message('1')]);
+  const { events: [entry] } = channel.invoke(training, 'weixin_read_events', { account_id: 'training' });
+  const submit = request_id => channel.invoke(training, 'weixin_send_message', {
+    account_id: 'training', conversation_id: entry.conversation_id, request_id,
+    reply_to: entry.event_id, content: { type: 'text', text: '测试消息' }
+  });
+  const first = submit('message-1');
+  const second = submit('message-2');
+  const status = ({ delivery_id }) =>
+    channel.invoke(training, 'weixin_delivery_status', { account_id: 'training', delivery_id }).state;
+  const shutdown = new AbortController();
+  const attempted = [];
+  await channel.drain('training', {
+    async send({ id }) {
+      attempted.push(id);
+      shutdown.abort();
+      throw new Error('connection closed during request');
+    }
+  }, grants, shutdown.signal);
+  assert.deepEqual(attempted, [first.delivery_id]);
+  assert.equal(status(first), 'unknown');
+  assert.equal(status(second), 'queued');
+  await channel.drain('training', {
+    async send({ id }) {
+      assert.equal(id, second.delivery_id);
+      return 'accepted';
+    }
+  }, grants);
+  assert.equal(status(first), 'unknown');
+  assert.equal(status(second), 'accepted');
+});
+
+test('管理入口预检配置并从实际运行服务查询授权范围', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wx-cli-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const listener = createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const port = listener.address().port;
+  await new Promise(done => listener.close(done));
+  const file = join(directory, 'config.json');
+  await writeFile(file, JSON.stringify({
+    hosts: [{ id: 'training-app', tokenEnv: 'WX_DIAGNOSTIC_TOKEN', accounts: ['training'], origins: [origin] }]
+  }));
+  const env = {
+    ...process.env, WX_MCP_PORT: String(port), WX_MCP_CONFIG: file,
+    WX_MCP_TOKEN: training.secret, WX_DIAGNOSTIC_TOKEN: training.secret, WX_MCP_DATA_DIR: join(directory, 'db')
+  };
+  const cli = join(root, 'core/service.mjs');
+  const runCli = (mode, overrides = {}) => spawnSync(process.execPath, [cli, mode], {
+    env: { ...env, ...overrides }, encoding: 'utf8', windowsHide: true, timeout: 7000
+  });
+  const valid = runCli('check');
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.deepEqual(JSON.parse(valid.stdout), { ready: true, port, hosts: 1, accounts: ['training'] });
+  assert.equal(valid.stdout.includes(training.secret), false);
+  const missing = runCli('check', { WX_DIAGNOSTIC_TOKEN: '' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /invalid_grant_token/);
+  const offline = runCli('status');
+  assert.equal(offline.status, 1);
+  assert.match(offline.stderr, /channel_unavailable/);
+  const service = spawn(process.execPath, [cli, 'serve'], { env, windowsHide: true });
+  const stopped = once(service, 'close');
+  try {
+    await Promise.race([
+      once(service.stdout, 'data'),
+      stopped.then(() => { throw Error('Service exited before listening'); })
+    ]);
+    const active = runCli('status');
+    assert.equal(active.status, 0, active.stderr);
+    assert.deepEqual(JSON.parse(active.stdout).accounts, [{ account_id: 'training', state: 'unbound' }]);
+    const denied = runCli('status', { WX_MCP_TOKEN: second.secret });
+    assert.equal(denied.status, 1);
+    assert.match(denied.stderr, /scope_denied/);
+  } finally {
+    service.kill();
+    await stopped;
+  }
 });

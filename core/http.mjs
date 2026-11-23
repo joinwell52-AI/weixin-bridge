@@ -1,9 +1,9 @@
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { RequestError } from './channel.mjs';
-import { validArguments } from './tools.mjs';
+import { validArguments, validError, validSuccess } from './tools.mjs';
+import { validPort, validSecret } from './config.mjs';
 
-export const validSecret = value => typeof value === 'string' && /^[A-Za-z0-9._~-]{32,512}$/.test(value);
 const digest = value => createHash('sha256').update(value).digest('hex');
 
 export function createChannelServer(channel, grants) {
@@ -38,16 +38,18 @@ export function createChannelServer(channel, grants) {
 }
 
 export function createChannelClient({ port, secret }) {
-  if (!/^\d{1,5}$/.test(String(port ?? '')) || Number(port) < 1 || Number(port) > 65535 ||
-      !validSecret(secret)) return async () => { throw new RequestError('connector_unavailable'); };
+  if (!validPort(port) || !validSecret(secret)) {
+    return async () => { throw new RequestError('connector_unavailable'); };
+  }
   return async (name, args) => {
     const response = await fetch('http://127.0.0.1:' + Number(port) + '/v1/tools', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
       headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
       body: JSON.stringify({ name, args })
-    });
-    const result = await response.json();
-    if (!response.ok) throw new RequestError(result.code ?? 'channel_unavailable');
+    }).catch(() => { throw new RequestError('channel_unavailable'); });
+    const result = await response.json().catch(() => { throw new RequestError('channel_unavailable'); });
+    if (!response.ok) throw new RequestError(validError(result) ? result.code : 'channel_unavailable');
+    if (!validSuccess(name, result)) throw new RequestError('invalid_channel_response');
     return result;
   };
 }

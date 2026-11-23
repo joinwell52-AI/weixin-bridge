@@ -165,10 +165,11 @@ export function openChannel(file) {
         row.epoch, host.id, args.request_id, body, reply, 'queued');
       return publicDelivery({ delivery_id, account_id: row.id, conversation_id: row.conversation, request_id: args.request_id, state: 'queued' });
     },
-    async drain(id, transport, grants) {
+    async drain(id, transport, grants, signal) {
       const row = active(id);
       const messages = list("SELECT * FROM deliveries WHERE epoch=? AND (state='queued' OR (state='unknown' AND reconciliation IS NULL)) ORDER BY rowid", row.epoch);
       for (const item of messages) {
+        if (signal?.aborted) break;
         const save = (state, reconciliation = null) => run(
           'UPDATE deliveries SET state=?,reconciliation=? WHERE delivery_id=?', state, reconciliation, item.delivery_id);
         if (item.state === 'unknown') {
