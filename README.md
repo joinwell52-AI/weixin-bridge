@@ -1,10 +1,12 @@
 # 微信桥 · Weixin Bridge MCP
 
-**在微信里找 CodeFlowMu 数字员工交办工作。** 扫码绑定后，在普通微信的机器人会话里发消息。数字员工在 CodeFlowMu 里办理工作，进度和结果回到原会话。
+**在普通微信里续聊本机对话，或找 CodeFlowMu 数字员工交办工作。** 两种接入共用微信桥的扫码绑定、消息收发和投递能力。
 
 产品简称 **WXBR**，由 WX（微信）和 BR（Bridge）组成。npm 候选包和通用 MCP 服务标识为 `weixin-bridge-mcp`。
 
 [产品与实施方案](docs/product-design.md)
+
+**通用接入**计划支持续聊用户选定的 Codex、Cursor 本机会话，通用 MCP 通道已用独立应用验证。**专用接入**面向 CodeFlowMu 的任务对话、进度、建单和审批。
 
 ## 功能说明
 
