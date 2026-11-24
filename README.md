@@ -4,6 +4,8 @@
 
 产品简称 **WXBR**，由 WX（微信）和 BR（Bridge）组成。npm 候选包和通用 MCP 服务标识为 `weixin-bridge-mcp`。
 
+[产品与实施方案](docs/product-design.md)
+
 ## 功能说明
 
 | 功能 | 使用方式 |
