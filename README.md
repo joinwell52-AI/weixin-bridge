@@ -6,7 +6,7 @@
 
 [产品与实施方案](docs/product-design.md)
 
-**通用接入**计划支持续聊用户选定的 Codex、Cursor 本机会话，通用 MCP 通道已用独立应用验证。**专用接入**面向 CodeFlowMu 的任务对话、进度、建单和审批。
+**通用接入**提供 Codex 与 Cursor CLI 的会话适配器，通用 MCP 通道已用独立应用验证。**专用接入**面向 CodeFlowMu 的任务对话、进度、建单和审批。
 
 ## 功能说明
 
@@ -69,6 +69,7 @@ stdio 入口是安装目录的 `core/server.mjs`。宿主将端口和能力值�
 
 - [通用 MCP 配置示例](examples/mcp.config.json)
 - [通用服务配置示例](examples/core.config.json)
+- [Codex 和 Cursor 对话配置](docs/product-design.md#通用对话接入实施方案)
 - [工具、游标与投递合同](docs/tools.md)
 - [独立培训应用](examples/training-app.mjs)
 

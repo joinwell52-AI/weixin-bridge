@@ -1,0 +1,22 @@
+{
+  "account": "codex",
+  "conversation": "REPLACE-WITH-AUTHORIZED-WEIXIN-CONVERSATION-ID",
+  "initialTarget": "官网项目",
+  "targets": [
+    {
+      "name": "官网项目",
+      "kind": "codex",
+      "workspace": "E:/projects/website",
+      "command": "C:/Tools/Codex/codex.exe",
+      "sessionId": "REPLACE-WITH-LOCAL-CODEX-THREAD-ID"
+    },
+    {
+      "name": "报表项目",
+      "kind": "cursor",
+      "workspace": "E:/projects/reporting",
+      "command": "E:/wx-install/host-runtimes/cursor/dist-package/node.exe",
+      "args": ["E:/wx-install/host-runtimes/cursor/dist-package/index.js"],
+      "sessionId": "REPLACE-WITH-CURSOR-CLI-SESSION-ID"
+    }
+  ]
+}

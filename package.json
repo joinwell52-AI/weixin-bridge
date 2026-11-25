@@ -12,7 +12,8 @@
     "weixin-bridge-mcp": "core/server.mjs",
     "weixin-bridge-service": "core/service.mjs",
     "weixin-bridge-training-app": "examples/training-app.mjs",
-    "weixin-bridge-codeflowmu": "adapters/codeflowmu/service.mjs"
+    "weixin-bridge-codeflowmu": "adapters/codeflowmu/service.mjs",
+    "weixin-bridge-conversation": "adapters/conversation/service.mjs"
   },
   "files": [
     "weixin-mcp/*.mjs",
@@ -23,10 +24,13 @@
     "core/*.mjs",
     "!core/*.test.mjs",
     "adapters/codeflowmu/*.mjs",
-    "!adapters/codeflowmu/*.test.mjs"
+    "!adapters/codeflowmu/*.test.mjs",
+    "adapters/store.mjs",
+    "adapters/conversation/*.mjs",
+    "!adapters/conversation/*.test.mjs"
   ],
   "scripts": {
-    "test": "node --test core/*.test.mjs adapters/codeflowmu/*.test.mjs weixin-mcp/*.test.mjs page-demo/service.test.mjs page-preview/preview.test.mjs weixin-probe/probe.test.mjs"
+    "test": "node --test core/*.test.mjs adapters/codeflowmu/*.test.mjs adapters/conversation/*.test.mjs weixin-mcp/*.test.mjs page-demo/service.test.mjs page-preview/preview.test.mjs weixin-probe/probe.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
