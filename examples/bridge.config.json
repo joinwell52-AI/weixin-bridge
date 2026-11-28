@@ -4,9 +4,11 @@
     "principal": "employee-001",
     "workspace": "pilot",
     "instance": "codeflowmu-pilot",
+    "taskId": "task-example-vehicle-delivery",
     "accountId": "delivery",
     "conversationId": "REPLACE-WITH-GRANTED-CONVERSATION-ID"
   },
+  "projectDirectory": "E:/projects/pilot",
   "hostUrl": "http://127.0.0.1:8768/weixin/",
   "publicOrigin": "https://pages.example.com",
   "pageEntry": "E:/wx-install/node_modules/instant-page-mcp/bin/mcp.mjs"

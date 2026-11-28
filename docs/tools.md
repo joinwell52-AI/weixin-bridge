@@ -1,10 +1,47 @@
 # 通用 MCP 工具合同
 
+## 本机管理员配置
+
+在本机管理宿主注册一个独立的 stdio MCP，命令使用安装后的 `weixin-bridge-admin`，参数为 `--local-admin`。进程从 `WX_FORM_CONFIG`、`CFM_WEIXIN_CONFIG` 和 `WX_CONVERSATION_CONFIG` 读取对应的配置路径，可按实际部署登记所需的服务。管理工具在这个本机 MCP 入口提供。
+
+| 工具 | 参数与作用 |
+| --- | --- |
+| `weixin_admin_get_settings` | 查询当前语言、支持的语言、转发模式、地址、表单目录、通用对话目标，以及 CodeFlowMu 工作区、任务窗口和本地归档目录。 |
+| `weixin_admin_list_conversations` | 无参数。返回此微信账号的目标列表、当前对话 `current_target`，以及本机状态库是否可用 `state_available`。 |
+| `weixin_admin_switch_conversation` | 传已登记的目标名称 `name`。写入微信会话选中项，新入站消息使用所选目标，已进入处理的消息仍由原目标回复。 |
+| `weixin_admin_set_language` | 传 `language`，`zh-CN` 为简体中文（默认），`en` 为英文。设置保存到本机，适用于读取同一语言配置的全部连接。 |
+| `weixin_admin_list_host_presets` | 列出内置宿主、接入协议、本机入口检测结果和官方接入文档。 |
+| `weixin_admin_list_preset_sessions` | 传 ACP 宿主 `preset` 和工作目录 `workspace`，查询已有会话。可传 `command`、`args` 指定程序入口，传 `cursor` 翻页。 |
+| `weixin_admin_set_host_preset` | 传 `preset`、显示名 `name`、已有会话 `session_id`。ACP 宿主还需 `workspace`。按回执重启对话适配器，微信对话列表即可选择新登记的会话。 |
+| `weixin_admin_set_http_target` | 登记会话事件 API 基址 `endpoint`、已有会话 `session_id`、凭据环境变量名 `token_env` 和显示名称 `name`。重启对话适配器后生效。 |
+| `weixin_admin_set_acp_target` | 登记名称 `name`、本机程序 `command`、工作目录 `workspace` 和已有会话 `session_id`，可带程序参数 `args` 及显示名 `host_name`。使用管理员认可的本机程序和参数。 |
+| `weixin_admin_allow_origin` | 传 `account`、`origin`，为该账号的表单发布授权增加一个 HTTPS 地址。 |
+| `weixin_admin_set_relay` | 传数字 `mode`，`0` 是免费，`1` 是自有服务器。传可选的 `origin` 可更新该档的地址。 |
+| `weixin_admin_set_official_relay_tunnel` | 保存官方转发的 `host`、`user`、本机 `identity_file`、`known_hosts_file`，可选 `ssh_port` 和 `remote_port`。模式 `1` 下由微信桥发布服务负责 SSH 连接和自动重连。 |
+| `weixin_admin_set_page_directory` | 传 Windows 绝对路径 `directory`。停止发布服务后，可由工具复制每个账号的页面和已整理结果，再保存新目录。源记录保留，可作为回退。 |
+| `weixin_admin_set_file_limits` | 传 `max_file_mib` 和 `quota_mib` 配置「我的文件」单文件上限与每用户配额，默认 1024 和 5120。重启发布服务后生效。 |
+| `weixin_admin_grant_file_folder` | 传已绑定微信的 `account`、手机端显示的 `name` 和本机绝对路径 `directory`，授予该微信用户查看和下载权限。 |
+| `weixin_admin_revoke_file_folder` | 传 `account` 和 `name`。撤销后该用户刷新时不再看到文件夹，旧下载地址也会失效。 |
+| `weixin_admin_set_task_window` | 传已由 CodeFlowMu 宿主授权的根任务号 `task_id`。保存此微信适配器对应的任务聊天窗口，重启适配器后生效。 |
+| `weixin_admin_set_project_directory` | 传已存在的项目绝对路径 `directory`，保存为当前已授权 CodeFlowMu 工作区的归档目录。 |
+
+CodeFlowMu 的模型、执行架构和团队设置通过 CodeFlowMu 的「AI 接入方案」管理。已获授权的 PM 根任务可使用宿主原生 `codeflowmu_access_schemes`。[CodeFlowMu 接入说明](codeflowmu-host.md#ai-接入方案)
+
+`weixin_admin_set_host_preset`、`weixin_admin_set_acp_target` 和 `weixin_admin_set_http_target` 默认先验证指定会话。无法连接时，返回简体中文或英文的 `message` 与稳定错误码 `code`，本次配置不写入。传 `check_only: true` 可只验证，传 `verify_connection: false` 可提前保存离线配置，回执会显示 `connection_status: unverified`。
+
+对话管理工具使用管理员进程的 `WX_CONVERSATION_CONFIG` 和同一适配器的 `WX_CONVERSATION_DATA_DIR`。每个微信连接应登记自己的管理员 MCP 配置。适配器首次启动后即可切换已加载的目标，微信端发送「对话列表」也会读到选中项。新增或修改目标需要先重启对话适配器。没有状态库时，切换返回 `conversation_state_unavailable`。
+
+使用新地址时先授权对应账号，再切换转发。工具返回 `restart_required`，列出本次保存涉及的服务。`channel` 是微信通道，`forms` 是表单发布，`codeflowmu` 是数字员工适配器，`conversation` 是通用对话适配器。服务重启后使用新设置。迁移时遇到同名目录会保留现有内容，并返回 `destination_in_use`。管理员工具读取和写入固定的本机配置。
+
+Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工具写入。自定义部署可以将 `WX_BRIDGE_LANGUAGE_FILE` 设为本机绝对路径，管理员 MCP、各服务和各 MCP 入口须指向同一文件。语言切换回执中的 `channel_mcp`、`forms_mcp`、`codeflowmu_mcp` 分别表示通道、表单和兼容 MCP 子进程，重新连接对应 MCP 即可加载新工具说明。管理员 MCP 自己重新发现工具时会读取新设置。已发布表单的链接、原语言和提交记录由原请求保留。
+
+## 通用通道
+
 服务监听本机回环端口。MCP 子进程使用 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`。每个授权主体在服务配置中有稳定 `id`、独立能力值环境变量、可操作账号别名、HTTPS 来源清单及可选 `allowProactive`。一个主体和一个账号构成一个独立订阅。工具发现会公布每项操作的请求和响应 JSON Schema，错误响应使用结构化 code。
 
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
-| `weixin_channel_status` | `{}` | `accounts[]` 含获准的 `account_id`、`state`、绑定时的 `conversation_id`。同时返回 `receive_types`、`send_types` 和 `link_format`。 |
+| `weixin_channel_status` | `{}` | `accounts[]` 含获准的 `account_id`、`state`、绑定时的 `conversation_id` 和可选的 `welcome_state`。同时返回 `receive_types`、`send_types` 和 `link_format`。 |
 | `weixin_read_events` | `account_id`，可选整数 `cursor`、`limit` | `events[]`、`next_cursor`。默认从已确认位置读取 20 条，最多 100 条。 |
 | `weixin_ack_events` | `account_id`、`cursor` | 已确认位置 `cursor`。确认到指定位置前的事件均已处理，重复确认安全。 |
 | `weixin_send_message` | `account_id`、`conversation_id`、`request_id`、`content`，可选 `reply_to` | `delivery_id`、`account_id`、`conversation_id`、`request_id`、`state`。 |
@@ -18,6 +55,8 @@
 相同宿主、账号绑定及请求编号内，同一会话、回复引用和规范化内容复用原投递。重复编号配不同内容返回 `conflict`。投递状态包括 `queued`、`sending`、`accepted`、`failed`、`unknown`、`expired`。平台返回成功码或有效服务端消息 ID 时为 `accepted`，手机收到和打开页面需单独核验。请求可能已发出而回执丢失时，保持 `unknown` 并停止重发。通道有查询能力时以投递 ID 对账。停服时，仅已开始发送且回执未确认的投递记为未知，尚未开始的项保留在队列中。当前 iLink 路径没有已确认可用的查询 API，故记录 `reconciliation: "unsupported"`。
 
 主动通知须由管理员给宿主启用 `allowProactive`，且原会话至少收到一条带微信上下文的消息。此时省略 `reply_to` 使用该会话最新可用的上下文，平台仍可拒绝。当前启用扫码主体的一对一机器人会话、文本和 HTTPS 链接。为宿主配置附件目录后，可收发图片与文件。[腾讯公开协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)
+
+扫码确认后的欢迎语由桥接服务发给刚绑定的账号。它在绑定事务中入队，每次绑定只创建一条，独立于 MCP 宿主的普通主动通知权限。扫码确认响应未提供聊天上下文，欢迎语请求省略 `context_token`。只有返回有效消息编号才记作 `accepted`；仅成功码、回执缺失或网络结果不明时记作 `unknown`。可通过 `welcome_state` 核对平台结果，真机收到仍需单独核验。[腾讯发送协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md#sendmessage) · [无上下文场景讨论](https://github.com/Tencent/openclaw-weixin/pull/247)
 
 ## 多个机器人与附件
 

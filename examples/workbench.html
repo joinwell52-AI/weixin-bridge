@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>微信桥 · 工作台</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 16px/1.55 "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+      color: #15372d;
+      background: #f3f6f2;
+      --ink: #15372d;
+      --muted: #435c50;
+      --line: #dce6de;
+      --green: #14664e;
+      --white: #fff;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    .wrap { width: min(100% - 48px, 1080px); margin-inline: auto; }
+    header { background: var(--white); border-bottom: 1px solid var(--line); }
+    nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 68px; padding-block: 6px; }
+    .brand { display: block; flex: none; width: clamp(8rem, 38vw, 11rem); height: auto; }
+    .header-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+    button { font: inherit; }
+    [hidden] { display: none !important; }
+    button { cursor: pointer; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #338a6d; outline-offset: 3px; }
+    .locale {
+      padding: 6px 10px;
+      color: var(--ink);
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      font-size: .875rem;
+    }
+    main { padding-block: clamp(48px, 8vw, 95px); }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(2.3rem, 7vw, 4rem); line-height: 1.15; letter-spacing: -.055em; overflow-wrap: anywhere; }
+    .grid { display: grid; grid-template-columns: 1.12fr 1fr; gap: 22px; margin-top: 34px; align-items: stretch; }
+    .panel {
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: clamp(22px, 3vw, 32px);
+      background: var(--white);
+    }
+    h2 { font-size: 1.3rem; line-height: 1.3; margin-bottom: 18px; }
+    ol { margin: 0; padding: 0; list-style: none; }
+    li { display: grid; align-items: center; grid-template-columns: 27px minmax(0, 1fr) auto; gap: 14px; padding: 14px 0; }
+    li + li { border-top: 1px solid var(--line); }
+    li:last-child { padding-bottom: 0; }
+    .route-number {
+      display: grid;
+      place-items: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      color: var(--green);
+      background: #eaf2ea;
+      font-size: .875rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .line-title { font-weight: 700; overflow-wrap: anywhere; }
+    .status { color: var(--muted); }
+    .selected { color: var(--green); font-size: .85rem; font-weight: 650; }
+    .files { border-color: #d3e5d8; background: #eaf2ea; }
+    .instructions { color: var(--muted); margin-bottom: 24px; }
+    .open {
+      display: inline-flex;
+      align-items: center;
+      text-decoration: none;
+      min-height: 46px;
+      padding: 10px 16px;
+      color: var(--white);
+      background: var(--green);
+      border: 0;
+      border-radius: 9px;
+      font-weight: 650;
+    }
+    .open:hover { background: #0e543f; }
+    dialog {
+      width: min(calc(100% - 32px), 530px);
+      max-height: calc(100dvh - 32px);
+      padding: 24px;
+      color: var(--ink);
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+    }
+    dialog::backdrop { background: rgb(21 55 45 / 40%); }
+    dl { margin: 0 0 18px; }
+    dt { margin-top: 12px; font-weight: 700; }
+    dd { margin: 2px 0 0; color: var(--muted); }
+    @media (max-width: 720px) {
+      .wrap { width: calc(100% - 32px); }
+      .grid { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 24px; }
+      .open { justify-content: center; width: 100%; }
+    }
+    @media (max-width: 380px) {
+      nav { flex-wrap: wrap; gap: 6px 12px; }
+      .header-actions { margin-inline-start: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="wrap" aria-label="微信桥" data-label-en="Weixin Bridge">
+      <img class="brand" src="./assets/weixin-bridge-workbench-logo.jpg" width="624" height="230" alt="微信桥 · Weixin Bridge">
+      <div class="header-actions">
+        <button class="locale" id="show-help" type="button" data-en="Help">帮助</button>
+        <button class="locale" id="sign-out" type="button" data-en="Sign out this browser" hidden>退出此浏览器</button>
+        <button class="locale" id="language" type="button" lang="en">English</button>
+      </div>
+    </nav>
+  </header>
+  <main class="wrap">
+    <h1 id="workspace-title">我的工作台</h1>
+    <div class="grid">
+      <section class="panel" aria-labelledby="routes">
+        <h2 id="routes" data-en="Conversations">对话列表</h2>
+        <p class="status" id="route-status" role="status">授权后显示已登记的对话。</p>
+        <ol id="conversation-list" role="list" hidden></ol>
+      </section>
+      <section class="panel files" aria-labelledby="files">
+        <h2 id="files" data-en="My files">我的文件</h2>
+        <p id="file-help" class="instructions">在原微信会话发「工作台」，点微信桥发来的专属入口。</p>
+        <a class="open" id="open-files" href="/workbench/files" data-en="Open My files" hidden>打开我的文件</a>
+      </section>
+    </div>
+  </main>
+  <dialog id="guide" aria-labelledby="guide-title">
+    <h2 id="guide-title" data-en="Weixin Bridge guide">微信桥使用说明</h2>
+    <dl>
+      <dt data-en="Workspace">工作台</dt>
+      <dd data-en="Send “/workbench” in the original WeChat chat and open the reply. This browser stays signed in for seven days.">在原微信会话发「工作台」，点微信桥回的链接。此浏览器可在接下来 7 天直接进入。</dd>
+      <dt data-en="Conversations">对话列表</dt>
+      <dd data-en="The workbench marks your current chat. To switch, send “/sessions” in WeChat, then reply “I choose 2” to select the second chat.">页面标出当前对话。想切换时，在微信发「对话列表」，然后回复「我选2」切到第 2 条。</dd>
+      <dt data-en="My files">我的文件</dt>
+      <dd data-en="Open My files here or send “/files” in WeChat. To save a chat attachment, send it, then reply “/save-file”.">在工作台直接打开，也可以在微信发「我的文件」。想归档聊天附件，发文件后再说「保存到我的文件」。</dd>
+      <dt data-en="Desktop links">电脑打开链接</dt>
+      <dd data-en="If PC WeChat shows a URL as plain text, copy the full URL into your browser. Sign out when you finish on a shared computer.">PC 微信如果把网址显示成普通文字，把完整网址复制到电脑浏览器打开。在共用电脑上用完可退出此浏览器。</dd>
+    </dl>
+    <button class="locale" id="close-help" type="button" autofocus data-en="Close">关闭</button>
+  </dialog>
+  <script>
+    const translations = [...document.querySelectorAll('[data-en]')].map(element => ({
+      element, chinese: element.textContent, english: element.dataset.en
+    }));
+    const guide = document.getElementById('guide');
+    document.getElementById('show-help').addEventListener('click', () => guide.showModal());
+    document.getElementById('close-help').addEventListener('click', () => guide.close());
+    const navigation = document.querySelector('nav');
+    const language = document.getElementById('language');
+    const signOut = document.getElementById('sign-out');
+    const title = document.getElementById('workspace-title');
+    const list = document.getElementById('conversation-list');
+    const routeStatus = document.getElementById('route-status');
+    const fileHelp = document.getElementById('file-help');
+    const openFiles = document.getElementById('open-files');
+    let english = false;
+    let profile;
+    let unavailable = false;
+    const text = (chinese, translated) => english ? translated : chinese;
+    function render() {
+      const nickname = profile?.preferredName;
+      title.textContent = nickname
+        ? text(nickname + '的工作台', nickname + '’s workspace')
+        : text('我的工作台', 'My workspace');
+      const conversations = profile?.conversations ?? [];
+      list.replaceChildren();
+      conversations.forEach(({ name, selected, label: signature }, index) => {
+        const item = document.createElement('li');
+        const number = document.createElement('span');
+        number.className = 'route-number';
+        number.setAttribute('aria-hidden', 'true');
+        number.textContent = String(index + 1);
+        const label = document.createElement('span');
+        label.className = 'line-title';
+        label.textContent = signature ?? name;
+        item.append(number, label);
+        if (selected) {
+          const badge = document.createElement('span');
+          badge.className = 'selected';
+          badge.textContent = text('当前', 'Current');
+          item.append(badge);
+        }
+        list.append(item);
+      });
+      list.hidden = conversations.length === 0;
+      routeStatus.hidden = conversations.length > 0;
+      routeStatus.textContent = unavailable ? text('暂时无法读取对话列表。', 'Conversations are temporarily unavailable.')
+        : profile ? text('这个微信账号还没有登记对话。', 'This WeChat account has no registered conversations.')
+          : text('授权后显示已登记的对话。', 'Authorize this browser to see your registered conversations.');
+      signOut.hidden = !profile;
+      openFiles.hidden = !profile;
+      fileHelp.hidden = Boolean(profile);
+      fileHelp.textContent = location.protocol === 'file:'
+        ? text('请通过部署的 HTTPS 工作台打开个人文件。', 'Use the deployed HTTPS workspace to open your files.')
+        : text('在原微信会话发「工作台」，点微信桥发来的专属入口。',
+          'Send “工作台” in the original WeChat chat and open the private link from Weixin Bridge.');
+    }
+    async function loadProfile() {
+      if (location.protocol === 'file:') { render(); return; }
+      try {
+        const response = await fetch('/workbench/profile', { cache: 'no-store' });
+        if (response.status === 401) profile = undefined;
+        else if (response.ok) profile = await response.json();
+        else throw new Error('workspace unavailable');
+        unavailable = false;
+      } catch {
+        profile = undefined;
+        unavailable = true;
+      }
+      render();
+    }
+    language.addEventListener('click', () => {
+      english = !english;
+      document.documentElement.lang = english ? 'en' : 'zh-CN';
+      document.title = text('微信桥 · 工作台', 'Weixin Bridge · Workspace');
+      navigation.setAttribute('aria-label', text('微信桥', navigation.dataset.labelEn));
+      language.textContent = text('English', '简体中文');
+      language.lang = text('en', 'zh-CN');
+      for (const entry of translations) entry.element.textContent = text(entry.chinese, entry.english);
+      render();
+    });
+    signOut.addEventListener('click', async () => {
+      signOut.disabled = true;
+      try {
+        const response = await fetch('/workbench/profile', { method: 'POST', headers: { 'x-wxbr-csrf': profile.csrf } });
+        if (response.status !== 204) throw new Error('could not sign out');
+        await loadProfile();
+      } catch {
+        await loadProfile();
+        if (profile) window.alert(text('暂时无法退出，请重试。', 'Unable to sign out. Try again.'));
+      } finally { signOut.disabled = false; }
+    });
+    async function enterWorkspace() {
+      if (location.hash === '#wechat') {
+        try {
+          await fetch('/workbench/profile', { method: 'POST', headers: { 'x-wxbr-connect': '1' } });
+          history.replaceState(null, '', '/workbench');
+        } catch { /* The public workspace can still show how to request a link. */ }
+      }
+      await loadProfile();
+    }
+    window.addEventListener('pageshow', event => { if (event.persisted) void loadProfile(); });
+    if (location.hash === '#wechat' && document.visibilityState === 'hidden') {
+      document.addEventListener('visibilitychange', () => { void enterWorkspace(); }, { once: true });
+    } else void enterWorkspace();
+  </script>
+</body>
+</html>

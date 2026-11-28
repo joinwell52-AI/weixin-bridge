@@ -3,12 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { exportMedia, fetchMedia, snapshotMedia, validFileName } from './media.mjs';
 
 export class RequestError extends Error {
-  constructor(code) { super(code); }
+  constructor(code, options) { super(code, options); }
 }
 const fail = code => { throw new RequestError(code); };
 const identifier = value => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(value);
 const nonempty = (value, max) => typeof value === 'string' && value.trim() && value.length <= max;
 const number = value => Number.isSafeInteger(value) && value >= 0;
+const bindingHost = '$binding';
+const welcomeRequest = 'welcome';
 const publicDelivery = ({ delivery_id, account_id, conversation_id, request_id, state, reconciliation }) =>
   ({ delivery_id, account_id, conversation_id, request_id, state, ...(reconciliation && { reconciliation }) });
 
@@ -49,6 +51,8 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const status = new Map();
   const account = id => get('SELECT * FROM accounts WHERE id=?', id);
+  const bindingWelcomeState = epoch => get('SELECT state FROM deliveries WHERE epoch=? AND host=? AND request_id=?',
+    epoch, bindingHost, welcomeRequest)?.state;
   function active(id) {
     const row = account(id);
     if (!row?.active) fail('not_bound');
@@ -90,12 +94,26 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
     close: () => db.close(),
     account,
     setStatus: (id, state) => status.set(id, state),
-    bind(id, bot, peer) {
+    bindingWelcomeState(id) { return bindingWelcomeState(active(id).epoch); },
+    bind(id, bot, peer, welcome) {
       if (!identifier(id) || !nonempty(bot, 512) || !nonempty(peer, 512)) fail('invalid_binding');
       if (account(id)?.active) fail('already_bound');
-      run(`INSERT INTO accounts VALUES (?,?,?,?,?,1,'')
-        ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,bot=excluded.bot,peer=excluded.peer,
-        conversation=excluded.conversation,active=1,cursor=''`, id, randomUUID(), bot, peer, randomUUID());
+      const content = welcome === undefined ? undefined : checkContent({ type: 'text', text: welcome }, {});
+      const epoch = randomUUID(), conversation = randomUUID();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        run(`INSERT INTO accounts VALUES (?,?,?,?,?,1,'')
+          ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,bot=excluded.bot,peer=excluded.peer,
+          conversation=excluded.conversation,active=1,cursor=''`, id, epoch, bot, peer, conversation);
+        if (content) {
+          run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,NULL,?,NULL)',
+            randomUUID(), id, conversation, epoch, bindingHost, welcomeRequest, JSON.stringify(content), 'queued');
+        }
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     },
     revoke(id) {
       const row = account(id);
@@ -133,8 +151,9 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
         const media = host.mediaDirectory ? ['image', 'file'] : [];
         return { accounts: host.accounts.map(id => {
           const row = account(id);
+          const welcome = row?.active ? bindingWelcomeState(row.epoch) : undefined;
           return { account_id: id, state: row?.active ? status.get(id) ?? 'offline' : 'unbound',
-            ...(row?.active && { conversation_id: row.conversation }) };
+            ...(row?.active && { conversation_id: row.conversation }), ...(welcome && { welcome_state: welcome }) };
         }), receive_types: ['text', ...media], send_types: ['text', 'link', ...media], link_format: 'text' };
       }
       const row = authorized(host, args.account_id);
@@ -228,13 +247,16 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
           } catch { /* Keep eligible for reconciliation on the next pass. */ }
           continue;
         }
+        const isBindingWelcome = item.host === bindingHost;
         const host = grants.get(item.host);
-        if (!host?.accounts.includes(id) || (!item.reply && !host.allowProactive)) { save('failed'); continue; }
+        if (!isBindingWelcome && (!host?.accounts.includes(id) || (!item.reply && !host.allowProactive))) {
+          save('failed'); continue;
+        }
         const content = JSON.parse(item.body);
-        try { checkContent(content, host); } catch { save('failed'); continue; }
-        const target = item.reply ? event(item.reply, row.epoch) : get(
+        try { checkContent(content, host ?? {}); } catch { save('failed'); continue; }
+        const target = isBindingWelcome ? undefined : item.reply ? event(item.reply, row.epoch) : get(
           "SELECT * FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1", row.epoch);
-        if (!target?.token) { save('expired'); continue; }
+        if (!isBindingWelcome && !target?.token) { save('expired'); continue; }
         const body = content.type === 'text' ? content.text : [content.title, content.url].filter(Boolean).join('\n');
         let attachment;
         if (content.name) {
@@ -244,7 +266,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
         }
         save('sending');
         try {
-          const state = await transport.send({ id: item.delivery_id, peer: row.peer, token: target.token, body,
+          const state = await transport.send({ id: item.delivery_id, peer: row.peer, token: target?.token, body,
             ...(attachment && { attachment }) });
           save(['accepted', 'failed', 'expired', 'queued'].includes(state) ? state : 'unknown');
           if (state === 'expired') break;

@@ -2,6 +2,11 @@
   "name": "weixin-bridge-mcp",
   "version": "0.1.0",
   "description": "微信桥 · Weixin Bridge MCP",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joinwell52-AI/codeflowmu-weixin-mcp.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -10,27 +15,35 @@
     "codeflowmu-weixin-mcp": "weixin-mcp/server.mjs",
     "codeflowmu-weixin-service": "weixin-mcp/service.mjs",
     "weixin-bridge-mcp": "core/server.mjs",
+    "weixin-bridge-admin": "adapters/admin-entry.mjs",
     "weixin-bridge-service": "core/service.mjs",
     "weixin-bridge-training-app": "examples/training-app.mjs",
     "weixin-bridge-codeflowmu": "adapters/codeflowmu/service.mjs",
-    "weixin-bridge-conversation": "adapters/conversation/service.mjs"
+    "weixin-bridge-conversation": "adapters/conversation/service.mjs",
+    "weixin-bridge-forms": "adapters/conversation/forms-entry.mjs"
   },
   "files": [
     "weixin-mcp/*.mjs",
     "!weixin-mcp/*.test.mjs",
     "README.md",
-    "docs",
+    "README.en.md",
+    "docs/*.md",
+    "docs/assets/weixin-bridge-logo-final.png",
+    "docs/assets/weixin-bridge-icon.png",
     "examples",
     "core/*.mjs",
     "!core/*.test.mjs",
     "adapters/codeflowmu/*.mjs",
     "!adapters/codeflowmu/*.test.mjs",
     "adapters/store.mjs",
+    "adapters/admin-config.mjs",
+    "adapters/admin-entry.mjs",
+    "adapters/review-export.mjs",
     "adapters/conversation/*.mjs",
     "!adapters/conversation/*.test.mjs"
   ],
   "scripts": {
-    "test": "node --test core/*.test.mjs adapters/codeflowmu/*.test.mjs adapters/conversation/*.test.mjs weixin-mcp/*.test.mjs page-demo/service.test.mjs page-preview/preview.test.mjs weixin-probe/probe.test.mjs"
+    "test": "node --test core/*.test.mjs adapters/admin.test.mjs adapters/codeflowmu/*.test.mjs adapters/conversation/*.test.mjs weixin-mcp/*.test.mjs page-demo/service.test.mjs page-preview/preview.test.mjs weixin-probe/probe.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",

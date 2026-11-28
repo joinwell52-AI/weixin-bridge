@@ -80,7 +80,8 @@ export function createILinkTransport(credentials, request = fetch) {
         }, signal, 10_000);
         if ((typeof result.ret === 'number' && result.ret !== 0) ||
             (typeof result.errcode === 'number' && result.errcode !== 0)) return 'failed';
-        return result.ret === 0 || messageId(result.message_id) ? 'accepted' : 'unknown';
+        // A bare success code can hide a dropped send when no conversation context exists yet.
+        return messageId(result.message_id) || (token && result.ret === 0) ? 'accepted' : 'unknown';
       } catch (error) {
         if (error instanceof SessionExpired) return 'expired';
         throw error;

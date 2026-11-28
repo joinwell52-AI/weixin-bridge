@@ -114,7 +114,7 @@ export async function fetchMedia(attachment, request = fetch) {
   return data;
 }
 
-function imageSuffix(data) {
+export function imageSuffix(data) {
   if (data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return '.png';
   if (data.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) return '.jpg';
   if (/^GIF8[79]a$/.test(data.subarray(0, 6).toString('ascii'))) return '.gif';

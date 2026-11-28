@@ -1,17 +1,32 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { localize } from '../../core/language.mjs';
+import { askHttpSession } from './http-session.mjs';
 import { EventEmitter, on } from 'node:events';
-import { relative } from 'node:path';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
 const identity = { name: 'weixin-bridge', version: '0.1.0' };
 const turnTimeout = 180_000;
+const exec = promisify(execFile);
+const protocolArguments = new Map([
+  ['codex', ['app-server']], ['codex-queue', ['app-server']], ['cursor', ['acp']], ['acp', []]
+]);
+
+function hostEnvironment() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^(?:WX_(?:MCP|CONVERSATION|FORM)_|CFM_WEIXIN_)/iu.test(key)) delete env[key];
+  }
+  return env;
+}
 
 function connect(target, handleRequest) {
-  const env = { ...process.env };
-  for (const key of ['WX_MCP_TOKEN', 'WX_MCP_CONFIG', 'WX_MCP_DATA_DIR']) delete env[key];
-  const processArgs = target.kind === 'codex' ? ['app-server'] : ['acp'];
-  const child = spawn(target.command, [...target.args, ...processArgs], {
-    cwd: target.workspace, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']
+  const child = spawn(target.command, [...(target.args ?? []), ...protocolArguments.get(target.kind)], {
+    cwd: target.workspace, env: hostEnvironment(), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']
   });
   const notifications = new EventEmitter();
   const pending = new Map();
@@ -78,7 +93,79 @@ function connect(target, handleRequest) {
   };
 }
 
-async function codex(target, input) {
+function checkCodexThread(target, result) {
+  if (result?.thread?.id !== target.sessionId || typeof result.thread.cwd !== 'string' ||
+      relative(target.workspace, result.thread.cwd) !== '') throw new Error('host_session_mismatch');
+}
+
+async function modelForTurn(path, turnId) {
+  if (typeof path !== 'string' || !isAbsolute(path) || !path.endsWith('.jsonl') || typeof turnId !== 'string') return;
+  const input = createReadStream(path, { encoding: 'utf8' });
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  let model;
+  try {
+    for await (const line of lines) {
+      if (!line.includes('"turn_context"') || !line.includes(turnId)) continue;
+      try {
+        const entry = JSON.parse(line);
+        if (entry.type === 'turn_context' && entry.payload?.turn_id === turnId && typeof entry.payload.model === 'string') {
+          model = entry.payload.model;
+        }
+      } catch { /* Ignore incomplete or invalid history records. */ }
+    }
+  } catch { /* An unavailable local history cannot confirm a model for this turn. */ }
+  finally { lines.close(); input.destroy(); }
+  return model;
+}
+
+async function queuedCodex(target, input, { eventId, recover, onQueued, onTurnState, sourceName, onModel, language }) {
+  if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
+  const code = createHash('sha256').update(eventId).digest('hex').slice(0, 12);
+  const markerFor = (channel, name) => '【' + channel + (name ? ' · ' + name + ' · ' : ' ') + 'WXBR ' + code + '】';
+  const marker = markerFor(localize(language, '微信', 'WeChat'), sourceName);
+  const markers = ['微信', 'WeChat'].flatMap(channel => [markerFor(channel, sourceName), markerFor(channel)]);
+  const peer = connect(target, () => undefined);
+  try {
+    await peer.request('initialize', { clientInfo: identity });
+    peer.notify('initialized');
+    const read = await peer.request('thread/read', { threadId: target.sessionId, includeTurns: false });
+    checkCodexThread(target, read);
+    if (!recover) {
+      await exec(target.command, [...target.args, 'queue', '--thread', target.sessionId, '--message=' + marker + '\n' + input], {
+        cwd: target.workspace, env: hostEnvironment(), windowsHide: true, timeout: 15_000
+      });
+      onQueued?.();
+    }
+    const deadline = Date.now() + (recover ? 180_000 : 15 * 60_000);
+    let turnState;
+    while (Date.now() < deadline) {
+      const { data } = await peer.request('thread/turns/list', {
+        threadId: target.sessionId, limit: 20, sortDirection: 'desc', itemsView: 'full'
+      });
+      const turn = data.find(candidate => candidate.items?.some(item => item.type === 'userMessage' &&
+        item.content?.some(part => part.type === 'text' &&
+          markers.some(value => part.text.startsWith(value + '\n')))));
+      const state = turn || turnState === 'started' ? 'started' : 'waiting';
+      if (state !== turnState) {
+        turnState = state;
+        onTurnState?.(state);
+      }
+      if (turn?.status === 'completed') {
+        if (onModel) onModel(await modelForTurn(read.thread.path, turn.id));
+        return turn.items.findLast(item => item.type === 'agentMessage' && item.phase !== 'commentary')?.text;
+      }
+      // A separate App Server can report an actively written turn as interrupted
+      // until its terminal record is available in stored history.
+      if (turn?.status === 'failed' && turn.error) throw new Error('host_turn_failed');
+      await delay(1200);
+    }
+    throw new Error('host_queue_unconfirmed');
+  } finally {
+    peer.close();
+  }
+}
+
+async function codex(target, input, onModel) {
   const peer = connect(target, ({ method }) => {
     if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
       return { decision: 'decline' };
@@ -95,10 +182,7 @@ async function codex(target, input) {
       }
       throw error;
     });
-    if (resumed?.thread?.id !== target.sessionId || typeof resumed.thread.cwd !== 'string' ||
-        relative(target.workspace, resumed.thread.cwd) !== '') {
-      throw new Error('host_session_mismatch');
-    }
+    checkCodexThread(target, resumed);
     const events = peer.events();
     try {
       const started = await peer.request('turn/start', {
@@ -114,6 +198,7 @@ async function codex(target, input) {
             params.item.phase !== 'commentary') answer = params.item.text;
         if (method === 'turn/completed' && params.turn?.id === turnId) {
           if (params.turn.status !== 'completed') throw new Error('host_turn_failed');
+          if (onModel) onModel(await modelForTurn(resumed.thread.path, turnId));
           return answer;
         }
       }
@@ -126,18 +211,84 @@ async function codex(target, input) {
   }
 }
 
-async function cursor(target, input) {
-  const peer = connect(target, ({ method }) => {
+function acpModel(state) {
+  const option = Array.isArray(state?.configOptions) && state.configOptions.find(item =>
+    item?.category === 'model' && item.type === 'select');
+  const value = option?.currentValue ?? state?.models?.currentModelId;
+  return typeof value === 'string' && !/^(?:auto|default)$/i.test(value) ? value : undefined;
+}
+
+function connectAcp(target) {
+  return connect(target, ({ method }) => {
     if (method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
   });
+}
+
+async function acpCapabilities(peer, target, timeout) {
+  const setup = await peer.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: identity }, timeout);
+  if (setup?.protocolVersion !== 1 && (target.kind === 'acp' || setup?.protocolVersion !== undefined)) {
+    throw new Error('host_acp_version_unsupported');
+  }
+  const capabilities = setup?.agentCapabilities;
+  const resume = capabilities?.sessionCapabilities?.resume;
+  const method = capabilities?.loadSession === true ? 'session/load' :
+    resume && typeof resume === 'object' && !Array.isArray(resume) ? 'session/resume' : undefined;
+  if (!method) throw new Error('host_cannot_resume');
+  return { method, list: capabilities?.sessionCapabilities?.list };
+}
+
+async function restoreAcpSession(peer, method, target, timeout) {
   try {
-    const setup = await peer.request('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: identity });
-    if (!setup?.agentCapabilities?.loadSession) throw new Error('host_cannot_resume');
-    await peer.request('session/load', { sessionId: target.sessionId, cwd: target.workspace, mcpServers: [] });
+    return await peer.request(method, { sessionId: target.sessionId, cwd: target.workspace, mcpServers: [] }, timeout);
+  } catch (error) {
+    if (error.cause && error.cause.code !== -32000) throw new Error('host_session_access_failed');
+    throw error;
+  }
+}
+
+export async function checkAcpSession(target) {
+  const peer = connectAcp(target);
+  try {
+    const { method } = await acpCapabilities(peer, target, 10_000);
+    await restoreAcpSession(peer, method, target, 10_000);
+    return { session_method: method };
+  } finally { peer.close(); }
+}
+
+export async function listAcpSessions(target, cursor) {
+  const peer = connectAcp(target);
+  try {
+    const { method, list } = await acpCapabilities(peer, target);
+    if (!list || typeof list !== 'object' || Array.isArray(list)) throw new Error('host_session_listing_unavailable');
+    const result = await peer.request('session/list', { cwd: target.workspace, ...(cursor !== undefined && { cursor }) });
+    if (!Array.isArray(result?.sessions) ||
+        (result.nextCursor != null && (typeof result.nextCursor !== 'string' || result.nextCursor.length > 2048))) {
+      throw new Error('host_invalid_response');
+    }
+    const short = (value, max) => typeof value === 'string' && value.length <= max &&
+      !/[\x00-\x1f\x7f]/u.test(value) ? value : undefined;
+    const sessions = result.sessions.flatMap(session => {
+      if (!short(session?.sessionId, 512) || /\s/u.test(session.sessionId)) return [];
+      return [{ session_id: session.sessionId, title: short(session.title, 250),
+        workspace: short(session.cwd, 2048), updated_at: short(session.updatedAt, 60) }];
+    });
+    return { session_method: method, sessions, ...(result.nextCursor != null && { next_cursor: result.nextCursor }) };
+  } finally {
+    peer.close();
+  }
+}
+
+async function acp(target, input, onModel) {
+  const peer = connectAcp(target);
+  try {
+    const { method } = await acpCapabilities(peer, target);
+    const session = await restoreAcpSession(peer, method, target);
+    let model = acpModel(session);
     const answer = [];
     const unsubscribe = peer.observe(({ method, params }) => {
-      if (method === 'session/update' && params?.sessionId === target.sessionId &&
-          params.update?.sessionUpdate === 'agent_message_chunk' && params.update.content?.type === 'text' &&
+      if (method !== 'session/update' || params?.sessionId !== target.sessionId) return;
+      if (params.update?.sessionUpdate === 'config_option_update') model = acpModel(params.update);
+      if (params.update?.sessionUpdate === 'agent_message_chunk' && params.update.content?.type === 'text' &&
           typeof params.update.content.text === 'string') answer.push(params.update.content.text);
     });
     try {
@@ -145,6 +296,7 @@ async function cursor(target, input) {
         sessionId: target.sessionId, prompt: [{ type: 'text', text: input }]
       }, turnTimeout);
       if (completed?.stopReason !== 'end_turn') throw new Error('host_turn_failed');
+      onModel?.(model);
       return answer.join('');
     } finally { unsubscribe(); }
   } finally {
@@ -152,6 +304,39 @@ async function cursor(target, input) {
   }
 }
 
-export function askHost(target, input) {
-  return target.kind === 'codex' ? codex(target, input) : cursor(target, input);
+export function resolveManagedCodexCommand(command, env = process.env) {
+  if (process.platform !== 'win32' || !env.LOCALAPPDATA || existsSync(command)) return command;
+  const root = join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin');
+  const managedPath = path => {
+    const [version, leaf, extra] = relative(root, path).split(sep);
+    return /^[0-9a-f]{16}$/iu.test(version) && leaf?.toLowerCase() === 'codex.exe' && extra === undefined;
+  };
+  if (!managedPath(command)) return command;
+  for (const folder of (env.PATH ?? '').split(delimiter)) {
+    if (!isAbsolute(folder)) continue;
+    const candidate = join(folder, 'codex.exe');
+    if (managedPath(candidate) && existsSync(candidate)) return candidate;
+  }
+  try {
+    const candidates = readdirSync(root, { withFileTypes: true }).flatMap(entry => {
+      if (!entry.isDirectory() || !/^[0-9a-f]{16}$/iu.test(entry.name)) return [];
+      const path = join(root, entry.name, 'codex.exe');
+      const file = statSync(path, { throwIfNoEntry: false });
+      return file?.isFile() ? [{ path, installed: file.birthtimeMs }] : [];
+    });
+    return candidates.sort((a, b) => b.installed - a.installed)[0]?.path ?? command;
+  } catch { return command; }
+}
+
+export function askHost(target, input, options = {}) {
+  if (target.kind === 'codex-queue' || target.kind === 'codex') {
+    target = { ...target, command: resolveManagedCodexCommand(target.command) };
+  }
+  if (target.kind === 'codex-queue') return queuedCodex(target, input, options);
+  const channel = localize(options.language, '微信', 'WeChat');
+  const message = options.sourceName ? '【' + channel + ' · ' + options.sourceName + '】\n' + input : input;
+  if (target.kind === 'codex') return codex(target, message, options.onModel);
+  if (target.kind === 'http-session-events') return askHttpSession(target, message, options);
+  if (target.kind === 'cursor' || target.kind === 'acp') return acp(target, message, options.onModel);
+  throw new Error('unsupported_host_protocol');
 }

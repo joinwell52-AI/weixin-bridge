@@ -1,14 +1,9 @@
 import http from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { BridgeError } from './bridge.mjs';
-import { isObject } from '../../weixin-mcp/schema.mjs';
+import { BridgeError, isTaskWindowId } from './bridge.mjs';
+import { isObject, toolRoutes } from '../../weixin-mcp/schema.mjs';
 
-const routes = new Map([
-  ['/v1/channel/status', 'weixin_channel_status'],
-  ['/v1/channel/reply', 'weixin_publish_reply'],
-  ['/v1/channel/page', 'weixin_request_page'],
-  ['/v1/channel/delivery', 'weixin_delivery_status']
-]);
+const routes = new Map([...toolRoutes].map(([name, path]) => [path, name]));
 const hostOperations = ['turn', 'reply', 'authorize-page', 'publish-page', 'submit'];
 const bindingFields = new Map([
   ['binding_id', 'id'], ['account_id', 'accountId'], ['conversation_id', 'conversationId'],
@@ -64,12 +59,15 @@ export function createCodeFlowMuHostHandler({ grants, operations, prefix = '/wei
   const credentials = new Map();
   const bindingIds = new Set();
   for (const { capability, binding } of grants) {
-    if (!validCapability(capability) || bindingKeys.some(key => typeof binding?.[key] !== 'string' || !binding[key].trim())) {
+    if (!validCapability(capability) || bindingKeys.some(key => typeof binding?.[key] !== 'string' || !binding[key].trim()) ||
+        (binding.taskId !== undefined && !isTaskWindowId(binding.taskId))) {
       throw new Error('invalid_host_grant');
     }
     const key = digest(capability);
     if (credentials.has(key) || bindingIds.has(binding.id)) throw new Error('duplicate_host_grant');
-    credentials.set(key, Object.freeze(Object.fromEntries(bindingKeys.map(key => [key, binding[key]]))));
+    const identity = Object.fromEntries(bindingKeys.map(field => [field, binding[field]]));
+    if (binding.taskId !== undefined) identity.taskId = binding.taskId;
+    credentials.set(key, Object.freeze(identity));
     bindingIds.add(binding.id);
   }
   const callbacks = new Map(hostOperations.map(name => [name, operations[name]]));
@@ -80,6 +78,8 @@ export function createCodeFlowMuHostHandler({ grants, operations, prefix = '/wei
       if (args[field] !== binding[key]) throw new BridgeError(403);
       delete args[field];
     }
+    if (args.bound_task_id !== binding.taskId) throw new BridgeError(403);
+    delete args.bound_task_id;
     const result = await callbacks.get(name)(args, binding);
     if (!isObject(result)) throw new Error('invalid_host_result');
     return result;

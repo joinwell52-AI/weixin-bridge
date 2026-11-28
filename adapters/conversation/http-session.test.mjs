@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const packageRoot = process.env.WX_TEST_PACKAGE_ROOT ?? fileURLToPath(new URL('../../', import.meta.url));
+const { askHost } = await import(pathToFileURL(join(packageRoot, 'adapters/conversation/provider.mjs')));
+
+test('HTTP 会话事件按回执读取本轮结果，断线恢复不重复提交，交叉输入不会串话', async t => {
+  const tokenEnv = 'WX_CONVERSATION_HTTP_TEST';
+  const oldToken = process.env[tokenEnv];
+  process.env[tokenEnv] = 'fixture-secret-not-shared-with-subprocesses';
+  t.after(() => {
+    if (oldToken === undefined) delete process.env[tokenEnv];
+    else process.env[tokenEnv] = oldToken;
+  });
+  let mode = 'normal', submissions = 0, historyReads = 0;
+  const event = (id, type, extra = {}) => ({ id, type, session_id: 'sesn-test',
+    processed_at: '2026-01-01T00:00:00Z', ...extra });
+  const previous = event('older', 'user.message');
+  const current = index => event('receipt-' + index, 'user.message');
+  const textPart = text => ({ type: 'text', text });
+  const server = createServer(async (req, res) => {
+    const send = (data, status = 200) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+    if (req.headers.authorization !== 'Bearer fixture-secret-not-shared-with-subprocesses') return send({}, 401);
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/api/v3/sessions/sesn-test' && req.method === 'GET') {
+      return send({ id: 'sesn-test', status: mode === 'busy' ? 'running' : 'idle' });
+    }
+    if (url.pathname !== '/api/v3/sessions/sesn-test/events') return send({}, 404);
+    if (req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const { events } = JSON.parse(Buffer.concat(chunks).toString());
+      if (events[0]?.content?.[0]?.text !== '【微信 · 老朱】\n继续这个任务') return send({}, 422);
+      const user = current(++submissions);
+      return send({ data: [{ ...user, processed_at: null }] });
+    }
+    if (url.searchParams.get('limit') === '1') return send({ data: [previous] });
+    historyReads++;
+    if (url.searchParams.get('page') === 'older-page') {
+      return send({ data: [current(submissions), ...(mode === 'interleaved-before' ? [event('foreign-before', 'user.message')] : []),
+        previous, event('old-assistant', 'agent.message', { content: [textPart('旧答复')] })] });
+    }
+    const latest = [
+      event('finished', 'session.status_idle', { stop_reason: { type: mode === 'failed' ? 'error' : 'end_turn' } }),
+      event('answer', 'agent.message', { content: [textPart('本轮答复'), { type: 'image', source: {} }] })
+    ];
+    if (mode === 'interleaved-after') latest.push(event('foreign-after', 'user.message'));
+    if (mode === 'wrong-session') latest[1].session_id = 'sesn-other';
+    return send({ data: latest, next_page: 'older-page' });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const target = { name: 'HTTP 会话示例', kind: 'http-session-events', sessionId: 'sesn-test', tokenEnv,
+    endpoint: 'http://127.0.0.1:' + server.address().port + '/api/v3' };
+
+  let receipt;
+  const options = { sourceName: '老朱', onQueued: value => { receipt = value; } };
+  assert.equal(await askHost(target, '继续这个任务', options), '本轮答复');
+  assert.deepEqual(receipt, { id: 'receipt-1', previous: 'older' });
+  assert.equal(submissions, 1);
+  assert.equal(await askHost(target, '恢复时不再发送', { recover: true, hostReceipt: receipt }), '本轮答复');
+  assert.equal(submissions, 1);
+  assert.equal(historyReads, 4);
+  await assert.rejects(askHost(target, '恢复时不再发送', { recover: true }), /host_receipt_missing/u);
+  assert.equal(submissions, 1);
+  mode = 'busy';
+  await assert.rejects(askHost(target, '继续这个任务', options), /host_session_busy/u);
+  assert.equal(submissions, 1);
+  for (const state of ['interleaved-before', 'interleaved-after', 'wrong-session', 'failed']) {
+    mode = state;
+    const reason = state.startsWith('interleaved') ? /host_session_interleaved/u
+      : state === 'wrong-session' ? /host_invalid_response/u : /host_turn_failed/u;
+    await assert.rejects(askHost(target, '继续这个任务', options), reason);
+  }
+  assert.equal(submissions, 5);
+});

@@ -11,6 +11,7 @@ export function createPageClient({ entry, port, capability }) {
     try {
       await client.connect(transport, { timeout: 5000 });
       const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 5000 });
+      if (result.isError && result.structuredContent?.code === 'conflict') throw new Error('page_specification_conflict');
       if (result.isError || !result.structuredContent) throw new Error('page_tool_failed');
       return result.structuredContent;
     } finally {
@@ -19,6 +20,8 @@ export function createPageClient({ entry, port, capability }) {
   }
   return {
     generate: (args) => call('generate_interaction_page', args),
-    result: (page_id) => call('get_interaction_result', { page_id })
+    result: (page_id) => call('get_interaction_result', { page_id }),
+    openPackage: (args) => call('open_work_package', args),
+    packageRecord: (args) => call('get_work_package_record', args)
   };
 }

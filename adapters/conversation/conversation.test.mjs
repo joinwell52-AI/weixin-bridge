@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -10,22 +10,69 @@ const packageRoot = process.env.WX_TEST_PACKAGE_ROOT ?? fileURLToPath(new URL('.
 const load = name => import(pathToFileURL(join(packageRoot, 'adapters', name)));
 const { openStore } = await load('store.mjs');
 const { createConversationBridge } = await load('conversation/bridge.mjs');
-const { askHost } = await load('conversation/provider.mjs');
+const { conversationScope, conversationTargetKey, readConversationProfile } = await load('conversation/config.mjs');
+const { askHost, resolveManagedCodexCommand } = await load('conversation/provider.mjs');
+
+test('Windows Codex 更新移除旧版程序后仍使用原会话的宿主配置', { skip: process.platform !== 'win32' }, async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'wx-codex-upgrade-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const bin = join(profile, 'OpenAI', 'Codex', 'bin');
+  const oldCommand = join(bin, 'aaaaaaaaaaaaaaaa', 'codex.exe');
+  const currentFolder = join(bin, 'bbbbbbbbbbbbbbbb');
+  const currentCommand = join(currentFolder, 'codex.exe');
+  const env = { LOCALAPPDATA: profile, PATH: currentFolder };
+  await mkdir(currentFolder, { recursive: true });
+  await writeFile(currentCommand, '');
+  assert.equal(resolveManagedCodexCommand(oldCommand, env), currentCommand);
+  assert.equal(resolveManagedCodexCommand(oldCommand, { LOCALAPPDATA: profile }), currentCommand);
+  const custom = join(profile, 'custom', 'codex.exe');
+  assert.equal(resolveManagedCodexCommand(custom, env), custom);
+});
 
 test('两种宿主协议恢复指定会话，只回传本轮的最终答复', async t => {
   const workspace = await mkdtemp(join(tmpdir(), 'wx-host-protocol-test-'));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
+  t.after(() => rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  await writeFile(join(workspace, 'fixture-history.jsonl'), [
+    { type: 'turn_context', payload: { turn_id: 'queued-1', model: 'test-sol' } },
+    { type: 'turn_context', payload: { turn_id: 'unused', model: 'other-model' } }
+  ].map(value => JSON.stringify(value)).join('\n'));
   const script = join(workspace, 'fixture.mjs');
   await writeFile(script, `
+    import { appendFile, readFile } from 'node:fs/promises';
     import { createInterface } from 'node:readline';
+    if (process.argv[2] === 'queue') {
+      const text = process.argv.find(arg => arg.startsWith('--message=')).slice(10);
+      await appendFile('queued.jsonl', JSON.stringify(text) + '\\n');
+      process.exit(0);
+    }
     const send = message => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }));
     const result = (id, value) => send({ id, result: value });
     const notify = (method, params) => send({ method, params });
     const codex = process.argv[2] === 'app-server';
+    const generic = process.argv[2]?.startsWith('--fixture-');
+    if (generic && (process.argv.length !== 3 || process.env.WX_MCP_TOKEN || process.env.WX_FORM_CAPABILITY)) process.exit(1);
     let session;
+    let turnReads = 0;
     for await (const line of createInterface({ input: process.stdin })) {
       const { id, method, params } = JSON.parse(line);
-      if (method === 'initialize') result(id, codex ? {} : { agentCapabilities: { loadSession: true } });
+      if (method === 'initialize') result(id, codex ? {} : {
+        protocolVersion: process.argv[2] === '--fixture-version-2' ? 2 : 1,
+        agentCapabilities: process.argv[2] === '--fixture-resume-only' ? { sessionCapabilities: { resume: {} } } :
+          { loadSession: process.argv[2] !== '--fixture-no-resume' }
+      });
+      if (method === 'thread/read') result(id, { thread: { id: params.threadId, cwd: process.cwd(), path: process.cwd() + '/fixture-history.jsonl' } });
+      if (method === 'thread/turns/list') {
+        const queued = (await readFile('queued.jsonl', 'utf8')).trim().split('\\n').map(JSON.parse);
+        const visible = params.threadId === 'delayed-thread' && turnReads++ === 0 ? [] : queued;
+        result(id, { data: [{ status: 'completed', items: [
+          { type: 'userMessage', content: [{ type: 'text', text: 'unrelated message' }] },
+          { type: 'agentMessage', text: 'ignore unrelated answer' }
+        ] }, ...visible.map((text, index) => ({ id: 'queued-' + index, status: 'completed', items: [
+          { type: 'userMessage', content: [{ type: 'text', text }] },
+          { type: 'agentMessage', phase: 'commentary', text: 'ignore status update' },
+          { type: 'agentMessage', phase: 'final_answer', text: '原会话回复' }
+        ] }))] });
+      }
       if (method === 'thread/resume') {
         session = params.threadId;
         result(id, { thread: { id: session, cwd: session === 'foreign' ? 'unrelated-directory' : process.cwd() } });
@@ -39,14 +86,19 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
         notify('turn/completed', { threadId: session, turn: { id: 'new-turn', status: 'completed' } });
         result(id, { turn: { id: 'new-turn' } });
       }
-      if (method === 'session/load') {
-        if (params.cwd !== process.cwd()) process.exit(1);
+      if (method === 'session/load' || method === 'session/resume') {
+        const expected = process.argv[2] === '--fixture-resume-only' ? 'session/resume' : 'session/load';
+        if (method !== expected || params.cwd !== process.cwd() || params.mcpServers.length) process.exit(1);
         session = params.sessionId;
         notify('session/update', { sessionId: session, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old history' } } });
-        result(id, {});
+        result(id, { configOptions: [{ category: 'model', type: 'select', currentValue: 'auto' }] });
       }
       if (method === 'session/prompt') {
         if (params.sessionId !== session) process.exit(1);
+        notify('session/update', { sessionId: 'wrong-session', update: { sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: 'another session' } } });
+        notify('session/update', { sessionId: session, update: {sessionUpdate: 'config_option_update',
+          configOptions: [{category: 'model', type: 'select', currentValue: generic ? process.argv[2].slice(2) : 'test-cursor-model'}]} });
         for (const text of [session + ': ', params.prompt[0].text]) notify('session/update', {
           sessionId: session, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } }
         });
@@ -57,7 +109,94 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
   const target = { command: process.execPath, args: [script], workspace };
   assert.equal(await askHost({ ...target, kind: 'codex', sessionId: 'codex-test' }, '继续'), 'codex-test: 继续');
   await assert.rejects(askHost({ ...target, kind: 'codex', sessionId: 'foreign' }, '忽略'), /host_session_mismatch/);
-  assert.equal(await askHost({ ...target, kind: 'cursor', sessionId: 'Cursor-Test' }, '追问'), 'Cursor-Test: 追问');
+  let cursorModel;
+  assert.equal(await askHost({ ...target, kind: 'cursor', sessionId: 'Cursor-Test' }, '追问',
+    { onModel: value => { cursorModel = value; } }), 'Cursor-Test: 追问');
+  assert.equal(cursorModel, 'test-cursor-model');
+  for (const name of ['fixture-agent-one', 'fixture-agent-two', 'fixture-resume-only']) {
+    const acp = { ...target, kind: 'acp', sessionId: name, args: [script, '--' + name] };
+    let model;
+    assert.equal(await askHost(acp, '继续', { sourceName: '老朱', onModel: value => { model = value; } }),
+      name + ': 【微信 · 老朱】\n继续');
+    assert.equal(model, name);
+  }
+  await assert.rejects(askHost({ ...target, kind: 'acp', sessionId: 'no-resume', args: [script, '--fixture-no-resume'] }, '忽略'), /host_cannot_resume/u);
+  await assert.rejects(askHost({ ...target, kind: 'acp', sessionId: 'wrong-version', args: [script, '--fixture-version-2'] }, '忽略'), /host_acp_version_unsupported/u);
+  const activeCodex = { ...target, kind: 'codex-queue', sessionId: 'active-thread' };
+  assert.equal(await askHost(activeCodex, '从微信发来的话', { eventId: 'original-event' }), '原会话回复');
+  assert.equal(await askHost(activeCodex, '重启只读回执', { eventId: 'original-event', recover: true, sourceName: '枫' }), '原会话回复');
+  let model;
+  assert.equal(await askHost(activeCodex, '带称呼的消息', { eventId: 'named-event', sourceName: '枫', onModel: value => { model = value; } }), '原会话回复');
+  assert.equal(model, 'test-sol');
+  assert.equal(await askHost(activeCodex, '继续读回执',
+    { eventId: 'named-event', recover: true, sourceName: '枫', language: 'en' }), '原会话回复');
+  assert.equal(await askHost(activeCodex, 'Hello from WeChat',
+    { eventId: 'english-event', sourceName: 'Alex', language: 'en' }), '原会话回复');
+  assert.equal(await askHost(activeCodex, '恢复英文会话',
+    { eventId: 'english-event', recover: true, sourceName: 'Alex', language: 'zh-CN' }), '原会话回复');
+  const forwarded = (await readFile(join(workspace, 'queued.jsonl'), 'utf8')).trim().split(/\r?\n/u).map(JSON.parse);
+  assert.equal(forwarded.length, 3);
+  assert.match(forwarded[0], /^【微信 WXBR [a-f0-9]{12}】\n从微信发来的话$/u);
+  assert.match(forwarded[1], /^【微信 · 枫 · WXBR [a-f0-9]{12}】\n带称呼的消息$/u);
+  assert.match(forwarded[2], /^【WeChat · Alex · WXBR [a-f0-9]{12}】\nHello from WeChat$/u);
+  const phases = [];
+  assert.equal(await askHost({ ...activeCodex, sessionId: 'delayed-thread' }, '等待现有对话', {
+    eventId: 'delayed-event', onQueued: () => phases.push('queued'), onTurnState: value => phases.push(value)
+  }), '原会话回复');
+  assert.deepEqual(phases, ['queued', 'waiting', 'started']);
+});
+
+test('微信原会话立即提示本地排队，Codex 尚未开始时只补一次提醒', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const replies = [];
+  const turns = new Map();
+  const bridge = createConversationBridge({
+    store, account: 'codex', conversation: 'original', initialTarget: '当前对话',
+    targets: [{ name: '当前对话', kind: 'codex-queue', command: process.execPath, workspace: process.cwd() }],
+    assistantName: '小桥',
+    async channel(_name, args) {
+      assert.equal(args.account_id, 'codex');
+      assert.equal(args.conversation_id, 'original');
+      replies.push(args);
+      return { delivery_id: args.request_id, state: 'accepted' };
+    },
+    async ask(_target, _input, options) {
+      const done = Promise.withResolvers();
+      turns.set(options.eventId, { done, phase: options.onTurnState });
+      options.onQueued();
+      options.onTurnState('waiting');
+      return done.promise;
+    }
+  });
+  for (const id of ['first', 'second']) {
+    bridge.receive({ account_id: 'codex', conversation_id: 'original', event_id: id, can_reply: true,
+      content: { type: 'text', text: '处理 ' + id } });
+  }
+  await bridge.tick();
+  const queueReplies = () => replies.filter(item => item.content.text.includes('正在排队')).map(item => item.reply_to);
+  assert.deepEqual(queueReplies(), ['second']);
+  t.mock.timers.tick(4000);
+  await bridge.tick();
+  assert.deepEqual(queueReplies(), ['second']);
+  t.mock.timers.tick(1000);
+  await bridge.tick();
+  await bridge.tick();
+  assert.deepEqual(queueReplies(), ['second', 'first']);
+  turns.get('first').phase('started');
+  turns.get('first').done.resolve('第一条答复');
+  await bridge.idle();
+  await bridge.tick();
+  turns.get('second').phase('started');
+  t.mock.timers.tick(6000);
+  await bridge.tick();
+  assert.deepEqual(queueReplies(), ['second', 'first']);
+  turns.get('second').done.resolve('第二条答复');
+  await bridge.idle();
+  await bridge.tick();
+  assert.match(replies.findLast(item => item.reply_to === 'first').content.text, /第一条答复/u);
+  assert.match(replies.findLast(item => item.reply_to === 'second').content.text, /第二条答复/u);
 });
 
 test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复提交', async t => {
@@ -68,21 +207,24 @@ test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复�
   const scope = createHash('sha256').update(JSON.stringify(['codex', 'original'])).digest('hex');
   const targetBase = { command: process.execPath, args: [], workspace: root };
   const targets = [{ ...targetBase, name: '官网', kind: 'codex', sessionId: 'project-A' },
-    { ...targetBase, name: '报表', kind: 'cursor', sessionId: 'project-B' }];
+    { ...targetBase, name: '报表', kind: 'acp', hostName: '示例宿主', sessionId: 'project-B' }];
   const delivered = [];
   const calls = [];
   const first = Promise.withResolvers();
   const ask = async (target, text) => {
     calls.push([target.sessionId, text]);
-    return target.kind === 'codex' ? first.promise : '报表内容 https://not-approved.test/';
+    return target.kind === 'codex' ? first.promise
+      : '报表内容 [手机地图](https://approved.test/map) [本地 PDF](E:/文件.pdf) [仓库说明](<E:/my docs/README.md>) https://not-approved.test/';
   };
   const channel = async (tool, args) => {
     assert.equal(tool, 'weixin_send_message');
     assert.equal(args.conversation_id, 'original');
+    if (args.content.url === 'https://not-approved.test/') throw new Error('origin_denied');
     delivered.push(args);
-    return { state: 'queued' };
+    return { state: 'accepted' };
   };
-  const start = () => createConversationBridge({ store, channel, ask, account: 'codex', conversation: 'original', targets, initialTarget: '官网' });
+  const start = () => createConversationBridge({ store, channel, ask, account: 'codex', conversation: 'original', targets,
+    initialTarget: '官网', assistantName: '小桥', showHost: true, welcomeMessage: '你好，已接入本机 Codex。' });
   const event = (id, text) => ({ account_id: 'codex', conversation_id: 'original', event_id: id,
     can_reply: true, content: { type: 'text', text } });
   let bridge = start();
@@ -91,15 +233,26 @@ test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复�
   bridge.receive(initial);
   bridge.receive({ ...event('foreign', '错误的会话'), conversation_id: 'other' });
   await bridge.tick();
-  bridge.receive(event('choose', '切到 报表'));
+  await bridge.tick();
+  assert.deepEqual(delivered.map(({ reply_to, content }) => [reply_to, content.text]),
+    [['a', '你好，已接入本机 Codex。']]);
+  bridge.receive(event('list', '对话列表'));
+  bridge.receive(event('invalid-choice', '我选3'));
+  bridge.receive(event('choose', '我选2'));
   bridge.receive(event('b', '继续报表'));
   await bridge.tick();
   first.resolve('官网的迟到答复');
   await bridge.idle();
   await bridge.tick();
   assert.deepEqual(calls, [['project-A', '继续官网'], ['project-B', '继续报表']]);
-  assert.match(delivered.find(item => item.reply_to === 'a').content.text, /^【官网】/u);
-  assert.equal(delivered.find(item => item.reply_to === 'b').content.text, '【报表】报表内容 [链接请在电脑查看]');
+  assert.match(delivered.find(item => item.reply_to === 'list').content.text, /1\. 官网\n2\. 报表/u);
+  assert.match(delivered.find(item => item.reply_to === 'invalid-choice').content.text, /当前对话：官网/u);
+  assert.equal(delivered.find(item => item.reply_to === 'choose').content.text, '已切到「报表」。');
+  assert.equal(delivered.findLast(item => item.reply_to === 'a').content.text, '【codex·小桥 · 对话 官网】官网的迟到答复');
+  const report = delivered.filter(item => item.reply_to === 'b');
+  assert.equal(report[1].content.text, '【示例宿主·小桥 · 对话 报表】报表内容 手机地图 本地 PDF 仓库说明');
+  assert.deepEqual(report[2].content, { type: 'link', title: '手机地图', url: 'https://approved.test/map' });
+  assert.equal(delivered.filter(item => item.content.text === '你好，已接入本机 Codex。').length, 1);
   store.put(scope, 'message', 'interrupted', { name: '官网', state: 'running', text: '未知结果' });
   store.close();
   store = openStore(file);
@@ -112,5 +265,328 @@ test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复�
   assert.deepEqual(calls.at(-1), ['project-B', '再追问一下']);
   assert.equal(calls.length, 3);
   assert.match(delivered.find(item => item.reply_to === 'interrupted').content.text, /电脑上核对/u);
-  assert.equal(delivered.filter(item => item.reply_to === 'a').length, 1);
+  assert.equal(delivered.filter(item => item.reply_to === 'a').length, 2);
+  bridge.receive(event('unrelated-choice', '我选2'));
+  await bridge.tick();
+  await bridge.idle();
+  assert.deepEqual(calls.at(-1), ['project-B', '我选2']);
+});
+
+test('重启后继续查询已排队的最终答复，结果未知时保留回执且不重发', async t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const scope = createHash('sha256').update(JSON.stringify(['codex', 'original'])).digest('hex');
+  const calls = [];
+  const bindings = {
+    store, account: 'codex', conversation: 'original', initialTarget: '当前对话',
+    targets: [{ name: '当前对话', kind: 'codex', command: process.execPath, workspace: process.cwd() }],
+    ask: async () => '最终答复',
+    async channel(name, args) {
+      calls.push(name);
+      if (name === 'weixin_delivery_status') {
+        assert.equal(args.delivery_id, 'final');
+        return { state: 'unknown' };
+      }
+      return args.content.text.includes('最终答复') ? { delivery_id: 'final', state: 'queued' }
+        : { delivery_id: 'ack', state: 'accepted' };
+    }
+  };
+  const bridge = createConversationBridge(bindings);
+  bridge.receive({ account_id: 'codex', conversation_id: 'original', event_id: 'source', can_reply: true,
+    content: { type: 'text', text: '查任务' } });
+  await bridge.tick();
+  await bridge.idle();
+  await bridge.tick();
+  assert.equal(store.get(scope, 'message', 'source').state, 'delivering');
+  const restarted = createConversationBridge(bindings);
+  await restarted.tick();
+  await restarted.tick();
+  assert.deepEqual(calls, ['weixin_send_message', 'weixin_send_message', 'weixin_delivery_status']);
+  assert.deepEqual(store.get(scope, 'message', 'source'), { state: 'sent', deliveries: [{ id: 'final', state: 'unknown' }] });
+});
+
+test('纯图片消息立即确认，下载后自动进入指定会话，重放不重复', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'wx-conversation-media-test-'));
+  const store = openStore(join(root, 'state.sqlite'));
+  t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
+  const savedPhoto = join(root, 'incoming', 'photo.jpg');
+  const uploads = [];
+  const deliveries = [];
+  const bridge = createConversationBridge({
+    store, account: 'codex', conversation: 'original', initialTarget: '当前对话',
+    targets: [{ name: '当前对话', kind: 'codex-queue', command: process.execPath, args: [], workspace: root, sessionId: 'current' }],
+    async channel(tool, args) {
+      if (tool === 'weixin_download_attachment') {
+        uploads.push(args);
+        return { attachment_id: 'photo-1', type: 'image', path: savedPhoto };
+      }
+      assert.equal(tool, 'weixin_send_message');
+      deliveries.push(args);
+      return { state: 'accepted' };
+    },
+    async ask(target, input, { eventId }) {
+      assert.equal(target.sessionId, 'current');
+      assert.equal(eventId, 'incoming-1');
+      assert.ok(input.includes('图片：' + savedPhoto));
+      assert.match(deliveries[0].content.text, /已收到附件消息/u);
+      return '看到了图片。';
+    }
+  });
+  const event = { account_id: 'codex', conversation_id: 'original', event_id: 'incoming-1', can_reply: true,
+    content: { type: 'attachments' }, attachments: [{ attachment_id: 'photo-1', type: 'image' }] };
+  bridge.receive(event);
+  bridge.receive(event);
+  await bridge.tick();
+  await bridge.idle();
+  await bridge.tick();
+  bridge.receive(event);
+  await bridge.tick();
+  assert.deepEqual(uploads, [{ account_id: 'codex', event_id: 'incoming-1', attachment_id: 'photo-1' }]);
+  assert.deepEqual(deliveries.map(delivery => delivery.content.text), [
+    '微信桥已收到附件消息，正在等待当前对话处理。', '【当前对话】看到了图片。'
+  ]);
+  assert.ok(deliveries.every(delivery => delivery.reply_to === 'incoming-1'));
+});
+
+test('微信保存附件命令由微信桥处理，按原会话归档并回复', async t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const saved = [], replies = [];
+  const create = (account, conversation) => createConversationBridge({
+    store, account, conversation, targets: [], initialTarget: '', ask: assert.fail,
+    async saveMyFile(args) {
+      saved.push(args);
+      return { name: '资料.pdf', size: 8 };
+    },
+    async channel(tool, args) {
+      assert.equal(tool, 'weixin_send_message');
+      replies.push(args);
+      return { state: 'accepted' };
+    }
+  });
+  const event = (account_id, conversation_id, event_id, text, attachments = []) => ({
+    account_id, conversation_id, event_id, can_reply: true, content: { type: 'text', text }, attachments
+  });
+  const a = create('alpha', 'chat-a'), b = create('beta', 'chat-b');
+  a.receive(event('alpha', 'chat-a', 'with-caption', '保存到我的文件', [{ type: 'file', attachment_id: 'test-file' }]));
+  await a.tick();
+  await a.idle();
+  await a.tick();
+  const restarted = create('alpha', 'chat-a');
+  restarted.receive(event('alpha', 'chat-a', 'follow-up', '把刚才的文件保存到我的文件'));
+  b.receive(event('beta', 'chat-b', 'other-user', '保存到我的文件'));
+  await restarted.tick();
+  await restarted.idle();
+  await restarted.tick();
+  await b.tick();
+  const original = createHash('sha256').update('with-caption').digest('hex').slice(0, 12);
+  assert.deepEqual(saved, Array.from({ length: 2 }, () => ({ event: original, account_id: 'alpha' })));
+  assert.deepEqual(replies.map(({ reply_to, conversation_id, content }) => [reply_to, conversation_id, content.text]), [
+    ['with-caption', 'chat-a', '已将「资料.pdf」保存到「我的文件」。'],
+    ['follow-up', 'chat-a', '已将「资料.pdf」保存到「我的文件」。'],
+    ['other-user', 'chat-b', '请先在微信发送一个文件或图片，再发「保存到我的文件」。']
+  ]);
+});
+
+test('微信桥帮助、我的对话列表和我的文件直接在原会话办理', async t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const replies = [], opens = [];
+  const bridge = createConversationBridge({
+    store, account: 'alpha', conversation: 'chat-a', initialTarget: '第一条对话',
+    targets: [{ name: '第一条对话' }, { name: '第二条对话' }], ask: assert.fail,
+    saveMyFile: assert.fail,
+    async openMyFiles(args) {
+      opens.push(['files', args]);
+      return { delivery_id: 'files-delivery', state: 'accepted' };
+    },
+    async openWorkbench(args) {
+      opens.push(['workbench', args]);
+      return { delivery_id: 'workbench-delivery', state: 'accepted' };
+    },
+    async channel(tool, args) {
+      assert.equal(tool, 'weixin_send_message');
+      replies.push(args);
+      return { delivery_id: args.request_id, state: 'accepted' };
+    }
+  });
+  for (const [event_id, text] of [
+    ['help', '微信桥说明'], ['list', '我的对话列表'], ['choice', '我选2'], ['files', '我的文件'], ['workbench', '我的工作台']
+  ]) {
+    bridge.receive({ account_id: 'alpha', conversation_id: 'chat-a', event_id, can_reply: true, content: { type: 'text', text } });
+    await bridge.tick();
+    await bridge.idle();
+  }
+  assert.deepEqual(replies.map(reply => reply.reply_to), ['help', 'list', 'choice']);
+  assert.match(replies[0].content.text, /微信桥使用说明[\s\S]*工作台[\s\S]*对话列表[\s\S]*我的文件/u);
+  assert.match(replies[1].content.text, /1\. 第一条对话\n2\. 第二条对话/u);
+  assert.match(replies[2].content.text, /已切到「第二条对话」/u);
+  assert.deepEqual(opens, ['files', 'workbench'].map(type => [type, {
+    event: createHash('sha256').update(type).digest('hex').slice(0, 12), account_id: 'alpha'
+  }]));
+});
+
+test('HTTP 目标用保存的回执恢复，云端只收到明确发出的文字', async t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const target = { name: '云端业务', kind: 'http-session-events', endpoint: 'https://agent.example.test/api/v3',
+    sessionId: 'sesn-fixture', tokenEnv: 'WX_CONVERSATION_HTTP_FIXTURE' };
+  const scope = conversationScope('alpha', 'chat-a');
+  const receipt = { id: 'accepted-event', previous: null };
+  store.put(scope, 'message', 'before-restart', { state: 'running', name: target.name,
+    targetKey: conversationTargetKey(target), text: '恢复我的回复', hostQueued: true, hostReceipt: receipt });
+  const asked = [], delivered = [];
+  const bridge = createConversationBridge({
+    store, account: 'alpha', conversation: 'chat-a', targets: [target], initialTarget: target.name,
+    async ask(_target, text, options) {
+      asked.push({ text, recover: options.recover, receipt: options.hostReceipt });
+      if (text === '检查云端') throw new Error('http_host_credential_missing');
+      return '本轮回复';
+    },
+    async channel(tool, args) {
+      assert.equal(tool, 'weixin_send_message');
+      delivered.push(args);
+      return { delivery_id: args.request_id, state: 'accepted' };
+    }
+  });
+  for (const [event_id, text] of [['with-attachment', '文字部分'], ['attachment-only', '']]) {
+    bridge.receive({ account_id: 'alpha', conversation_id: 'chat-a', event_id, can_reply: true,
+      content: { type: 'text', text }, attachments: [{ attachment_id: 'id', type: 'file' }] });
+  }
+  bridge.receive({ account_id: 'alpha', conversation_id: 'chat-a', event_id: 'host-unavailable', can_reply: true,
+    content: { type: 'text', text: '检查云端' } });
+  for (let i = 0; i < 4; i++) { await bridge.tick(); await bridge.idle(); }
+  assert.deepEqual(asked, [
+    { text: '恢复我的回复', recover: true, receipt },
+    { text: '文字部分', recover: false, receipt: undefined },
+    { text: '检查云端', recover: false, receipt: undefined }
+  ]);
+  assert.match(delivered.findLast(item => item.reply_to === 'before-restart').content.text, /本轮回复/u);
+  assert.match(delivered.findLast(item => item.reply_to === 'with-attachment').content.text, /仅收到了文字/u);
+  assert.match(delivered.findLast(item => item.reply_to === 'attachment-only').content.text, /请补充文字/u);
+  assert.match(delivered.findLast(item => item.reply_to === 'host-unavailable').content.text, /【云端业务】.*缺少云端会话凭据/su);
+});
+
+test('微信工作台口令用原事件投递专属入口，重复事件不重发', async t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const calls = [];
+  const bridge = createConversationBridge({
+    store, account: 'alpha', conversation: 'chat-a', targets: [], initialTarget: '', ask: assert.fail,
+    channel: async (tool, args) => {
+      assert.equal(tool, 'weixin_delivery_status');
+      assert.equal(args.account_id, 'alpha');
+      assert.equal(args.delivery_id, 'workbench-delivery');
+      return { state: 'accepted' };
+    },
+    async openWorkbench(args) {
+      calls.push(args);
+      return { delivery_id: 'workbench-delivery', state: 'queued' };
+    }
+  });
+  const event = { account_id: 'alpha', conversation_id: 'chat-a', event_id: 'original-workbench', can_reply: true,
+    content: { type: 'text', text: '打开工作台' } };
+  bridge.receive(event);
+  bridge.receive(event);
+  await bridge.tick();
+  await bridge.idle();
+  await bridge.tick();
+  const marker = createHash('sha256').update(event.event_id).digest('hex').slice(0, 12);
+  assert.deepEqual(calls, [{ event: marker, account_id: 'alpha' }]);
+});
+
+test('登记快捷命令在原微信直接回有效链接，过期提示均不占用 Codex 会话', async t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const delivered = [];
+  const form = { title: '车辆登记表', url: 'https://pages.example.test/vehicle', expiresAt: Date.now() + 60_000 };
+  const bridge = createConversationBridge({
+    store, account: 'codex-2', conversation: 'second', targets: [], initialTarget: '', ask: assert.fail,
+    formShortcuts: { 车辆登记: form, 旧表: { ...form, expiresAt: 1 } },
+    channel: async (name, args) => {
+      assert.equal(name, 'weixin_send_message');
+      delivered.push(args);
+      return { state: 'accepted' };
+    }
+  });
+  for (const [event_id, text] of [['active', '车辆登记'], ['expired', '旧表']]) {
+    bridge.receive({ account_id: 'codex-2', conversation_id: 'second', event_id, can_reply: true,
+      content: { type: 'text', text } });
+  }
+  await bridge.tick();
+  assert.deepEqual(delivered.map(({ reply_to, conversation_id, content }) => [reply_to, conversation_id, content]), [
+    ['active', 'second', { type: 'link', title: form.title, url: form.url }],
+    ['expired', 'second', { type: 'text', text: '「车辆登记表」的链接已过期。请发「重新打开旧表」，以便生成新链接。' }]
+  ]);
+});
+
+test('欢迎询问称呼，按微信绑定保存并在重启后继续转发', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'wx-conversation-name-'));
+  const file = join(root, 'conversation.sqlite');
+  let store = openStore(file);
+  t.after(async () => { store.close(); await rm(root, {recursive: true, force: true}); });
+  const sent = [];
+  const prompted = [];
+  const config = account => ({ account, conversation: 'chat-' + account, initialTarget: '当前对话',
+    assistantName: '小桥', showHost: true, showModel: true,
+    targets: [{ name: '当前对话', kind: 'codex-queue', command: process.execPath, args: [], workspace: root, sessionId: 'same' }] });
+  const profile = account => readConversationProfile(config(account), { WX_CONVERSATION_DATA_DIR: root });
+  const start = (account, language) => createConversationBridge({
+    ...config(account), store, language, askPreferredName: true,
+    async channel(_tool, args) { sent.push(args); return { state: 'accepted' }; },
+    async ask(_target, input, options) {
+      prompted.push([account, input, options.sourceName]);
+      options.onModel('test-sol');
+      return '收到。';
+    }
+  });
+  const deliver = async (bridge, account, event_id, text) => {
+    bridge.receive({ account_id: account, conversation_id: 'chat-' + account, event_id,
+      can_reply: true, content: { type: 'text', text } });
+    await bridge.tick();
+    await bridge.idle();
+    await bridge.tick();
+  };
+  const a = start('first');
+  await deliver(a, 'first', 'hello', '你好');
+  assert.match(sent[0].content.text, /我该怎么称呼你/u);
+  assert.match(sent[0].content.text, /我是小桥/u);
+  assert.match(sent[0].content.text, /右上角的设置.*备注名/u);
+  const firstLabel = '【codex·小桥 · 对话 当前对话 · test-sol】';
+  assert.equal(sent[1].content.text, firstLabel + '收到。');
+  assert.equal(profile('first').conversations[0].label, firstLabel);
+  assert.equal(profile('second').conversations[0].label, '【codex·小桥 · 对话 当前对话 · 模型未确认】');
+  await deliver(a, 'first', 'name', '叫我小林');
+  assert.match(sent.find(item => item.reply_to === 'name').content.text, /小林/u);
+  assert.deepEqual(prompted, [['first', '你好', null]]);
+  store.close();
+  store = openStore(file);
+  assert.equal(profile('first').conversations[0].label, firstLabel);
+  await deliver(start('first'), 'first', 'next', '继续聊');
+  await deliver(start('second'), 'second', 'other', '你好');
+  assert.deepEqual(prompted.slice(1), [['first', '继续聊', '小林'], ['second', '你好', null]]);
+  assert.equal(sent.filter(item => item.account_id === 'first' && /怎么称呼/u.test(item.content.text)).length, 1);
+  assert.ok(sent.some(item => item.account_id === 'second' && /怎么称呼/u.test(item.content.text)));
+  for (const account of ['first', 'second']) {
+    assert.equal(sent.filter(item => item.account_id === account && /备注名/u.test(item.content.text)).length, 1);
+  }
+  const welcomed = start('welcome-already-accepted');
+  welcomed.noteBindingWelcome('accepted');
+  await deliver(welcomed, 'welcome-already-accepted', 'already-welcomed', '你好');
+  assert.equal(sent.find(item => item.reply_to === 'already-welcomed').content.text, '小桥收到，稍后回复。');
+  await deliver(welcomed, 'welcome-already-accepted', 'set-welcomed-name', '叫我木木');
+  await deliver(welcomed, 'welcome-already-accepted', 'continue-after-welcome', '继续聊');
+  assert.deepEqual(prompted.at(-1), ['welcome-already-accepted', '继续聊', '木木']);
+  const english = start('english', 'en');
+  await deliver(english, 'english', 'en-first', 'Hello');
+  await deliver(english, 'english', 'en-name', 'Call me Alex');
+  await deliver(english, 'english', 'en-list', '/sessions');
+  await deliver(english, 'english', 'en-switch', '/switch 当前对话');
+  await deliver(english, 'english', 'en-followup', '继续聊');
+  const reply = id => sent.find(item => item.reply_to === id)?.content.text;
+  assert.match(reply('en-first'), /What should I call you\?/);
+  assert.equal(reply('en-name'), 'Got it. I’ll call you Alex.');
+  assert.match(reply('en-list'), /Current chat: 当前对话/u);
+  assert.equal(reply('en-switch'), 'Switched to “当前对话”.');
+  assert.deepEqual(prompted.at(-1), ['english', '继续聊', 'Alex']);
 });

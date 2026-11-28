@@ -84,11 +84,19 @@ const composed = {
   ],
   actions:[{kind:'submit_response',reference:'response_1'}]
 };
-test('stdio lifecycle, discovery and four host-scoped operations', opts, async t => {
+test('stdio discovery, legacy calls and CodeFlowMu task-scoped tools', opts, async t => {
+  const task_id = 'TASK-delivery';
+  const turn_id = 'a'.repeat(64);
   const local = await mock(t, (req, res, args) => {
     assert.equal(req.headers.host, '127.0.0.1:' + local.port);
     assert.equal(req.headers.authorization, 'Bearer ' + secret);
     assert.equal(req.headers['content-type'], 'application/json');
+    if (req.url === '/v1/cfm/task/context') return json(res, { task_id, state: 'online', workspace: 'pilot', credential: secret });
+    if (req.url === '/v1/cfm/task/page-status') {
+      return json(res, { request_id: args.request_id, task_id, page_state: 'processed', delivery_state: 'accepted',
+        receipt_delivery_state: 'queued', business_receipt: { status: 'created', task_id: 'TASK-created', receipt_id: 'receipt-1',
+          credential: secret }, values: { private: secret } });
+    }
     const state = { status: 'online', reply: 'accepted', page: 'queued', delivery: 'sending' }[req.url.split('/').pop()];
     json(res, { state, request_id: args.request_id, url: 'https://should-never-be-returned.example', credential: secret });
   });
@@ -97,7 +105,9 @@ test('stdio lifecycle, discovery and four host-scoped operations', opts, async t
   assert.equal((await c.init()).protocolVersion, '2025-11-25');
   assert.deepEqual((await c.rpc('ping')).result, {});
   const listed = (await c.rpc('tools/list')).result.tools;
-  assert.deepEqual(listed.map(t => t.name).sort(), ['weixin_channel_status','weixin_delivery_status','weixin_publish_reply','weixin_request_page']);
+  assert.deepEqual(listed.map(t => t.name).sort(), ['weixin_cfm_get_page_status', 'weixin_cfm_get_task_context',
+    'weixin_cfm_publish_task_reply', 'weixin_cfm_request_task_page', 'weixin_channel_status', 'weixin_delivery_status',
+    'weixin_publish_reply', 'weixin_request_page']);
   assert.deepEqual((await c.call('weixin_channel_status', {})).structuredContent, { state: 'online' });
   const id = randomUUID();
   assert.deepEqual((await c.call('weixin_publish_reply', { reference: 'r-001', request_id: id })).structuredContent, { request_id: id, state: 'accepted' });
@@ -112,8 +122,18 @@ test('stdio lifecycle, discovery and four host-scoped operations', opts, async t
     assert.deepEqual(local.calls.at(-1).args,args);
   }
   assert.deepEqual((await c.call('weixin_delivery_status', { request_id: id })).structuredContent, { request_id: id, state: 'sending' });
+  const scoped = { task_id, turn_id, request_id: id };
+  assert.deepEqual((await c.call('weixin_cfm_get_task_context', {})).structuredContent, { task_id, workspace: 'pilot', state: 'online' });
+  assert.deepEqual((await c.call('weixin_cfm_publish_task_reply', { ...scoped, reference: 'reply-1' })).structuredContent,
+    { request_id: id, state: 'accepted' });
+  assert.deepEqual((await c.call('weixin_cfm_request_task_page', { ...scoped, specification: composed })).structuredContent,
+    { request_id: id, state: 'queued' });
+  assert.deepEqual((await c.call('weixin_cfm_get_page_status', { task_id, request_id: id })).structuredContent,
+    { request_id: id, task_id, page_state: 'processed', delivery_state: 'accepted',
+      receipt_delivery_state: 'queued', business_receipt: { status: 'created', task_id: 'TASK-created', receipt_id: 'receipt-1' } });
   assert(local.calls.every(call => call.method === 'POST'));
-  assert.deepEqual(local.calls.map(call => call.path), ['/v1/channel/status','/v1/channel/reply', ...Array(2).fill('/v1/channel/page'), '/v1/channel/delivery']);
+  assert.deepEqual(local.calls.map(call => call.path), ['/v1/channel/status','/v1/channel/reply', ...Array(2).fill('/v1/channel/page'),
+    '/v1/channel/delivery', '/v1/cfm/task/context', '/v1/cfm/task/reply', '/v1/cfm/task/page', '/v1/cfm/task/page-status']);
 });
 test('invalid calls never reach local service', opts, async t => {
   const local = await mock(t, (_q,r) => json(r, {}));
@@ -132,7 +152,11 @@ test('invalid calls never reach local service', opts, async t => {
     ['weixin_publish_reply', { request_id:id, reference:'r-001', text:'arbitrary' }],
     ['weixin_publish_reply', { request_id:id }],
     ['weixin_delivery_status', { request_id:'not-uuid' }],
-    ['weixin_delivery_status', { request_id:id, target:'other' }]
+    ['weixin_delivery_status', { request_id:id, target:'other' }],
+    ['weixin_cfm_get_task_context', { task_id: 'TASK-another' }],
+    ['weixin_cfm_get_page_status', { task_id: 'other', request_id: id }],
+    ['weixin_cfm_publish_task_reply', { task_id: 'TASK-one', turn_id: 'forged', request_id: id, reference: 'ref' }],
+    ['weixin_cfm_request_task_page', { task_id: 'TASK-one', request_id: id, specification: composed }]
   ];
   const invalidSpecs = [
     {...composed, title:'<script>alert(1)</script>'},
@@ -168,7 +192,7 @@ test('no scoped secret or valid loopback port still permits installer discovery 
   for (const [port, token] of [[local.port,''],[local.port,'bad\nheader'],['65536',secret],['127.0.0.1:' + local.port,secret]]) {
     const c = client(t, port, token, '2099-01-01');
     assert.equal((await c.init()).protocolVersion,'2025-11-25');
-    assert.equal((await c.rpc('tools/list')).result.tools.length,4);
+    assert.equal((await c.rpc('tools/list')).result.tools.length,8);
     const result = await c.call('weixin_channel_status',{});
     assert.equal(result.isError,true);
     assert.equal(result.structuredContent.code,'connector_unavailable');
@@ -183,6 +207,7 @@ test('companion denial, wrong request id, unknown states and redirects fail clos
     if (q.headers.authorization !== 'Bearer ' + secret) return json(r,{ secret },403);
     if (q.url.endsWith('/reply')) return json(r,{state:'accepted',request_id:randomUUID()});
     if (q.url.endsWith('/delivery')) return json(r,{state:secret,request_id:args.request_id});
+    if (q.url.endsWith('/page-status')) return json(r,{task_id:'TASK-other',page_state:'queued',delivery_state:'accepted',request_id:args.request_id});
     r.writeHead(307,{location:'http://127.0.0.1:' + redirect.port + '/no'});
     r.end();
   });
@@ -192,6 +217,7 @@ test('companion denial, wrong request id, unknown states and redirects fail clos
   assert.equal(redirect.calls.length,0);
   assert.equal((await c.call('weixin_publish_reply',{reference:'r-1',request_id:id})).structuredContent.code,'invalid_companion_response');
   assert.equal((await c.call('weixin_delivery_status',{request_id:id})).structuredContent.code,'invalid_companion_response');
+  assert.equal((await c.call('weixin_cfm_get_page_status',{task_id:'TASK-original',request_id:id})).structuredContent.code,'invalid_companion_response');
   const denied = client(t,local.port,wrongScope);
   await denied.init();
   const result = await denied.call('weixin_channel_status',{});

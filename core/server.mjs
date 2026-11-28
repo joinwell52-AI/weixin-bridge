@@ -4,8 +4,10 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createChannelClient } from './http.mjs';
 import { RequestError } from './channel.mjs';
-import { tools, validArguments } from './tools.mjs';
+import { listTools, validArguments } from './tools.mjs';
+import { readLanguage } from './language.mjs';
 
+const tools = listTools(readLanguage());
 const server = new Server({ name: 'weixin-bridge-mcp', version: '0.1.0' }, { capabilities: { tools: {} } });
 const call = createChannelClient({ port: process.env.WX_MCP_PORT, secret: process.env.WX_MCP_TOKEN });
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));

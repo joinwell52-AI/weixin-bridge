@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { WeChatBot, FileStorage } from '@wechatbot/wechatbot';
+import { FileStorage } from '@wechatbot/wechatbot';
 import qr from 'qrcode-terminal';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -14,9 +14,23 @@ import { createChannelClient, createChannelServer } from './http.mjs';
 import { loadServiceConfig, validAlias } from './config.mjs';
 import { createILinkTransport, SessionExpired } from './ilink.mjs';
 import { openQrPage } from './qr-page.mjs';
+import { createBindingBot, bindingFailure } from './binding.mjs';
+import { defaultLanguage, localize, readLanguage } from './language.mjs';
+
+let language = defaultLanguage;
+const t = (chinese, english) => localize(language, chinese, english);
+const bindingWelcome = () => t([
+  '你好，我是微信桥 · WXBR。微信已经连上啦！',
+  '我该怎么称呼你？可以回复「叫我小林」。',
+  '想给我换个备注名，可以点这条微信会话右上角的设置，再点「…」里的「备注名」。'
+], [
+  'Hi, I’m Weixin Bridge (WXBR). Your WeChat is connected!',
+  'What should I call you? You can reply “Call me Alex”.',
+  'To give me a different display name, open this chat’s settings in WeChat and edit my remark name.'
+]).join('\n');
 
 async function pin() {
-  process.stdout.write('请输入手机显示的配对码（输入隐藏）：');
+  process.stdout.write(t('请输入手机显示的配对码（输入隐藏）：', 'Enter the pairing code from your phone (input hidden): '));
   const muted = new Writable({ write(_chunk, _encoding, done) { done(); } });
   const reader = createInterface({ input: process.stdin, output: muted, terminal: true });
   reader.on('SIGINT', () => process.exit(130));
@@ -48,7 +62,7 @@ async function runAccount(channel, id, storage, grants, signal) {
       expire();
       return;
     }
-    if (!accountSignal.aborted) console.error('微信通道上线通知未确认：' + id);
+    if (!accountSignal.aborted) console.error(t('微信通道上线通知未确认：', 'WeChat start notification unconfirmed: ') + id);
   }
   const transport = {
     async send(item) {
@@ -94,11 +108,12 @@ async function runAccount(channel, id, storage, grants, signal) {
   } finally {
     if (!expired) {
       channel.setStatus(id, 'offline');
-      await wire.notifyStop().catch(() => console.error('微信通道离线通知未确认：' + id));
+      await wire.notifyStop().catch(() => console.error(t('微信通道离线通知未确认：', 'WeChat stop notification unconfirmed: ') + id));
     }
   }
 }
 async function main() {
+  language = readLanguage();
   const [mode = 'serve', id] = process.argv.slice(2);
   if (mode === '--help') {
     console.log('weixin-bridge-service [serve | check | status | bind <account_id> [--qr-page] | revoke <account_id>]');
@@ -134,26 +149,52 @@ async function main() {
     if (mode === 'revoke') {
       channel.revoke(id);
       await storage(id).clear();
-      console.log('已撤销本机绑定。');
+      console.log(t('已撤销本机绑定。', 'The local WeChat connection was revoked.'));
       return;
     }
     if (mode === 'bind') {
       if (channel.account(id)?.active) throw new RequestError('already_bound');
       if (process.argv.includes('--qr-page')) {
-        qrPage = await openQrPage();
-        console.log('请在电脑浏览器打开扫码页：' + qrPage.url);
+        qrPage = await openQrPage(language);
+        console.log(t('请在电脑浏览器打开扫码页：', 'Open the scan page in your computer browser: ') + qrPage.url);
       }
-      const bot = new WeChatBot({ storage: storage(id), logLevel: 'silent', botAgent: 'WeixinBridge/0.1.0' });
-      const credentials = await bot.login({ force: true, callbacks: {
-        onQrUrl: url => {
-          if (qrPage) qrPage.setCode(url);
-          else qr.generate(url, { small: true });
-        },
-        onScanned: () => console.log('请在微信中确认。'),
-        onVerifyCode: pin
-      } });
-      channel.bind(id, credentials.accountId, credentials.userId);
-      console.log('已绑定本机账号别名 ' + id);
+      let credentials;
+      try {
+        credentials = await createBindingBot(storage(id)).login({ force: true, callbacks: {
+          onQrUrl: url => {
+            if (qrPage) qrPage.setCode(url);
+            else qr.generate(url, { small: true });
+          },
+          onScanned: () => {
+            qrPage?.setStatus('scanned');
+            console.log(t('请在微信中确认。', 'Confirm the connection in WeChat.'));
+          },
+          onExpired: () => qrPage?.setStatus('refreshing'),
+          onVerifyCode: () => {
+            qrPage?.setStatus('verification');
+            return pin();
+          }
+        } });
+        channel.bind(id, credentials.accountId, credentials.userId, bindingWelcome());
+      } catch (error) {
+        const failure = bindingFailure(error);
+        qrPage?.setStatus(failure.message);
+        if (qrPage) await delay(1500);
+        throw failure;
+      }
+      qrPage?.setStatus('welcome_sending');
+      console.log(t('已绑定本机账号别名 ' + id + '，正在主动发送欢迎语。',
+        'Connected local account ' + id + '. Sending the welcome message.'));
+      let confirmed = false;
+      try {
+        await channel.drain(id, createILinkTransport(credentials), new Map(), shutdown.signal);
+        confirmed = channel.bindingWelcomeState(id) === 'accepted';
+      } catch { /* The binding remains valid if the welcome cannot be sent. */ }
+      qrPage?.setStatus(confirmed ? 'bound_welcome_accepted' : 'bound_welcome_unconfirmed');
+      console.log(confirmed
+        ? t('微信平台已受理欢迎语，请在手机会话中查看。', 'WeChat accepted the welcome message. Check the conversation on your phone.')
+        : t('绑定已成功，欢迎语的发送结果未确认。', 'WeChat is connected. Delivery of the welcome message is unconfirmed.'));
+      if (qrPage) await delay(1500);
       return;
     }
     const { port, grants } = configuration;
@@ -164,7 +205,7 @@ async function main() {
       if (error.code === 'EADDRINUSE') throw new RequestError('port_in_use');
       throw error;
     }
-    console.log('微信桥已监听本机端口 ' + port);
+    console.log(t('微信桥已监听本机端口 ', 'Weixin Bridge is listening on local port ') + port);
     const stopped = new Promise(resolve => {
       function stop() { shutdown.abort(); resolve(); }
       process.once('SIGINT', stop);
@@ -172,7 +213,7 @@ async function main() {
     });
     const accounts = new Set([...grants.values()].flatMap(host => host.accounts));
     const jobs = [...accounts].map(alias => runAccount(channel, alias, storage(alias), grants, shutdown.signal)
-      .catch(() => { channel.setStatus(alias, 'degraded'); console.error('通道初始化失败：' + alias); }));
+      .catch(() => { channel.setStatus(alias, 'degraded'); console.error(t('通道初始化失败：', 'Could not initialize channel: ') + alias); }));
     await stopped;
     await Promise.all(jobs);
   } finally {
@@ -184,6 +225,7 @@ async function main() {
   }
 }
 main().catch(error => {
-  console.error('微信桥操作失败：' + (error instanceof RequestError ? error.message : 'startup_failed'));
+  console.error(t('微信桥操作失败：', 'Weixin Bridge operation failed: ') +
+    (error instanceof RequestError || /^\w*language\w*$/u.test(error.message) ? error.message : 'startup_failed'));
   process.exitCode = 1;
 });

@@ -1,0 +1,14 @@
+tunnel: 00000000-0000-0000-0000-000000000000
+credentials-file: C:/Users/REPLACE-ME/.cloudflared/00000000-0000-0000-0000-000000000000.json
+ingress:
+  - hostname: pages.example.com
+    path: '^/p/[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}(/submit)?$'
+    service: http://127.0.0.1:18786
+    originRequest:
+      httpHostHeader: pages.example.com
+  - hostname: pages.example.com
+    path: '^/w/[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}/(form|records(/[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12})?)$'
+    service: http://127.0.0.1:18786
+    originRequest:
+      httpHostHeader: pages.example.com
+  - service: http_status:404

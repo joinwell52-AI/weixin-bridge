@@ -2,10 +2,15 @@
   "account": "codex",
   "conversation": "REPLACE-WITH-AUTHORIZED-WEIXIN-CONVERSATION-ID",
   "initialTarget": "官网项目",
+  "assistantName": "小桥",
+  "showHost": true,
+  "showModel": true,
+  "welcomeMessage": "你好，我是小桥。你可以直接发消息，我会在这个微信会话回复。",
+  "askPreferredName": true,
   "targets": [
     {
       "name": "官网项目",
-      "kind": "codex",
+      "kind": "codex-queue",
       "workspace": "E:/projects/website",
       "command": "C:/Tools/Codex/codex.exe",
       "sessionId": "REPLACE-WITH-LOCAL-CODEX-THREAD-ID"

@@ -6,3 +6,4 @@ wx-data/
 .env
 *.local.json
 /development-package-v2/
+/output/

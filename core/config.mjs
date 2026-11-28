@@ -9,7 +9,7 @@ export function validPort(value) {
   return /^\d{1,5}$/.test(String(value ?? '')) && Number(value) >= 1 && Number(value) <= 65535;
 }
 
-function httpsOrigin(value) {
+export function validHttpsOrigin(value) {
   if (typeof value !== 'string' || !value.startsWith('https://')) return false;
   try { return new URL(value).origin === value; }
   catch { return false; }
@@ -33,7 +33,7 @@ export function loadServiceConfig(env = process.env) {
         typeof entry.tokenEnv !== 'string' || !/^[a-z_][a-z0-9_]*$/i.test(entry.tokenEnv) ||
         !Array.isArray(entry.accounts) || !entry.accounts.length || !entry.accounts.every(validAlias) ||
         new Set(entry.accounts).size !== entry.accounts.length ||
-        !Array.isArray(entry.origins) || !entry.origins.every(httpsOrigin) ||
+        !Array.isArray(entry.origins) || !entry.origins.every(validHttpsOrigin) ||
         (entry.allowProactive !== undefined && typeof entry.allowProactive !== 'boolean')) {
       throw new RequestError('invalid_grant');
     }

@@ -3,7 +3,7 @@
 **微信桥 · Weixin Bridge MCP** 让用户从普通微信连接本机的工作和对话。扫码绑定后，用户可以在原微信会话续聊本机 Codex 或 Cursor，也可以通过 CodeFlowMu 找数字员工交办工作。
 
 - **通用对话接入**以 Codex、Cursor 为代表。用户选定本机会话，微信消息进入同一个会话，答复回原微信聊天。
-- **CodeFlowMu 专用接入**面向数字员工、任务进度、建单和审批。需要填写、查看明细或确认时发「即页」，正式办理结果回原微信聊天。
+- **CodeFlowMu 专用接入**以某个授权的任务聊天窗口为入口，由 CodeFlowMu 的 AI 接入方案和团队规则选择模型及执行架构。需要填写、查看明细或确认时发「即页」，正式办理结果回原微信聊天。
 
 CodeFlowMu 是首发业务宿主。`weixin-bridge-mcp@0.1.0` 的通用通道已用独立培训应用验证。候选包提供 Codex 和 Cursor CLI 对话适配器，独立协议和本机恢复测试见验收记录。[验收记录](acceptance.md)
 
@@ -24,7 +24,7 @@ flowchart LR
 | 部分 | 职责 | 使用方式 |
 | --- | --- | --- |
 | **微信桥核心** | 扫码绑定及撤销、按账号和会话收信、发送文字与链接、收发附件、查询投递状态。持久化入站事件和发送队列，服务重启后续接。 | 各宿主通过本机 MCP 入口接入，并使用分配给自己的微信账号及会话权限。 |
-| **通用对话适配** | 把微信消息接到用户选定的宿主会话，把会话答复和运行状态传回原微信。 | Codex、Cursor 使用各自公开的会话接口。其他应用也可以调用 MCP 收发工具，或发送自己提供的 HTTPS 链接。 |
+| **通用对话适配** | 把微信消息接到用户选定的宿主会话，把会话答复和运行状态传回原微信。 | ACP 宿主共用标准会话接口。Codex 的桌面排队仍可用自己的协议。第三方应用也可以通过 MCP 收发，维护自己的会话。 |
 | **CodeFlowMu 专用适配** | 把微信会话映射到 CodeFlowMu 用户、实例和工作区，记录每轮所属任务，处理迟到回复。任务需要页面时调用即页，提交后向宿主取正式回执。 | 管理员登记绑定，连接 CodeFlowMu 私有业务端点、即页及手机认证网关。原有四个 MCP 工具继续提供兼容入口。 |
 
 通用 MCP 入口有六项操作。`weixin_channel_status` 查连接，`weixin_read_events` 收信，`weixin_ack_events` 确认处理进度，`weixin_send_message` 发消息，`weixin_delivery_status` 查投递，`weixin_download_attachment` 下载附件。首版候选的通用入口已用独立培训应用验证。CodeFlowMu 兼容入口另有请求页面和按业务引用投递回复的工具。[通用工具合同](tools.md) · [CodeFlowMu 接入配置](codeflowmu-host.md)
@@ -35,14 +35,72 @@ flowchart LR
 
 | 宿主 | 接法 |
 | --- | --- |
-| **Codex** | 通过本机 Codex App Server 使用 `thread/resume` 恢复已选对话，以 `turn/start` 发起一轮，根据完成事件回传答复。另一进程占用线程写入时，微信会提示释放线程后重试。 [Codex App Server 文档](https://developers.openai.com/codex/app-server) |
+| **Codex** | 当前已打开的对话使用 `codex-queue` 模式。微信输入通过 `codex queue` 进入原窗口，待本轮完成后回传对应的最终答复。未被其他进程占用的独立会话可使用 `codex` 模式，由 App Server 恢复该线程并发起新一轮。 [Codex 命令文档](https://learn.chatgpt.com/docs/developer-commands#codex-queue) · [Codex App Server 文档](https://developers.openai.com/codex/app-server) |
 | **Cursor** | 通过 Cursor CLI 的 ACP 接口使用 `session/load` 恢复会话，以 `session/prompt` 发起一轮。首个接入目标是可由 ACP 加载的 Cursor CLI 会话，Cursor IDE 聊天窗口的互通单独验收。 [Cursor ACP 文档](https://cursor.com/docs/cli/acp) |
+| **通用 ACP** | 配置 `kind: acp`，指定本机可执行文件、参数、项目目录和已有会话 ID。微信桥读取 ACP v1 的会话恢复能力，使用 `session/load` 或 `session/resume` 接回同一个会话，再用 `session/prompt` 续聊。适配器取消通过 ACP 请求的交互式工具批准。[ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup) |
+| **HTTP 会话事件** | 配置 `kind: http-session-events`，指定 API 基址、已有会话 ID 和本机凭据环境变量。发送文本后按业务回执读取该轮事件，确认该轮正常结束才回微信。火山方舟 Managed Agents 使用这个接口形状。[方舟会话事件](https://docs.volcengine.com/docs/ark/session-event-stream?lang=zh) |
+
+用本机管理员 MCP 的 `weixin_admin_set_acp_target` 登记已安装的 ACP 宿主及已有会话。管理进程读取 `WX_CONVERSATION_CONFIG` 指向的现有对话配置。重启通用对话适配器后，微信里可用「会话列表」查看名称，再用「切到 研究项目」选择。例如使用 Node 启动已安装的 Claude Agent ACP：
+
+```json
+{
+  "name": "研究项目",
+  "host_name": "Claude",
+  "command": "C:/Program Files/nodejs/node.exe",
+  "args": ["E:/wx-install/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"],
+  "workspace": "E:/projects/research",
+  "session_id": "REPLACE-WITH-AN-EXISTING-ACP-SESSION-ID"
+}
+```
+
+使用模型 API 的第三方应用也可以作为微信桥 MCP 宿主。以 Claude Messages API 为例，应用负责保存会话历史，并随每次请求传入；微信桥提供入站事件、附件和原会话回复。[Claude Messages API](https://platform.claude.com/docs/en/build-with-claude/working-with-messages)
+
+### 内置宿主接入
+
+`weixin_admin_list_host_presets` 返回内置接入项和本机启动入口检测结果。ACP 宿主在本机登录后，可用 `weixin_admin_list_preset_sessions` 传入 `preset`、`workspace` 查询已有会话。宿主提供分页时，可用返回的 `next_cursor` 查下一页。宿主未开放会话列表时，从宿主取得会话 ID 后直接登记。
+
+`weixin_admin_set_host_preset` 接收 `preset`、微信显示名 `name`、已有会话 `session_id`，以及 ACP 宿主的绝对工作目录 `workspace`。微信桥会查找常见安装位置并补齐 ACP 启动参数。如需指定本机入口，可传 `command` 为实际可执行文件或 JavaScript 入口的绝对路径。登记成功后按回执重启对话适配器，在原微信聊天发「对话列表」选择该会话。
+
+登记默认验证指定会话。ACP 尝试恢复会话，HTTP 读取会话及事件，验证过程不会提交聊天消息。宿主找不到、要求登录、协议不支持恢复、会话拒绝访问或云端缺凭据时，管理员 MCP 会提示原因和处理方式。只想先验证时传 `check_only: true`。验证通过后，可继续用微信进行真实收发验收。
+
+| 宿主 | `preset` | 接入入口 |
+| --- | --- | --- |
+| Claude Code | `claude-code` | [Claude Agent ACP](https://github.com/agentclientprotocol/claude-agent-acp) |
+| DeepSeek Harness | `deepseek-harness` | [`dsh --profile acp`](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md) |
+| Google Antigravity CLI | `antigravity` | [`agy acp`](https://antigravity.google/docs/ide/extensions/acp/) |
+| Cursor CLI | `cursor-cli` | [`agent acp`](https://cursor.com/docs/cli/acp) |
+| OpenCode | `opencode` | [`opencode acp`](https://opencode.ai/docs/cli/acp/) |
+| GitHub Copilot CLI | `github-copilot` | [`copilot --acp --stdio`](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) |
+| 火山方舟托管智能体 | `volcengine-ark` | [HTTP 会话事件](https://docs.volcengine.com/docs/ark/session-event-stream?lang=zh) |
+
+登记火山方舟的已有托管会话也使用 `weixin_admin_set_host_preset`。从方舟取得已有会话 ID，使用预设默认的 API 地址和凭据环境变量名即可。
+
+```json
+{
+  "preset": "volcengine-ark",
+  "name": "方舟交车助手",
+  "session_id": "sesn-REPLACE-WITH-YOUR-SESSION-ID"
+}
+```
+
+把方舟 API Key 放进启动对话适配器的本机环境变量 `WX_CONVERSATION_HTTP_ARK`，按回执重启对话适配器后在微信选择该对话。同一个托管会话由微信桥单独写入，避免多个客户端把不同用户消息排进同一轮。此入口接收文字，按 `user.message` 回执读取 `agent.message`，等对应的正常结束状态才返回。重启时从已保存的回执查结果。 [方舟发送会话事件](https://docs.volcengine.com/docs/ark/send-event-api?lang=zh) · [方舟查询会话事件](https://docs.volcengine.com/docs/ark/list-events-api?lang=zh)
+
+DeepSeek 模型也可由支持该模型的 ACP 宿主提供。例如在 OpenCode 里选定 DeepSeek，用 `opencode acp` 启动，再向微信桥登记已有的 OpenCode 会话。OpenCode 提供 ACP v1 的会话恢复，通过这条路径继续使用通用适配器。该组合的实际微信往返待验收。[OpenCode ACP](https://opencode.ai/docs/cli/acp/) · [OpenCode 模型提供方](https://opencode.ai/docs/console/providers/)
+
+新出现的宿主也可走这两条通用接入路径。本机 ACP 用 `weixin_admin_set_acp_target`，提供兼容会话事件 API 的宿主可用 `weixin_admin_set_http_target`。使用 Node 版本的 ACP 宿主时，通用登记可以传入 `node.exe`，再把 JavaScript 入口和启动参数填入 `args`。
 
 ### 本机绑定和消息流转
 
 1. **在电脑上选择对话。** 先在本机宿主中创建或选定会话，取得会话 ID 和工作区路径。给它起一个微信里容易输入的名字，例如「官网项目」。适配器保存微信账号、原会话、宿主与目标会话 ID 的映射。
 2. **启动常驻适配器。** 适配器通过标准 MCP 读取微信事件，把消息与目标会话的对应关系写入本机后，再确认已读游标。按原微信事件 ID 去重。同一目标内的消息排队进入已选会话，命令执行和文件修改沿用宿主的授权流程。
 3. **回复原微信。** 适配器收集本轮答复并交给微信桥投递。每轮单独记录来源，切换目标后，之前尚未返回的答复仍带原会话名。目标不可用时提示用户在电脑上恢复或重新选择。
+   文字进入适配器后先在原微信会话确认已收到。前一条正在占用同一目标时，首次确认会说明正在排队。已提交到 Codex 的消息若等待开始超过约五秒，会在原会话提示一次；开始处理后不再发排队提示。「会话列表」和会话切换等桥内命令直接返回结果。
+   扫码绑定确认时，桥接服务主动尝试给刚绑定的账号发欢迎语，无需等首条消息。微信平台未确认受理时，已启用欢迎语的适配器会在首条可回复消息到达时提供接续提示。`welcomeMessage` 配置的是这条接续提示。
+   可设置 `assistantName` 作为微信回复的名字，例如「小桥」。启用 `showHost` 后，按实际宿主署名为 `codex·小桥` 或 `cursor·小桥`。对话选择仍按各项目的登记名称进行。
+   启用 `showModel` 后，Codex 从该轮会话记录取模型，ACP 宿主使用会话明确报告的模型。缺少模型或宿主选择「自动」时显示「模型未确认」。
+   扫码后的欢迎语会问怎么称呼，并提示用户可从这条微信会话右上角的设置进入「…」修改机器人的备注名。启用 `askPreferredName` 后，用户可以发「叫我 小林」或「我叫小林」登记或更改自己的称呼。称呼由微信桥按账号和原会话保存，在 Codex 入站标题中显示为「微信 · 小林」，并带上该条消息的 WXBR 编号。
+   图片和文件消息先确认收到，再通过授权目录下载，把本机附件引用和文字一起送到选定对话。实际读取或识别由该对话的宿主完成。
+   常用表单可在该微信会话的 `formShortcuts` 配置中按指令登记 `title`、`url` 和可选的 `expiresAt`（毫秒时间戳）。用户发送完整指令时，微信桥直接回有效的表单入口，由该会话授权的 HTTPS 来源控制投递。
 4. **重启后续接。** 适配器恢复微信游标和会话绑定，重新连接同一宿主会话。中途断开且结果待确认的轮次会提示在电脑核对，避免自动重复向宿主提交。新消息照常接到已登记的会话。
 
 ### Windows 启动
@@ -55,7 +113,15 @@ $env:WX_CONVERSATION_CONFIG = 'E:\wx-install\conversation.local.json'
 .\node_modules\.bin\weixin-bridge-conversation.cmd
 ```
 
+在另一窗口用同一适配器配置运行 `weixin-bridge-conversation.cmd --status`，查看通道是否在线、是否匹配登记会话，以及本地入站和新产生的投递回执计数。`queued` 和 `sending` 表示仍在投递，`accepted` 表示平台受理。整条微信是否显示以手机为准。最终回执保存在适配器状态库，服务重启后继续查询尚在排队的答复；`unknown` 保留待核对的回执，不自动补发。
+
 在微信发「会话列表」查看已登记的目标，发「切到 官网项目」切换，再正常发消息。每个适配器使用独立的宿主授权和本机状态库。可用只读宿主配置试跑。按会话保留原生工作区和权限，适配器遇到必须交互批准的操作会拒绝或提示检查电脑。
+
+### 微信中显示的头像和名称
+
+普通微信 ClawBot 用户可在会话的「更多」页设置头像和备注名。腾讯云智能体开发平台也将 ClawBot 和微信客服分成两套渠道配置。公开的 ClawBot 配置只有绑定信息，微信客服配置有客服名称和头像。[腾讯云渠道结构](https://cloud.tencent.com/document/api/1759/132545#WechatClawBotChannelConfig)
+
+若需要给所有用户统一展示 CodeFlowMu 数字员工的名称和头像，可以考虑企业微信提供的「微信客服」。企业微信管理员开通并授权客服账号后，可用 `kf/account/update` 管理外观。面向用户的客服链接在普通微信中打开一条独立的客服会话。这个选型还要实测允许的消息时限和主动通知能力。企业微信自建应用可设置自己的名称和头像，服务于获准的企业成员。微信开放平台的小程序基本信息权限适用于已授权的小程序。[微信客服账号管理实现](https://hex.pm/packages/wechat_sdk/0.20.0/files/lib/wechat/work/kf/account.ex?fallback=default) · [腾讯云扫码授权示例](https://cloud.tencent.com/document/product/679/88892) · [设置企业微信应用](https://developer.work.weixin.qq.com/document/path/90228) · [小程序授权权限说明](https://main.qcloudimg.com/raw/document/product/pdf/1301_67286_cn.pdf)
 
 ### 通用接入验收
 
@@ -67,12 +133,14 @@ $env:WX_CONVERSATION_CONFIG = 'E:\wx-install\conversation.local.json'
 
 CodeFlowMu 执行任务创建、审批和保存，校验身份、权限与对象版本，并保存正式记录和回执。即页按本次操作生成手机表单，负责展示、字段校验与保存提交。认证网关在用户打开和提交时校验身份、任务以及办理权限。以下连接关系与业务流程对应 CodeFlowMu 专用接入。
 
+数字员工运行使用 CodeFlowMu 的 AI 接入方案。CodeFlowMu 可以按默认方案管理项目，也可以按授权为根任务选择已测试的方案。项目归档路径由微信桥的管理员工具配置，运行方案用 CodeFlowMu 的原生入口管理。[AI 接入方案](codeflowmu-host.md#ai-接入方案)
+
 ### 多对一和一对多
 
 | 用户需要 | 具体方案 | 当前状态 |
 | --- | --- | --- |
 | **多人找同一个数字员工** | 张三和李四各用自己的微信扫码，两个账号接入同一个微信桥。CodeFlowMu 按各自身份授权，允许两人都找交车员工，回复各回各的微信会话。 | 已用两个隔离账号和同一个模拟员工在本机验证，双账号真机待验收。 |
-| **一个人找多个数字员工** | 在同一个 ClawBot 会话说「找交车员工查 A」或「切到审批员工」。适配层保存当前员工，并为每个员工保留各自的当前任务。回复可用 `【交车员工 · 任务 A】` 标记归属。 | 首版候选已验证同一员工的多任务。跨员工点名、切换和回复归属列入后续实现。 |
+| **一个人找多个数字员工** | 给想跟进的工作指定一个已授权的任务窗口。切换到另一个任务时明确更改绑定，任务上下文各自保存。 | 首版候选支持绑定单个任务窗口。微信内点名切换列入后续实现。 |
 | **一个微信号有多个独立业务入口** | 普通微信 ClawBot 采用每个用户一个现行连接的产品设计。腾讯官方插件会清理同用户旧绑定。需要「交车」「审批」分别进入时，可评估企业开通的多个微信客服账号，各渠道接不同员工。 | 微信客服是独立渠道，受其发送规则约束，列入后续评估。 |
 
 多对一参考腾讯官方多账号登录和 cc-connect 的独立游标、会话令牌。一个会话里选不同员工的交互参考 WeClaw，其微信用户可指定 Agent 或切换默认 Agent。WXBR 采用自己的本机通道与 CodeFlowMu 适配器。[腾讯多账号说明](https://github.com/Tencent/openclaw-weixin#multiple-accounts) · [腾讯旧绑定处理](https://github.com/Tencent/openclaw-weixin/blob/main/src/auth/accounts.ts) · [cc-connect 微信通道](https://github.com/chenhg5/cc-connect/blob/main/docs/weixin.md) · [WeClaw 微信命令](https://github.com/fastclaw-ai/weclaw/blob/main/README_CN.md#聊天命令) · [腾讯云微信客服](https://cloud.tencent.com/document/product/269/117050)
@@ -81,9 +149,9 @@ CodeFlowMu 执行任务创建、审批和保存，校验身份、权限与对象
 
 #### 任务续聊和进度
 
-1. 用户在微信问「任务 A 到哪了？」。微信桥保存入站事件，适配器把原会话、发起人和消息交给 CodeFlowMu。
-2. CodeFlowMu 按权限识别任务 A。知道任务时直接回复文字，出现多个候选时询问任务名称或编号。适配器保存该轮对应的原会话和任务号。
-3. 用户转去讨论 B。A 后续产生回复时，适配器用 A 的原轮次回原会话，并标注 A。会话当前讨论的任务只影响新一轮消息。
+1. 管理员把微信会话绑定到已授权的任务 A 聊天窗口。用户在微信问「到哪了？」时，适配器一并传递原消息、微信会话和绑定任务号。
+2. CodeFlowMu 在 A 的任务窗口处理并返回结果。迟到回复按 A 的原轮次和任务号核对归属，再回原微信会话。
+3. 要续聊 B，先选择它的授权窗口。A 和 B 各有对话记录、表单和投递状态。
 
 #### 交车建单和审批
 
@@ -96,7 +164,7 @@ CodeFlowMu 执行任务创建、审批和保存，校验身份、权限与对象
 
 - **微信里就能开始办事。** 用户沿用熟悉的聊天方式。只有涉及录入、明细或确认时才打开即页，办理结果自动回到原会话。
 - **桌面聊过的事可以从手机接着问。** 通用方案沿用用户选定的 Codex 或 Cursor 会话，让前文和项目上下文由原宿主继续管理。
-- **同一入口能跟多项工作。** 任务编号随实际办理轮次保存。异步结果在切换任务后仍标清来源，员工可以把进度消息与正式任务记录对上。
+- **工作对话按任务独立。** 微信延续所选任务窗口，任务号随办理轮次记录，员工可以把回复和表单与正式任务记录对上。
 - **办理结果可核对。** 微信平台受理、手机收到、页面提交、CodeFlowMu 正式办理分别有状态。平台回执丢失时，微信投递记为 `unknown`，以免重复发送可能已到达的消息。
 - **通用接入与业务权限各有归属。** 第三方能复用同一套通道工具，CodeFlowMu 负责数字员工、任务、审批和审计。每个宿主按授予的账号、链接来源和附件目录运行，正式业务权限由 CodeFlowMu 复核。
 

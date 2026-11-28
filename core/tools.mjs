@@ -15,6 +15,7 @@ const content = { oneOf: [
 const account = { account_id: id };
 const scope = { ...account, conversation_id: id };
 const attachment = object({ attachment_id: id, type: choices('image', 'file'), name: text(120) });
+const deliveryState = choices('queued', 'sending', 'accepted', 'failed', 'unknown', 'expired');
 const event = object({
   ...scope, event_id: id, message_id: text(512), time_ms: cursor,
   content: { oneOf: [object({ type: literal('text'), text: text(16384) }), object({ type: literal('attachments') })] },
@@ -22,12 +23,13 @@ const event = object({
 }, ['account_id', 'conversation_id', 'event_id', 'message_id', 'time_ms', 'content', 'can_reply']);
 const result = object({
   ...scope, delivery_id: id, request_id: id,
-  state: choices('queued', 'sending', 'accepted', 'failed', 'unknown', 'expired'),
+  state: deliveryState,
   reconciliation: choices('unsupported', 'confirmed', 'unverified')
 }, ['account_id', 'conversation_id', 'delivery_id', 'request_id', 'state']);
 const status = object({
   accounts: array(object({
-    ...scope, state: choices('unbound', 'binding', 'online', 'offline', 'expired', 'degraded', 'disabled')
+    ...scope, state: choices('unbound', 'binding', 'online', 'offline', 'expired', 'degraded', 'disabled'),
+    welcome_state: deliveryState
   }, ['account_id', 'state'])),
   receive_types: array(choices('text', 'image', 'file')), send_types: array(choices('text', 'link', 'image', 'file')), link_format: literal('text')
 });
@@ -51,6 +53,18 @@ export const tools = [
 ].map(([name, description, inputSchema, success]) => ({
   name, description, inputSchema, outputSchema: { type: 'object', oneOf: [success, errorResult] }
 }));
+
+const chineseDescriptions = {
+  weixin_channel_status: '列出已授权的微信账号和通道能力。',
+  weixin_read_events: '按游标读取消息和已授权的附件引用。省略 cursor 可从上次确认的位置继续。',
+  weixin_ack_events: '确认已处理到指定游标的全部消息。',
+  weixin_send_message: '向已授权的会话投递文字、已授权的 HTTPS 链接、图片或文件。重试沿用相同 request_id。',
+  weixin_delivery_status: '按投递 ID 查询状态。accepted 表示微信平台已受理。',
+  weixin_download_attachment: '按事件和附件 ID 下载已授权的入站附件。'
+};
+
+export const listTools = language => language === 'en' ? tools :
+  tools.map(tool => ({ ...tool, description: chineseDescriptions[tool.name] }));
 
 const schemas = new Map(tools.map(tool => [tool.name, tool]));
 function matches(schema, value) {

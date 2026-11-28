@@ -1,0 +1,16 @@
+{
+  "relayMode": 0,
+  "relayOrigins": {
+    "free": "https://replace-with-your-tunnel.trycloudflare.com",
+    "official": "https://ai.chedian.cc"
+  },
+  "publicPort": 18790,
+  "apiPort": 18791,
+  "directory": "E:/wx-install/forms-data",
+  "pageDataDirectory": "E:/wx-install/page-data",
+  "instantPageRoot": "E:/wx-install/node_modules/instant-page-mcp",
+  "bindings": [
+    { "account": "codex", "channelEnv": "E:/wx-install/codex-bound.env",
+      "conversationEnv": "E:/wx-install/conversation.env" }
+  ]
+}

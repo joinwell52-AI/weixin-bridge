@@ -1,0 +1,87 @@
+# Weixin Bridge MCP user guide
+
+[简体中文](user-manual.md) · **English**
+
+## Connect and chat
+
+1. Start pairing on your computer, open the scan page, scan in personal WeChat, and confirm on your phone.
+2. Check the welcome message in WeChat. Reply “Call me Alex” to set a name that can appear in incoming desktop messages. You can use the same phrase to change it.
+3. Send a message in the WeChat chat to continue the linked desktop conversation. Send `/sessions` to list targets, then reply `I choose 2` to select the second. You can also send `/switch chat name` at any time.
+
+To set your own display name for the bot, edit its remark name in WeChat’s chat settings. When a desktop chat is busy, the bridge sends a queue notice and returns the reply to the originating WeChat conversation. Each paired account has separate inbound events and deliveries.
+
+Replies show the chat that handled the message. A reply from an earlier turn keeps its original chat name even after you switch targets. You can use the title displayed in Codex when registering a chat.
+
+## Workspace and help
+
+Send /workbench in the original WeChat chat and open the private link. The workspace shows your registered nickname, numbered conversations, current chat, and personal files. Select **Help** on the workspace, or send /help in WeChat.
+
+Send /sessions to list your conversations and reply “I choose 2” to switch to the second. Send /files to open My files directly. To save an attachment from that chat, send it, then reply /save-file.
+
+If PC WeChat shows a URL as plain text, copy it to your browser. The same browser can return to the workspace for seven days.
+
+## Work with forms and files
+
+Ask the host to make a form when you need to enter data or confirm recognized values. Open the HTTPS link in WeChat. Review or edit the fields, then choose **Submit**. The host can retrieve the saved values from Instant Page for the original WeChat account. Reopening a review result shows the submitted values.
+
+For a new register, use the mobile form to add records and view the list. The page has its own language menu for the controls. The author supplies the title and field labels. For CodeFlowMu task creation or approvals, look for the separate business receipt in the original WeChat chat.
+
+You can send images and files to a host with authorized attachment storage. A host may also send a native attachment or share an expiring link for an image, PDF, Markdown, or Word file. The native channel attachment limit is 16 MiB.
+
+Ask for “My files” in WeChat. The bridge sends a link to your personal folder on the computer. You can select multiple files and edit each name before uploading. Use “Rename” on an existing file to change its name. If a name is in use, change it and retry that upload. Folders granted by an administrator are available for viewing and downloading. The relay forwards requests and file data to the computer.
+
+## Change the language
+
+Call `weixin_admin_set_language` with `{"language":"en"}` or `{"language":"zh-CN"}` in the local admin MCP. Check the saved locale with `weixin_admin_get_settings` and restart the components listed in the result. For setup and Windows startup commands, see the [English README](../README.en.md).
+
+## MCP tools
+
+| Channel tool | What it does |
+| --- | --- |
+| `weixin_channel_status` | Shows authorized accounts, channel capabilities, and welcome delivery status. |
+| `weixin_read_events` | Reads incoming messages and attachment references in cursor order. |
+| `weixin_ack_events` | Confirms processing through the returned cursor. |
+| `weixin_send_message` | Queues text, an allowed HTTPS link, an image, or a file. |
+| `weixin_delivery_status` | Checks a delivery by `delivery_id`. |
+| `weixin_download_attachment` | Downloads an authorized attachment to local storage. |
+
+| Form and file tool | What it does |
+| --- | --- |
+| `weixin_create_form` | Sends an Instant Page register or editable review form to the original WeChat event. |
+| `weixin_get_form_result` | Reads the saved values and submission state of an editable review form. |
+| `weixin_share_file_link` | Shares an expiring HTTPS link for a file staged in the original account’s outgoing folder. |
+| `weixin_open_my_files` | Opens the personal file folder for the original WeChat user. |
+| `weixin_save_my_file` | Saves an attachment from the original WeChat message to its sender’s My files folder. |
+| `weixin_open_workbench` | Sends a private workspace sign-in link to the original WeChat chat. |
+
+| Local admin tool | What it does |
+| --- | --- |
+| `weixin_admin_get_settings` | Reads language, relay, directory, and host settings. |
+| `weixin_admin_list_conversations` | Lists registered chats and the current selection for the configured WeChat connection. |
+| `weixin_admin_switch_conversation` | Selects a registered chat by `name` for future incoming messages. |
+| `weixin_admin_set_language` | Saves `language` as `zh-CN` or `en`. |
+| `weixin_admin_list_host_presets` | Lists built-in hosts, supported protocols, and detected launchers. |
+| `weixin_admin_list_preset_sessions` | Lists existing chats for an ACP host preset in the selected workspace, when supported by the host. |
+| `weixin_admin_set_host_preset` | Registers an existing host session using a preset. ACP hosts also require `workspace`. |
+| `weixin_admin_set_acp_target` | Registers a local ACP command and existing session. |
+| `weixin_admin_set_http_target` | Registers an existing session on an HTTP session-events endpoint. |
+| `weixin_admin_allow_origin` | Authorizes an HTTPS origin for a paired account’s form publisher. |
+| `weixin_admin_set_relay` | Selects free relay mode `0` or self-hosted mode `1`. |
+| `weixin_admin_set_official_relay_tunnel` | Saves the local OpenSSH settings. The publisher starts and reconnects the official relay in mode `1`. |
+| `weixin_admin_set_page_directory` | Sets the local form storage directory. |
+| `weixin_admin_set_file_limits` | Sets the My files per-file limit and per-user quota, in MiB. |
+| `weixin_admin_grant_file_folder` | Grants one WeChat user read-only access to a local folder. |
+| `weixin_admin_revoke_file_folder` | Revokes the selected user's folder access. |
+| `weixin_admin_set_task_window` | Selects an authorized CodeFlowMu root task chat. |
+| `weixin_admin_set_project_directory` | Selects the local CodeFlowMu archive directory. |
+
+The CodeFlowMu compatibility server exposes `weixin_channel_status`, `weixin_publish_reply`, `weixin_request_page`, and `weixin_delivery_status`. Its delivery lookup uses `request_id`.
+
+The same server provides four CodeFlowMu task tools. Use `weixin_cfm_get_task_context` to inspect the bound root task. Use `weixin_cfm_publish_task_reply` and `weixin_cfm_request_task_page` with the root task and original turn IDs. Use `weixin_cfm_get_page_status` to read page progress, the official business receipt, and the delivery status of both the link and the outcome. [CodeFlowMu integration contract](codeflowmu-host.md#codeflowmu-专用工具)
+
+## Troubleshoot
+
+- If a reply is missing, check the channel and host adapter. An `accepted` state means WeChat accepted the send. Check the phone before retrying a delivery with an `unknown` state.
+- If the QR code expires, start a fresh pairing attempt. The terminal shows whether WeChat accepted the welcome message.
+- If a form link fails, check the expiry, HTTPS relay and form publisher. Ask the host to retrieve the saved result or issue a new link.
+- If tool descriptions still use the previous language, reconnect that MCP server so the host discovers the new descriptions.

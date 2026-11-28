@@ -4,58 +4,135 @@ import { once } from 'node:events';
 import QRCode from 'qrcode-terminal/vendor/QRCode/index.js';
 import errorLevels from 'qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js';
 
-function image(value) {
+import { defaultLanguage, localize } from './language.mjs';
+
+const chineseLabels = {
+  pending: '等待微信生成二维码…',
+  ready: '请用手机微信扫一扫，扫码后在手机确认。',
+  scanned: '已扫码，等待你在手机微信上确认。',
+  verification: '请在启动微信桥的终端输入手机显示的配对码。',
+  refreshing: '二维码已过期，正在获取新码…',
+  bound: '微信绑定成功。启动微信桥后，发一条消息即可验证。',
+  welcome_sending: '微信绑定成功，正在主动发送欢迎语…',
+  bound_welcome_accepted: '微信平台已受理欢迎语，请在手机会话中查看。',
+  bound_welcome_unconfirmed: '微信绑定成功，欢迎语的发送结果未确认。',
+  qr_expired: '二维码已过期，请重新启动扫码绑定。',
+  qr_binding_exists: '微信提示已有绑定。请先核对现有连接，再决定是否更换。',
+  qr_network_unavailable: '暂时无法取得微信的确认回执，请检查网络后重新绑定。',
+  qr_binding_failed: '微信暂未完成绑定，请查看终端结果。'
+};
+
+const englishLabels = {
+  pending: 'Waiting for WeChat to generate the QR code…',
+  ready: 'Scan this code in WeChat and confirm on your phone.',
+  scanned: 'Code scanned. Confirm the connection in WeChat.',
+  verification: 'Enter the pairing code from your phone in the terminal where you started Weixin Bridge.',
+  refreshing: 'QR code expired. Getting a new code…',
+  bound: 'WeChat is connected. Start Weixin Bridge and send a test message.',
+  welcome_sending: 'WeChat is connected. Sending the welcome message…',
+  bound_welcome_accepted: 'WeChat accepted the welcome message. Check the conversation on your phone.',
+  bound_welcome_unconfirmed: 'WeChat is connected. Delivery of the welcome message is unconfirmed.',
+  qr_expired: 'The QR code expired. Start a new connection attempt.',
+  qr_binding_exists: 'WeChat reports an existing connection. Check that connection before replacing it.',
+  qr_network_unavailable: 'WeChat confirmation is unavailable. Check your network and try again.',
+  qr_binding_failed: 'WeChat did not confirm the connection. Check the terminal for details.'
+};
+
+function qrCells(value) {
   const qr = new QRCode(-1, errorLevels.M);
   qr.addData(value);
   qr.make();
-  const cells = qr.modules.map(row => row.map(Number));
-  const side = cells.length + 8;
-  return `<canvas id="qr" width="${side * 10}" height="${side * 10}" aria-label="微信绑定二维码"></canvas>
-<script>
-const cells = ${JSON.stringify(cells)};
-const canvas = document.getElementById('qr');
-const ctx = canvas.getContext('2d');
-ctx.fillStyle = 'white';
-ctx.fillRect(0, 0, canvas.width, canvas.height);
-ctx.fillStyle = 'black';
-cells.forEach((row, y) => row.forEach((dark, x) => {
-  if (dark) ctx.fillRect((x + 4) * 10, (y + 4) * 10, 10, 10);
-}));
-</script>`;
+  return qr.modules.map(row => row.map(Number));
 }
 
-export async function openQrPage() {
-  const path = '/scan/' + randomUUID();
-  let current;
-  const server = createServer((req, res) => {
-    if (req.method !== 'GET' || req.url !== path || req.headers.host !== '127.0.0.1:' + server.address().port) {
-      res.writeHead(404).end();
-      return;
-    }
-    res.writeHead(200, {
-      'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
-      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
-      'referrer-policy': 'no-referrer'
-    }).end(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+function render(current, language) {
+  const labels = localize(language, chineseLabels, englishLabels);
+  const title = localize(language, '微信桥 · 手机扫码', 'Weixin Bridge · Scan with WeChat');
+  const qrLabel = localize(language, '微信绑定二维码', 'WeChat connection QR code');
+  const closed = localize(language, '扫码页已关闭，可在终端查看绑定结果。', 'The scan page closed. Check the terminal for the connection result.');
+  return `<!doctype html><html lang="${language}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="8"><title>微信桥 · 手机扫码</title>
+<title>${title}</title>
 <style>
 body{min-height:100vh;margin:0;display:grid;place-items:center;background:#eff5f1;color:#15261c;font:16px system-ui,sans-serif}
 main{box-sizing:border-box;width:min(94vw,530px);padding:28px;border-radius:20px;background:white;text-align:center}
 h1{font-size:26px;margin:0 0 8px}
 p{line-height:1.55;margin:10px 0}
 canvas{display:block;width:min(100%,410px);height:auto;margin:0 auto;image-rendering:pixelated}
+canvas[hidden]{display:none}
 </style>
-<main><h1>微信桥 · 手机扫码</h1>
-<p>用手机微信扫一扫，扫描并在手机上确认绑定。</p>
-${current ?? '<p role="status">等待微信生成二维码…</p>'}
-<p>若手机提示配对码，请在启动微信桥的终端输入。</p></main></html>`);
+<main><h1>${title}</h1>
+<p id="status" role="status">${labels[current.status]}</p>
+<canvas id="qr" role="img" aria-label="${qrLabel}" hidden></canvas>
+</main>
+<script>
+const labels = ${JSON.stringify(labels)};
+const canvas = document.getElementById('qr');
+const status = document.getElementById('status');
+let painted = -1;
+function show(value) {
+  status.textContent = labels[value.status];
+  canvas.hidden = !value.code;
+  if (value.code && painted !== value.generation) {
+    const side = (value.code.length + 8) * 10;
+    canvas.width = canvas.height = side;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, side, side);
+    ctx.fillStyle = 'black';
+    value.code.forEach((row, y) => row.forEach((dark, x) => {
+      if (dark) ctx.fillRect((x + 4) * 10, (y + 4) * 10, 10, 10);
+    }));
+    painted = value.generation;
+  }
+  if (!value.status.startsWith('bound') && !value.status.startsWith('qr_')) setTimeout(refresh, 750);
+}
+async function refresh() {
+  try {
+    const reply = await fetch(location.pathname + '/state', { cache: 'no-store' });
+    if (!reply.ok) throw new Error('state_unavailable');
+    show(await reply.json());
+  } catch {
+    canvas.hidden = true;
+    status.textContent = ${JSON.stringify(closed)};
+  }
+}
+show(${JSON.stringify(current)});
+</script></html>`;
+}
+
+export async function openQrPage(language = defaultLanguage) {
+  const path = '/scan/' + randomUUID();
+  const statePath = path + '/state';
+  const privateHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
+  let current = { status: 'pending', code: null, generation: 0 };
+  const server = createServer((req, res) => {
+    if (req.method !== 'GET' || (req.url !== path && req.url !== statePath) ||
+        req.headers.host !== '127.0.0.1:' + server.address().port) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (req.url === statePath) {
+      res.writeHead(200, { ...privateHeaders, 'content-type': 'application/json' }).end(JSON.stringify(current));
+      return;
+    }
+    res.writeHead(200, {
+      ...privateHeaders,
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+    }).end(render(current, localize(language, 'zh-CN', 'en')));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return {
     url: 'http://127.0.0.1:' + server.address().port + path,
-    setCode(value) { current = image(value); },
+    setCode(value) {
+      current = { status: 'ready', code: qrCells(value), generation: current.generation + 1 };
+    },
+    setStatus(status) {
+      const code = ['ready', 'scanned'].includes(status) ? current.code : null;
+      current = { ...current, status: Object.hasOwn(chineseLabels, status) ? status : 'qr_binding_failed', code };
+    },
     close: () => new Promise(done => server.close(done))
   };
 }

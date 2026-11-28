@@ -1,18 +1,14 @@
 #!/usr/bin/env node
 // CodeFlowMu 微信工具参考实现。仅标准输入输出 MCP；微信接入、授权与投递由本机服务负责。
 import http from 'node:http';
-import { isObject, tools, validToolArguments } from './schema.mjs';
+import { businessStates, channelStates, deliveryStates, isObject, isTaskWindowId, listTools, pageStates,
+  toolRoutes, validToolArguments } from './schema.mjs';
+import { readLanguage } from '../core/language.mjs';
 import { createInterface } from 'node:readline';
 
+const tools = listTools(readLanguage());
+
 const versions = ['2025-11-25', '2025-06-18'];
-const channelStates = ['unbound', 'binding', 'online', 'offline', 'expired', 'degraded', 'disabled'];
-const deliveryStates = ['queued', 'sending', 'accepted', 'failed', 'unknown', 'expired'];
-const routes = new Map([
-  ['weixin_channel_status', '/v1/channel/status'],
-  ['weixin_publish_reply', '/v1/channel/reply'],
-  ['weixin_request_page', '/v1/channel/page'],
-  ['weixin_delivery_status', '/v1/channel/delivery']
-]);
 const portValue = process.env.CFM_WEIXIN_PORT ?? '';
 const port = /^[1-9][0-9]{0,4}$/.test(portValue) ? Number(portValue) : 0;
 const capability = process.env.CFM_WEIXIN_CAPABILITY ?? '';
@@ -65,16 +61,41 @@ function localCall(path, args, signal) {
 function toolResult(payload, isError = false) {
   return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload, isError };
 }
+const safeIdentifier = (value, limit) => typeof value === 'string' && value.trim() && value.length <= limit &&
+  !/[\u0000-\u001f\u007f]/u.test(value);
+
+function checkedOutput(name, args, data) {
+  if (!isObject(data)) return;
+  if (name === 'weixin_channel_status') {
+    if (channelStates.includes(data.state)) return { state: data.state };
+    return;
+  }
+  if (name === 'weixin_cfm_get_task_context') {
+    if (isTaskWindowId(data.task_id) && channelStates.includes(data.state) && safeIdentifier(data.workspace, 256)) {
+      return { task_id: data.task_id, workspace: data.workspace, state: data.state };
+    }
+    return;
+  }
+  if (data.request_id !== args.request_id) return;
+  if (name !== 'weixin_cfm_get_page_status') {
+    if (deliveryStates.includes(data.state)) return { request_id: args.request_id, state: data.state };
+    return;
+  }
+  if (data.task_id !== args.task_id || !pageStates.includes(data.page_state) || !deliveryStates.includes(data.delivery_state)) return;
+  const page = { request_id: data.request_id, task_id: data.task_id, page_state: data.page_state, delivery_state: data.delivery_state };
+  if (data.page_state !== 'processed') return page;
+  const receipt = data.business_receipt;
+  if (!isObject(receipt) || !safeIdentifier(receipt.receipt_id, 128) || !isTaskWindowId(receipt.task_id) ||
+      !businessStates.includes(receipt.status) || (receipt.status !== 'created' && receipt.task_id !== data.task_id) ||
+      !deliveryStates.includes(data.receipt_delivery_state)) return;
+  return { ...page, business_receipt: { receipt_id: receipt.receipt_id, task_id: receipt.task_id, status: receipt.status },
+    receipt_delivery_state: data.receipt_delivery_state };
+}
 async function invoke(name, args, signal) {
   if (!configured) return toolResult({ code: 'connector_unavailable' }, true);
   try {
-    const data = await localCall(routes.get(name), args, signal);
-    if (isObject(data) && name === 'weixin_channel_status' && channelStates.includes(data.state)) {
-      return toolResult({ state: data.state });
-    }
-    if (isObject(data) && name !== 'weixin_channel_status' && data.request_id === args.request_id && deliveryStates.includes(data.state)) {
-      return toolResult({ request_id: args.request_id, state: data.state });
-    }
+    const result = checkedOutput(name, args, await localCall(toolRoutes.get(name), args, signal));
+    if (result) return toolResult(result);
     throw new LocalError('invalid_companion_response');
   } catch (error) {
     return toolResult({ code: error instanceof LocalError ? error.message : 'companion_unavailable' }, true);
@@ -115,7 +136,7 @@ async function handle(message) {
   if (method === 'tools/list') return result({ tools });
   if (method !== 'tools/call') return fail(id, -32601, 'Method not found');
   const { name, arguments: args = {} } = params;
-  if (!routes.has(name)) return fail(id, -32602, 'Unknown tool');
+  if (!toolRoutes.has(name)) return fail(id, -32602, 'Unknown tool');
   if (!validToolArguments(name, args)) return result(toolResult({ code: 'invalid_arguments' }, true));
   if (pending.has(id)) return fail(id, -32600, 'Duplicate request id');
   const controller = new AbortController();

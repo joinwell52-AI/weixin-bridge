@@ -24,6 +24,8 @@ const grants = new Map([[training.id, training], [second.id, second]]);
 const message = (id, peer = 'person-a') => ({ id, peer, text: '我周几上课？', token: 'opaque-' + id, time: 1 });
 
 test('A1 独立培训应用进程通过标准 MCP 收信、回复、发送自备链接并查询两份回执', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-training-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const channel = openChannel(':memory:');
   channel.bind('training', 'bot-a', 'person-a');
   channel.commitBatch('training', '', 'wx-cursor-1', [message('1')]);
@@ -46,7 +48,8 @@ test('A1 独立培训应用进程通过标准 MCP 收信、回复、发送自备
   });
   const port = server.address().port;
   const child = spawn(process.execPath, [join(root, 'examples/training-app.mjs')], {
-    windowsHide: true, env: { ...process.env, WX_MCP_PORT: String(port), WX_MCP_TOKEN: training.secret }
+    windowsHide: true, env: { ...process.env, WX_MCP_PORT: String(port), WX_MCP_TOKEN: training.secret,
+      WX_BRIDGE_LANGUAGE_FILE: join(directory, 'language.json') }
   });
   t.after(() => child.kill());
   let output = '', errors = '';
@@ -180,6 +183,94 @@ test('iLink 回执按平台返回值分类并在请求中保留会话上下文�
   assert.equal(payloads[1].msg.context_token, 'token');
 });
 
+test('新绑定立即主动发欢迎语，空回执保留未知，重启不重发', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-welcome-'));
+  const file = join(directory, 'channel.sqlite');
+  let channel = openChannel(file);
+  const server = createChannelServer(channel, grants);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise(done => server.close(done));
+    channel.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const call = createChannelClient({ port: String(server.address().port), secret: training.secret });
+  const welcome = '欢迎使用微信桥。怎么称呼你？';
+  channel.bind('training', 'bot-a', 'person-a', welcome);
+  const { accounts: [row] } = await call('weixin_channel_status', {});
+  assert.equal(row.welcome_state, 'queued');
+  await assert.rejects(call('weixin_send_message', { account_id: 'training', conversation_id: row.conversation_id,
+    request_id: 'welcome', content: { type: 'text', text: welcome } }), /no_reply_context/);
+  assert.equal((await call('weixin_read_events', { account_id: 'training' })).events.length, 0);
+
+  const outgoing = [];
+  const makeWire = response => createILinkTransport({ baseUrl: 'https://ilinkai.weixin.qq.com', token: 'test' },
+    async (url, request) => {
+      assert.match(url.pathname, /sendmessage$/u);
+      const { msg } = JSON.parse(request.body);
+      assert.equal(Object.hasOwn(msg, 'context_token'), false);
+      assert.equal(msg.item_list[0].text_item.text, welcome);
+      outgoing.push(msg);
+      return Response.json(response);
+    });
+  await channel.drain('training', makeWire({ ret: 0 }), new Map());
+  assert.equal(channel.bindingWelcomeState('training'), 'unknown');
+  assert.equal((await call('weixin_channel_status', {})).accounts[0].welcome_state, 'unknown');
+  channel.close();
+  channel = openChannel(file);
+  await channel.drain('training', makeWire({ ret: 0 }), new Map());
+  assert.equal(outgoing.length, 1);
+  assert.equal(outgoing[0].to_user_id, 'person-a');
+  channel.bind('other', 'bot-b', 'person-b', welcome);
+  await channel.drain('other', makeWire({ ret: 0, message_id: '123456789' }), new Map());
+  assert.equal(channel.bindingWelcomeState('other'), 'accepted');
+  assert.equal(outgoing[1].to_user_id, 'person-b');
+  assert.notEqual(outgoing[1].client_id, outgoing[0].client_id);
+});
+
+test('Windows 安装入口在扫码确认后主动下发欢迎语', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-bind-command-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = join(directory, 'mock-ilink.mjs');
+  const trace = join(directory, 'trace.jsonl');
+  await writeFile(fixture, `
+    import { appendFileSync } from 'node:fs';
+    for (const stream of [process.stdin, process.stdout]) Object.defineProperty(stream, 'isTTY', { value: true });
+    globalThis.fetch = async (url, options) => {
+      const path = new URL(url).pathname;
+      const msg = options.body ? JSON.parse(options.body).msg : undefined;
+      appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ path, msg }) + '\\n');
+      if (path.endsWith('/get_bot_qrcode')) return Response.json({ qrcode: 'ticket', qrcode_img_content: 'test-qr' });
+      if (path.endsWith('/get_qrcode_status')) return Response.json({ status: 'confirmed', bot_token: 'test',
+        ilink_bot_id: 'bot', ilink_user_id: 'person', baseurl: 'https://ilinkai.weixin.qq.com' });
+      if (path.endsWith('/sendmessage')) return Response.json({ ret: 0, message_id: '1234' });
+      throw Error('unexpected_request');
+    };
+  `);
+  const languageFile = join(directory, 'language.json');
+  for (const [language, accepted, welcome] of [
+    ['zh-CN', /微信平台已受理欢迎语/u, /我该怎么称呼你.*\n.*备注名/u],
+    ['en', /WeChat accepted the welcome message/u, /What should I call you\?.*\n.*remark name/u]
+  ]) {
+    await writeFile(languageFile, JSON.stringify({ language }));
+    await writeFile(trace, '');
+    const run = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href,
+      join(root, 'core/service.mjs'), 'bind', 'training', '--qr-page'], {
+      env: { ...process.env, WX_MCP_DATA_DIR: join(directory, language), WX_BRIDGE_LANGUAGE_FILE: languageFile },
+      encoding: 'utf8', timeout: 7000
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, accepted);
+    const requests = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
+    assert.deepEqual(requests.map(value => value.path), ['/ilink/bot/get_bot_qrcode', '/ilink/bot/get_qrcode_status', '/ilink/bot/sendmessage']);
+    const sent = requests.at(-1).msg;
+    assert.equal(sent.to_user_id, 'person');
+    assert.equal(Object.hasOwn(sent, 'context_token'), false);
+    assert.match(sent.item_list[0].text_item.text, welcome);
+  }
+});
+
 test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 Host', async t => {
   const { openQrPage } = await load('core/qr-page.mjs');
   const page = await openQrPage();
@@ -195,8 +286,53 @@ test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 H
   assert.equal(response.status, 200);
   assert.match(html, /<canvas id="qr"/);
   assert.equal(html.includes('local-qr-check'), false);
+  const readState = () => fetch(page.url + '/state').then(response => response.json());
+  const ready = await readState();
+  assert.equal(ready.status, 'ready');
+  assert.ok(ready.code.length > 0);
+  page.setStatus('scanned');
+  assert.deepEqual(await readState(), { ...ready, status: 'scanned' });
+  page.setStatus('verification');
+  assert.deepEqual(await readState(), { ...ready, status: 'verification', code: null });
+  page.setStatus('bound');
+  assert.deepEqual(await readState(), { ...ready, status: 'bound', code: null });
+  page.setStatus('welcome_sending');
+  assert.deepEqual(await readState(), { ...ready, status: 'welcome_sending', code: null });
+  page.setStatus('bound_welcome_unconfirmed');
+  assert.match(await fetch(url).then(response => response.text()), /欢迎语的发送结果未确认/u);
+  assert.doesNotMatch(await fetch(url).then(response => response.text()), /http-equiv="refresh"/i);
   assert.equal((await fetch(new URL('/scan/other', url))).status, 404);
   assert.equal((await fetch(url, { method: 'POST' })).status, 404);
+  const english = await openQrPage('en');
+  t.after(() => english.close());
+  english.setStatus('qr_network_unavailable');
+  const translated = await fetch(english.url).then(response => response.text());
+  assert.match(translated, /<html lang="en">/);
+  assert.match(translated, /WeChat confirmation is unavailable/);
+});
+
+test('扫码状态长轮询使用独立超时，其余 SDK 请求保留原超时', async t => {
+  const { createBindingBot, bindingFailure } = await load('core/binding.mjs');
+  const { MemoryStorage } = await import('@wechatbot/wechatbot');
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  const durations = [];
+  t.mock.method(AbortSignal, 'timeout', milliseconds => {
+    durations.push(milliseconds);
+    return timeout(milliseconds);
+  });
+  t.mock.method(globalThis, 'fetch', async url => {
+    const path = new URL(url).pathname;
+    if (path === '/ilink/bot/get_bot_qrcode') {
+      return Response.json({ qrcode: 'scan-ticket', qrcode_img_content: 'sample-qr' });
+    }
+    assert.equal(path, '/ilink/bot/get_qrcode_status');
+    return Response.json({ status: 'confirmed', bot_token: 'test', ilink_bot_id: 'bot', ilink_user_id: 'user' });
+  });
+  const bot = createBindingBot(new MemoryStorage());
+  const result = await bot.login({ force: true, callbacks: { onQrUrl: value => assert.equal(value, 'sample-qr') } });
+  assert.equal(result.userId, 'user');
+  assert.deepEqual(durations, [15_000, 45_000]);
+  assert.equal(bindingFailure(Error('no local credentials')).message, 'qr_binding_exists');
 });
 
 test('iLink 通道启动和停止分别通知微信，停止通知使用独立信号', async () => {
