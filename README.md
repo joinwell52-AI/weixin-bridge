@@ -8,7 +8,7 @@
 
 产品名 **微信桥（Weixin Bridge）**，简称 **WXBR**。npm 包和通用 MCP 服务标识为 `weixin-bridge-mcp`，首发版本为 `0.1.0`。
 
-[npm](https://www.npmjs.com/package/weixin-bridge-mcp) · [MIT 许可证](LICENSE) · [功能说明书](docs/user-manual.md) · [产品与实施方案](docs/product-design.md) · [静态工作台](examples/workbench.html)
+[GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases) · [npm](https://www.npmjs.com/package/weixin-bridge-mcp) · [MIT 许可证](LICENSE) · [功能说明书](docs/user-manual.md) · [产品与实施方案](docs/product-design.md) · [静态工作台](examples/workbench.html)
 
 **通用接入**可绑定 Codex 指定本机会话，并内置 Claude Code、DeepSeek Harness、Antigravity、Cursor CLI、OpenCode、GitHub Copilot CLI 和火山方舟的接入配置。独立应用也可复用微信桥的 MCP 收发工具。**CodeFlowMu 专用接入**绑定某一个授权任务的聊天窗口，由 CodeFlowMu 的「AI 接入方案」负责该任务的执行架构、模型和团队设置。[内置宿主与通用接入](docs/product-design.md#内置宿主接入) · [CodeFlowMu 接入边界](docs/codeflowmu-host.md#ai-接入方案)
 
@@ -34,7 +34,7 @@
 
 ## Windows 安装
 
-使用 Node.js 22.13 或更新版本。在 PowerShell 中运行：
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.0) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 ```powershell
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
