@@ -120,34 +120,6 @@ function httpSessionClient(target, env, timeout) {
   return { request, readSession, sessionPath, eventsPath, signal };
 }
 
-export function cfmWorkbenchTarget(targets) {
-  return targets.find(target => validConversationTarget(target) && target.discoverSessions === true &&
-    target.kind === 'http-session-events' && target.sessionId === 'cfm-task' &&
-    new URL(target.endpoint).pathname.replace(/\/$/u, '') === '/api/connect/weixin/task');
-}
-
-export async function readCfmWorkbench(targets, env) {
-  const target = cfmWorkbenchTarget(targets);
-  if (!target) return;
-  const ordinary = targets.find(row => validConversationTarget(row) && row.kind === 'http-session-events' &&
-    row.sessionId === 'cfm-ordinary' && new URL(row.endpoint).origin === new URL(target.endpoint).origin &&
-    new URL(row.endpoint).pathname.replace(/\/$/u, '') === '/api/connect/weixin/ordinary');
-  const [result, ordinaryStatus] = await Promise.all([
-    httpSessionClient(target, env, 45_000).request('workbench'),
-    ordinary ? httpSessionClient(ordinary, env, 8_000).readSession().then(() => '已连接', () => '暂时无法连接') : '未绑定'
-  ]);
-  if (result?.app !== 'codeflowmu' || !Array.isArray(result.tasks) || result.tasks.length > 500)
-    throw new Error('host_invalid_workbench');
-  const str = (value, max = 200) => typeof value === 'string' ? value.slice(0, max) : '';
-  return { ordinary: ordinaryStatus, observedAt: str(result.observedAt), tasks: result.tasks.map(task => ({
-    title: str(task.title), stage: str(task.stage), execution: str(task.execution), updated: str(task.updated),
-    historyAvailable: task.historyAvailable === true,
-    reports: { eval: str(task.reports?.eval), bxp: str(task.reports?.bxp) },
-    timeline: task.timeline.slice(0, 10).map(event => ({ at: str(event.at), label: str(event.label) })),
-    team: task.team.slice(0, 500).map(child => ({ role: str(child.role), stage: str(child.stage) }))
-  })) };
-}
-
 export async function listHttpSessions(target, env = process.env) {
   const { request } = httpSessionClient(target, env, 10_000);
   const result = await request('sessions');

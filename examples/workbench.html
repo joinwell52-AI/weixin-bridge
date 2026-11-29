@@ -119,7 +119,6 @@
   </header>
   <main class="wrap">
     <h1 id="workspace-title">我的工作台</h1>
-    <p id="cfm-entry" hidden><a class="open" href="/workbench?app=codeflowmu" data-en="Open CodeFlowMu workspace">打开 CodeFlowMu 工作台</a></p>
     <div class="grid">
       <section class="panel" aria-labelledby="routes">
         <h2 id="routes" data-en="Conversations">对话列表</h2>
@@ -196,7 +195,6 @@
       routeStatus.textContent = unavailable ? text('暂时无法读取对话列表。', 'Conversations are temporarily unavailable.')
         : profile ? text('这个微信账号还没有登记对话。', 'This WeChat account has no registered conversations.')
           : text('授权后显示已登记的对话。', 'Authorize this browser to see your registered conversations.');
-      document.getElementById('cfm-entry').hidden = profile?.codeflowmu !== true;
       signOut.hidden = !profile;
       openFiles.hidden = !profile;
       fileHelp.hidden = Boolean(profile);

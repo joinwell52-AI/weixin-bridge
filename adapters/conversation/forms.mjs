@@ -32,17 +32,14 @@ const workbenchLogo = './assets/weixin-bridge-workbench-logo.jpg';
 const workbenchLogoData = readFileSync(new URL('../../examples/' + workbenchLogo, import.meta.url)).toString('base64');
 const workbench = readFileSync(new URL('../../examples/workbench.html', import.meta.url), 'utf8')
   .replace(/\r\n?/gu, '\n').replace(`src="${workbenchLogo}"`, `src="data:image/jpeg;base64,${workbenchLogoData}"`);
-const cfmWorkbench = readFileSync(new URL('../../examples/codeflowmu-workbench.html', import.meta.url), 'utf8').replace(/\r\n?/gu, '\n');
-const inlineHash = (page, tag) => "'sha256-" + createHash('sha256')
-  .update(page.match(new RegExp('<' + tag + '>([\\s\\S]+?)</' + tag + '>', 'u'))[1]).digest('base64') + "'";
-const pageHeaders = page => ({
+const inlineHash = tag => "'sha256-" + createHash('sha256')
+  .update(workbench.match(new RegExp('<' + tag + '>([\\s\\S]+?)</' + tag + '>', 'u'))[1]).digest('base64') + "'";
+const workbenchHeaders = {
   ...headers, 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff',
-  'content-length': Buffer.byteLength(page),
+  'content-length': Buffer.byteLength(workbench),
   'content-security-policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; " +
-    "connect-src 'self'; img-src data:; style-src " + inlineHash(page, 'style') + '; script-src ' + inlineHash(page, 'script')
-});
-const workbenchHeaders = pageHeaders(workbench);
-const cfmHeaders = pageHeaders(cfmWorkbench);
+    "connect-src 'self'; img-src data:; style-src " + inlineHash('style') + '; script-src ' + inlineHash('script')
+};
 const error = code => new RequestError(code);
 const hashFile = bytes => createHash('sha256').update(bytes).digest('hex');
 const imageFormat = (mime, suffix) => ({ mime, inline: true, matches: bytes => imageSuffix(bytes) === suffix });
@@ -233,8 +230,6 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
     const pathOnly = req.url?.split('?', 1)[0];
     if (pathOnly === '/workbench') {
       if (!readable) return res.writeHead(405, { ...headers, allow: 'GET, HEAD' }).end();
-      if (req.url === '/workbench?app=codeflowmu')
-        return res.writeHead(200, cfmHeaders).end(req.method === 'HEAD' ? undefined : cfmWorkbench);
       return res.writeHead(200, workbenchHeaders).end(req.method === 'HEAD' ? undefined : workbench);
     }
     if (pathOnly === '/workbench/profile' || pathOnly === '/workbench/files') return myFiles.workbench(req, res, pathOnly);
