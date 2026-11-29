@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { validConversationTarget } from './config.mjs';
+import { validConversationName, validConversationTarget } from './config.mjs';
 
 const relevantTypes = ['user.message', 'agent.message', 'session.status_idle', 'session.status_terminated',
   'session.error', 'session.deleted'];
@@ -117,7 +117,31 @@ function httpSessionClient(target, env, timeout) {
     if (typeof session.status !== 'string') throw new Error('host_invalid_response');
     return session.status;
   }
-  return { request, readSession, eventsPath, signal };
+  return { request, readSession, sessionPath, eventsPath, signal };
+}
+
+export async function listHttpSessions(target, env = process.env) {
+  const { request } = httpSessionClient(target, env, 10_000);
+  const result = await request('sessions');
+  if (!Array.isArray(result?.sessions) || result.sessions.length > 500) throw new Error('host_invalid_response');
+  const ids = new Set();
+  const targets = result.sessions.map(row => {
+    const discovered = { name: row?.name, sessionId: row?.id, kind: target.kind,
+      endpoint: target.endpoint, tokenEnv: target.tokenEnv, hostName: target.hostName };
+    if (!validConversationName(row?.name) || !validConversationTarget(discovered) || ids.has(row.id) || row.id === target.sessionId) {
+      throw new Error('host_invalid_response');
+    }
+    ids.add(row.id);
+    return discovered;
+  });
+  if (result.selected !== undefined && !ids.has(result.selected)) throw new Error('host_invalid_response');
+  return { targets, selected: result.selected };
+}
+
+export async function selectHttpSession(target, env = process.env) {
+  const { request, sessionPath } = httpSessionClient(target, env, 10_000);
+  const result = await request(sessionPath + '/select', { data: {} });
+  if (result?.id !== target.sessionId || result.selected !== true) throw new Error('host_session_mismatch');
 }
 
 export async function checkHttpSession(target, env) {

@@ -10,7 +10,7 @@ import { isTaskWindowId } from './codeflowmu/bridge.mjs';
 import { conversationState, validConversationName, validConversationTarget } from './conversation/config.mjs';
 import { hostPreset, listHostPresets, resolveHostLauncher } from './conversation/host-presets.mjs';
 import { checkAcpSession, listAcpSessions } from './conversation/provider.mjs';
-import { checkHttpSession } from './conversation/http-session.mjs';
+import { checkHttpSession, listHttpSessions } from './conversation/http-session.mjs';
 import { hostConnectionCode } from './conversation/connection-errors.mjs';
 import { resolveFormRelay } from './conversation/forms.mjs';
 import { validOfficialRelayTunnel } from './conversation/relay.mjs';
@@ -189,6 +189,7 @@ export function createAdminConfig(env = process.env) {
     if (verify) {
       try {
         const checked = target.kind === 'acp' ? await checkAcpSession(target) : await checkHttpSession(target, env);
+        if (target.discoverSessions) await listHttpSessions(target, env);
         result = { connection_status: 'verified', ...checked };
       } catch (error) { fail(hostConnectionCode(error, 'host_connection_failed')); }
     }
@@ -206,12 +207,14 @@ export function createAdminConfig(env = process.env) {
     return verifyAndSave(target, options, { name, workspace: target.workspace, session_id });
   }
   function setHttpTarget(options) {
-    const { name, endpoint, session_id, token_env, host_name } = options;
+    const { name, endpoint, session_id, token_env, host_name, discover_sessions } = options;
     const target = { name, kind: 'http-session-events', endpoint, sessionId: session_id, tokenEnv: token_env,
-      ...(host_name !== undefined && { hostName: host_name }) };
+      ...(host_name !== undefined && { hostName: host_name }),
+      ...(discover_sessions !== undefined && { discoverSessions: discover_sessions }) };
     if (!validConversationTarget(target)) fail('invalid_http_target');
     target.endpoint = new URL(endpoint).href.replace(/\/$/u, '');
-    return verifyAndSave(target, options, { name, endpoint: target.endpoint, session_id, token_env });
+    return verifyAndSave(target, options, { name, endpoint: target.endpoint, session_id, token_env,
+      ...(discover_sessions !== undefined && { discover_sessions }) });
   }
   function acpPreset(options, preset) {
     const launch = resolveHostLauncher(preset, env, options);

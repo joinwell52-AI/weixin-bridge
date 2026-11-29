@@ -12,7 +12,7 @@ const archiveCommand = /^(?:(?:(?:把)?(?:刚才的|这个|这份)?(?:文件|附
 const workbenchCommand = /^(?:(?:打开)?(?:微信桥|我的)?工作台|\/workbench|open workspace)[。！.!]?$/iu;
 const myFilesCommand = /^(?:(?:打开)?我的文件|\/files|my files)[。！.!]?$/iu;
 const helpCommand = /^(?:帮助|使用说明|微信桥(?:帮助|(?:使用)?说明)|\/help)[。！.!]?$/iu;
-const sessionsCommand = /^(?:会话列表|(?:我的)?对话列表|(?:我的)?线路(?:列表)?|\/sessions)[。！.!]?$/iu;
+const sessionsCommand = /^(?:会话列表|(?:我的)?对话列表|(?:我的)?线路(?:列表)?|\/sessions)(?:\s+([1-9]\d?))?[。！.!]?$/iu;
 const permanentDeliveryErrors = ['not_found', 'not_bound', 'no_reply_context', 'invalid_content', 'invalid_arguments', 'origin_denied', 'conflict'];
 const pendingDelivery = state => state === 'queued' || state === 'sending';
 
@@ -44,7 +44,7 @@ function mobileReply(output) {
 
 export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget,
   assistantName, welcomeMessage, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
-  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench }) {
+  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, selectDiscovered }) {
   const t = (chinese, english) => localize(language, chinese, english);
   const interrupted = t('上一轮中途断开。请先在电脑上核对原会话，再决定是否重发。',
     'The previous turn was interrupted. Check the original chat on your computer before resending.');
@@ -56,12 +56,23 @@ export function createConversationBridge({ store, channel, ask, account, convers
     'What should I call you? Reply “Call me Alex” to set or change your name.');
   const botRemarkTip = t('想给我换个备注名，可以点这条微信会话右上角的设置，再点「…」里的「备注名」。',
     'To change my display name, open this chat’s settings in WeChat and edit my remark name.');
-  const byName = new Map(targets.map(target => [target.name, target]));
+  const staticTargets = new Map(targets.map(target => [target.name, target]));
+  const directories = new Map();
+  const discoveredKey = target => '@' + targetKey(target);
+  const lookup = key => {
+    if (staticTargets.has(key)) return staticTargets.get(key);
+    for (const { entries } of directories.values()) if (entries.has(key)) return entries.get(key);
+  };
+  const routeEntries = () => targets.flatMap(target => target.discoverSessions
+    ? [...(directories.get(target.name)?.entries ?? [])] : [[target.name, target]]);
   const forms = new Map(Object.entries(formShortcuts));
   const scope = conversationScope(account, conversation);
   const get = (category, id) => store.get(scope, category, id);
   const put = (category, id, value) => store.put(scope, category, id, value);
-  const current = () => get('context', 'active')?.name ?? initialTarget;
+  const current = () => {
+    const key = get('context', 'active')?.name ?? initialTarget;
+    return staticTargets.get(key)?.discoverSessions ? directories.get(key)?.selected : key;
+  };
   function showHelp(id) {
     const lines = [t('微信桥使用说明', 'Weixin Bridge guide')];
     if (openWorkbench) lines.push(t('「工作台」统一查看对话列表和我的文件。', '“/workbench” opens your conversations and My files in one place.'));
@@ -72,16 +83,25 @@ export function createConversationBridge({ store, channel, ask, account, convers
     put('message', id, { state: 'reply', answer: lines.join('\n') });
   }
 
-  function showSessions(id) {
-    const names = [...byName.keys()];
-    const choices = names.map((name, index) => (index + 1) + '. ' + name).join('\n');
+  function showSessions(id, requestedPage = 1) {
+    const available = routeEntries();
+    const pageSize = 30;
+    const pages = Math.max(1, Math.ceil(available.length / pageSize));
+    const page = Math.min(pages, requestedPage);
+    const entries = available.slice((page - 1) * pageSize, page * pageSize);
+    const names = entries.map(([key]) => key);
+    const choices = entries.map(([, target], index) => (index + 1) + '. ' + target.name).join('\n');
+    const selected = lookup(current())?.name ?? t('未选择', 'None selected');
+    const next = page < pages ? page + 1 : 1;
     put('context', 'session_choices', { names, expiresAt: Date.now() + sessionChoiceWindow });
     put('message', id, { state: 'reply', answer: t(
-      '当前对话：' + current() + '\n' + choices + '\n回复「我选」加序号，或发「切到 对话名」。',
-      'Current chat: ' + current() + '\n' + choices + '\nReply “I choose” followed by the number, or send “/switch chat name”.'
+      '当前对话：' + selected + '\n' + choices + '\n回复「我选」加序号，或发「切到 对话名」。' +
+        (pages > 1 ? '\n第 ' + page + '/' + pages + ' 页，发送「线路 ' + next + '」查看另一页。' : ''),
+      'Current chat: ' + selected + '\n' + choices + '\nReply “I choose” followed by the number, or send “/switch chat name”.' +
+        (pages > 1 ? '\nPage ' + page + '/' + pages + '. Send “/sessions ' + next + '” for another page.' : '')
     ) });
   }
-  const signature = (name, model) => conversationLabel(byName.get(name) ?? { name }, { assistantName, showHost, language, model });
+  const signature = (name, model) => conversationLabel(lookup(name) ?? { name }, { assistantName, showHost, language, model });
   const greetingText = assistantName ? t('你好，我是' + assistantName + '。', 'Hi, I’m ' + assistantName + '.')
     : t('你好，微信桥已连接。', 'Hi, Weixin Bridge is connected.');
   const arrival = assistantName ? t(assistantName + '收到，稍后回复。', assistantName + ' received your message and will reply shortly.') : waitNotice;
@@ -280,6 +300,12 @@ export function createConversationBridge({ store, channel, ask, account, convers
 
   return {
     noteBindingWelcome: state => { bindingWelcomeState = state; },
+    updateDirectory(name, directory) {
+      if (!staticTargets.get(name)?.discoverSessions) return;
+      const entries = new Map(directory.targets.map(target => [discoveredKey(target), target]));
+      const selected = directory.targets.find(target => target.sessionId === directory.selected);
+      directories.set(name, { entries, selected: selected && discoveredKey(selected) });
+    },
     receive(event) {
       const id = event.event_id;
       if (event.account_id !== account || event.conversation_id !== conversation || !event.can_reply ||
@@ -288,6 +314,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
       const attachments = (event.attachments ?? []).filter(attachment =>
         ['image', 'file'].includes(attachment.type) && typeof attachment.attachment_id === 'string');
       if (!text && !attachments.length) return;
+      let change;
       store.transaction(() => {
         const choices = get('context', 'session_choices');
         if (choices) put('context', 'session_choices', null);
@@ -325,21 +352,27 @@ export function createConversationBridge({ store, channel, ask, account, convers
             'Got it. I’ll call you ' + suppliedName + '.') });
           return;
         }
-        if (!attachments.length && sessionsCommand.test(text) && (!forms.has(text) || text === '会话列表' || /^\/sessions$/iu.test(text))) {
-          showSessions(id);
+        const page = !attachments.length && sessionsCommand.exec(text);
+        const inDiscoveredChat = !attachments.length && current()?.startsWith('@');
+        if ((page && (!forms.has(text) || text === '会话列表' || /^\/sessions$/iu.test(text))) ||
+            (inDiscoveredChat && /^(?:任务列表|查看绑定|选择任务\s+\S+)$/u.test(text))) {
+          showSessions(id, page?.[1] ? Number(page[1]) : 1);
           return;
         }
         const named = !attachments.length && (/^切到\s*(.+)$/u.exec(text) ?? /^\/switch\s+(.+)$/iu.exec(text))?.[1];
         const numbered = !attachments.length && !forms.has(text) && choices?.expiresAt > Date.now() &&
           (/^我选\s*([1-9]\d?)$/u.exec(text) ?? /^i choose\s+([1-9]\d?)$/iu.exec(text))?.[1];
         if (named || numbered) {
-          const selection = named || choices.names[Number(numbered) - 1];
-          if (!byName.has(selection)) {
+          const matches = named && routeEntries().filter(([, target]) => target.name === named);
+          const selection = named ? matches.length === 1 ? matches[0][0] : undefined : choices.names[Number(numbered) - 1];
+          const target = lookup(selection);
+          if (!target || target.discoverSessions) {
             showSessions(id);
             return;
           }
+          if (selection.startsWith('@')) { change = { selection, target }; return; }
           put('context', 'active', { name: selection });
-          put('message', id, { state: 'reply', answer: t('已切到「' + selection + '」。', 'Switched to “' + selection + '”.') });
+          put('message', id, { state: 'reply', answer: t('已切到「' + target.name + '」。', 'Switched to “' + target.name + '”.') });
           return;
         }
         const form = !attachments.length && forms.get(text);
@@ -352,7 +385,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           return;
         }
         const name = current();
-        const target = byName.get(name);
+        const target = lookup(name);
         if (!target) {
           showSessions(id);
           return;
@@ -360,6 +393,16 @@ export function createConversationBridge({ store, channel, ask, account, convers
         put('message', id, { state: 'queued', name, targetKey: targetKey(target), text,
           ...(attachments.length && { attachments }), preferredName: get('context', 'preferred_name'), receivedAt: Date.now() });
       });
+      if (change) {
+        const { selection, target } = change;
+        return Promise.resolve().then(() => selectDiscovered(target)).then(() => {
+          store.transaction(() => {
+            put('context', 'active', { name: selection });
+            put('message', id, { state: 'reply', answer: t('已切到「' + target.name + '」。', 'Switched to “' + target.name + '”.') });
+          });
+        }, () => put('message', id, { state: 'reply', answer: t('任务窗口暂不可选，请重新发「线路」核对。',
+          'That task chat is unavailable. Send “/sessions” to refresh the list.') }));
+      }
     },
     async tick() {
       const failures = [];
@@ -385,7 +428,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
           job.completion.catch(() => {});
           continue;
         }
-        const target = byName.get(item.name);
+        const target = lookup(item.name);
+        if (!target && item.name?.startsWith('@') && !directories.size) continue;
         const recover = item.state === 'running';
         const canRecover = target?.kind === 'codex-queue' ||
           (target?.kind === 'http-session-events' && item.hostReceipt);

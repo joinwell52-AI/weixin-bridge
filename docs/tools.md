@@ -13,7 +13,7 @@
 | `weixin_admin_list_host_presets` | 列出内置宿主、接入协议、本机入口检测结果和官方接入文档。 |
 | `weixin_admin_list_preset_sessions` | 传 ACP 宿主 `preset` 和工作目录 `workspace`，查询已有会话。可传 `command`、`args` 指定程序入口，传 `cursor` 翻页。 |
 | `weixin_admin_set_host_preset` | 传 `preset`、显示名 `name`、已有会话 `session_id`。ACP 宿主还需 `workspace`。按回执重启对话适配器，微信对话列表即可选择新登记的会话。 |
-| `weixin_admin_set_http_target` | 登记会话事件 API 基址 `endpoint`、已有会话 `session_id`、凭据环境变量名 `token_env` 和显示名称 `name`。重启对话适配器后生效。 |
+| `weixin_admin_set_http_target` | 登记会话事件 API 基址 `endpoint`、已有会话 `session_id`、凭据环境变量名 `token_env` 和显示名称 `name`。本机 HTTP 宿主可用 `discover_sessions: true`，从同一基址发现独立会话，逐项列出。重启对话适配器后生效。 |
 | `weixin_admin_set_acp_target` | 登记名称 `name`、本机程序 `command`、工作目录 `workspace` 和已有会话 `session_id`，可带程序参数 `args` 及显示名 `host_name`。使用管理员认可的本机程序和参数。 |
 | `weixin_admin_allow_origin` | 传 `account`、`origin`，为该账号的表单发布授权增加一个 HTTPS 地址。 |
 | `weixin_admin_set_relay` | 传数字 `mode`，`0` 是免费，`1` 是自有服务器。传可选的 `origin` 可更新该档的地址。 |
@@ -30,6 +30,8 @@ CodeFlowMu 的模型、执行架构和团队设置通过 CodeFlowMu 的「AI 接
 `weixin_admin_set_host_preset`、`weixin_admin_set_acp_target` 和 `weixin_admin_set_http_target` 默认先验证指定会话。无法连接时，返回简体中文或英文的 `message` 与稳定错误码 `code`，本次配置不写入。传 `check_only: true` 可只验证，传 `verify_connection: false` 可提前保存离线配置，回执会显示 `connection_status: unverified`。
 
 对话管理工具使用管理员进程的 `WX_CONVERSATION_CONFIG` 和同一适配器的 `WX_CONVERSATION_DATA_DIR`。每个微信连接应登记自己的管理员 MCP 配置。适配器首次启动后即可切换已加载的目标，微信端发送「对话列表」也会读到选中项。新增或修改目标需要先重启对话适配器。没有状态库时，切换返回 `conversation_state_unavailable`。
+
+启用会话发现时，微信群以外的这个已绑定微信对话可发「线路」获取宿主当前允许的窗口。宿主须支持 `GET /sessions` 返回 `{sessions: [{id, name}], selected?: id}`，以及 `POST /sessions/:id/select` 返回 `{id, selected: true}`。实际消息和回执仍走原会话事件协议，列表变化无需重启。普通静态线路按原配置显示。
 
 使用新地址时先授权对应账号，再切换转发。工具返回 `restart_required`，列出本次保存涉及的服务。`channel` 是微信通道，`forms` 是表单发布，`codeflowmu` 是数字员工适配器，`conversation` 是通用对话适配器。服务重启后使用新设置。迁移时遇到同名目录会保留现有内容，并返回 `destination_in_use`。管理员工具读取和写入固定的本机配置。
 

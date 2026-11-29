@@ -13,6 +13,7 @@ import { openStore } from '../store.mjs';
 import { createConversationBridge } from './bridge.mjs';
 import { conversationState, validConversationName as validName, validConversationTarget } from './config.mjs';
 import { askHost } from './provider.mjs';
+import { listHttpSessions, selectHttpSession } from './http-session.mjs';
 import { callFormApi } from './forms-client.mjs';
 
 let language = defaultLanguage;
@@ -139,7 +140,10 @@ async function main() {
   try {
     try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new Error('data_directory_in_use'); }
     store = openStore(stateFile);
-    bridge = createConversationBridge({ ...config, store, channel, ask: askHost, language, ...formsActions() });
+    bridge = createConversationBridge({ ...config, store, channel, ask: askHost, language,
+      selectDiscovered: selectHttpSession, ...formsActions() });
+    const directories = config.targets.filter(target => target.kind === 'http-session-events' && target.discoverSessions);
+    let refreshAfter = 0;
     console.log(t('微信桥通用对话适配器已启动。', 'The Weixin Bridge conversation adapter is running.'));
     let previousError;
     while (!stop.signal.aborted) {
@@ -149,7 +153,12 @@ async function main() {
         if (account?.conversation_id === config.conversation) {
           bridge.noteBindingWelcome(account.welcome_state);
           const { events, next_cursor } = await channel('weixin_read_events', { account_id: config.account });
-          for (const event of events) bridge.receive(event);
+          if (directories.length && (events.length || Date.now() >= refreshAfter)) {
+            const results = await Promise.allSettled(directories.map(async target =>
+              bridge.updateDirectory(target.name, await listHttpSessions(target))));
+            refreshAfter = results.some(result => result.status === 'rejected') ? Date.now() + 10_000 : Infinity;
+          }
+          for (const event of events) await bridge.receive(event);
           if (events.length) await channel('weixin_ack_events', { account_id: config.account, cursor: next_cursor });
           await bridge.tick();
           previousError = undefined;

@@ -61,6 +61,8 @@ function validHttpTarget(target) {
   const url = typeof target.endpoint === 'string' && target.endpoint.length <= 2048 ? URL.parse(target.endpoint) : undefined;
   return Boolean(url && !url.username && !url.password && !url.search && !url.hash &&
     (url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))) &&
+    (target.discoverSessions === undefined || (typeof target.discoverSessions === 'boolean' &&
+      (!target.discoverSessions || (url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))))) &&
     /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/u.test(target.sessionId) &&
     typeof target.tokenEnv === 'string' && /^WX_CONVERSATION_HTTP_[A-Z0-9_]+$/u.test(target.tokenEnv));
 }

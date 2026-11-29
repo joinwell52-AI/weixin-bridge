@@ -60,6 +60,8 @@ function toolDefinitions(language = readLanguage()) {
         session_id: string(t('已有云端会话 ID。', 'Existing cloud session ID.')),
         token_env: string(t('本机凭据环境变量名，以 WX_CONVERSATION_HTTP_ 开头。',
           'Local credential environment variable name starting with WX_CONVERSATION_HTTP_.')),
+        discover_sessions: { type: 'boolean', description: t('从本机宿主读取独立会话，逐项列在线路菜单。',
+          'Read a local host session directory and list each chat in the routes menu.') },
         host_name: string(t('可选的宿主显示名称。', 'Optional host display name.')), ...verification
       }, ['name', 'endpoint', 'session_id', 'token_env']],
     ['weixin_admin_set_relay', t('保存转发模式 0（免费）或 1（官方）。可选的源地址会覆盖此模式原有的地址。',
