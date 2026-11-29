@@ -22,19 +22,22 @@ import { resolveFileLimits } from './my-files.mjs';
 import { callFormApi } from './forms-client.mjs';
 import { readConversationProfile, validConversationTarget } from './config.mjs';
 
+import { cfmWorkbenchTarget, readCfmWorkbench } from './http-session.mjs';
+
 let language = defaultLanguage;
 const t = (chinese, english) => localize(language, chinese, english);
 
 const readLocal = path => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
 const readConfig = () => JSON.parse(readLocal(process.env.WX_FORM_CONFIG));
-function boundConversationProfile(binding, activeConversation) {
-  if (!binding.conversationEnv || !activeConversation) return { conversations: [] };
+function boundConversationProfile(binding, activeConversation, app) {
+  if (!binding.conversationEnv || !activeConversation) return app ? undefined : { conversations: [] };
   const env = parseEnv(readLocal(binding.conversationEnv));
   const config = JSON.parse(readLocal(env.WX_CONVERSATION_CONFIG));
   if (config.account !== binding.account || config.conversation !== activeConversation ||
-      !Array.isArray(config.targets) || !config.targets.every(validConversationTarget)) return { conversations: [] };
+      !Array.isArray(config.targets) || !config.targets.every(validConversationTarget)) return app ? undefined : { conversations: [] };
+  if (app === 'codeflowmu') return readCfmWorkbench(config.targets, env);
   const { conversations, preferredName } = readConversationProfile(config, env, language);
-  return { conversations, preferredName };
+  return { conversations, preferredName, ...(cfmWorkbenchTarget(config.targets) && { codeflowmu: true }) };
 }
 const listen = async (server, port) => {
   server.listen(port, '127.0.0.1');
@@ -113,9 +116,9 @@ async function serve(config, secret) {
           const row = account.get(item.account);
           return row?.epoch === epoch && row.peer ? fileUserKey(row.peer) : undefined;
         },
-        workbenchProfile(epoch) {
+        workbenchProfile(epoch, app) {
           const row = account.get(item.account);
-          return boundConversationProfile(item, row?.epoch === epoch ? row.conversation : undefined);
+          return boundConversationProfile(item, row?.epoch === epoch ? row.conversation : undefined, app);
         },
         find(marker) {
           const row = account.get(item.account);

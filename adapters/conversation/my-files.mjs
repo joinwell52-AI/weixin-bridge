@@ -330,7 +330,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     return res.writeHead(204, { ...safeHeaders, 'set-cookie': [...cookies, clearPending] }).end();
   }
 
-  function workbench(req, res, path) {
+  async function workbench(req, res, path) {
     if (path === '/workbench/profile' && req.method === 'POST' && req.headers['x-wxbr-connect'] === '1') {
       return connectWorkbench(req, res);
     }
@@ -350,6 +350,13 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     if (req.method === 'GET') {
       if (!connected) return json(401, { connected: false });
       try {
+        if (req.url === '/workbench/profile?app=codeflowmu') {
+          const dashboard = await binding.workbenchProfile?.(share.epoch, 'codeflowmu');
+          const latest = getShare(auth[1]);
+          if (!remembered(latest) || !authenticated(latest, auth[2]) || !binding.libraryKey(share.epoch))
+            return json(401, { connected: false });
+          return dashboard?.tasks ? json(200, dashboard) : json(404, { code: 'workbench_not_bound' });
+        }
         const profile = binding.workbenchProfile?.(share.epoch) ?? { conversations: [] };
         return json(200, { ...profile, connected: true, csrf: csrf(auth[1], auth[2]) });
       } catch {

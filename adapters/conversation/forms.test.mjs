@@ -37,8 +37,9 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     pageService: { createAuthenticatedBrowserHandler: () => (_req, res) => res.writeHead(403).end() },
     allows(epoch) { return this.epoch === epoch; },
     libraryKey(epoch) { return this.allows(epoch) ? this.userKey : undefined; },
-    workbenchProfile(epoch) {
+    workbenchProfile(epoch, app) {
       assert.equal(epoch, this.epoch);
+      if (app === 'codeflowmu') return id === 'a' ? { tasks: [{ title: '任务 01' }] } : undefined;
       return { preferredName: '用户-' + id, conversations: [
         { name: id + '已登记对话', kind: 'codex-queue', selected: true }
       ] };
@@ -278,6 +279,10 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   const own = JSON.parse((await visit('/workbench/profile', { cookie: aDevice })).body);
   assert.deepEqual(own.conversations, [{ name: 'a已登记对话', kind: 'codex-queue', selected: true }]);
   assert.equal(own.preferredName, '用户-a');
+  const custom='/workbench/profile?app=codeflowmu';
+  assert.equal((await visit(custom)).status,401);
+  assert.deepEqual(JSON.parse((await visit(custom,{cookie:aDevice})).body).tasks,[{title:'任务 01'}]);
+  assert.match((await visit('/workbench?app=codeflowmu')).body,/<title>CodeFlowMu · 任务工作台<\/title>/u);
   const entryFromWorkbench = await visit('/workbench/files', { cookie: aDevice });
   assert.equal(entryFromWorkbench.headers.location, link);
   assert.match((await visit(link, { cookie: codeCookie(entryFromWorkbench) })).body, /资料.txt/u);
@@ -294,6 +299,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   const bDevice = bPaired.headers['set-cookie'][1].split(';')[0];
   const other = JSON.parse((await visit('/workbench/profile', { cookie: bDevice })).body);
   assert.equal(other.preferredName, '用户-b');
+  assert.equal((await visit(custom,{cookie:bDevice})).status,404);
   assert.deepEqual(other.conversations.map(target => target.name), ['b已登记对话']);
   assert.doesNotMatch((await visit(bEntry.headers.location, { cookie: bSession })).body, /资料.txt|资料-[a-f0-9]|指南.txt/u);
   assert.equal((await visit(grantedLink, { cookie: bSession })).status, 403);
