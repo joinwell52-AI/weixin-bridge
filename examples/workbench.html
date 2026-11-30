@@ -124,6 +124,8 @@
         <h2 id="routes" data-en="Conversations">对话列表</h2>
         <p class="status" id="route-status" role="status">授权后显示已登记的对话。</p>
         <ol id="conversation-list" role="list" hidden></ol>
+        <button class="open" id="host-workbench" type="button" hidden></button>
+        <p id="host-status" role="status" hidden></p>
       </section>
       <section class="panel files" aria-labelledby="files">
         <h2 id="files" data-en="My files">我的文件</h2>
@@ -161,6 +163,8 @@
     const routeStatus = document.getElementById('route-status');
     const fileHelp = document.getElementById('file-help');
     const openFiles = document.getElementById('open-files');
+    const hostButton = document.getElementById('host-workbench');
+    const hostStatus = document.getElementById('host-status');
     let english = false;
     let profile;
     let unavailable = false;
@@ -196,6 +200,8 @@
         : profile ? text('这个微信账号还没有登记对话。', 'This WeChat account has no registered conversations.')
           : text('授权后显示已登记的对话。', 'Authorize this browser to see your registered conversations.');
       signOut.hidden = !profile;
+      hostButton.hidden = !profile?.host;
+      hostButton.textContent = profile?.host?.label ?? '';
       openFiles.hidden = !profile;
       fileHelp.hidden = Boolean(profile);
       fileHelp.textContent = location.protocol === 'file:'
@@ -217,6 +223,24 @@
       }
       render();
     }
+    hostButton.addEventListener('click', async () => {
+      if (!profile?.host) return;
+      hostButton.disabled = true;
+      hostStatus.hidden = true;
+      try {
+        const response = await fetch('/workbench/profile?host=' + encodeURIComponent(profile.host.key), {
+          method: 'POST', headers: { 'x-wxbr-csrf': profile.csrf }, cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('host unavailable');
+        const url = new URL((await response.json()).url);
+        if (url.protocol !== 'https:') throw new Error('invalid entry');
+        location.assign(url.href);
+      } catch {
+        await loadProfile();
+        hostStatus.textContent = text('请核对当前对话后重试。', 'Check the current conversation and try again.');
+        hostStatus.hidden = false;
+      } finally { hostButton.disabled = false; }
+    });
     language.addEventListener('click', () => {
       english = !english;
       document.documentElement.lang = english ? 'en' : 'zh-CN';

@@ -45,6 +45,7 @@ export function readConversationProfile(config, env = process.env, language = de
     const selected = store?.get(scope, 'context', 'active')?.name ?? config.initialTarget;
     const preferredName = store?.get(scope, 'context', 'preferred_name');
     return {
+      selectedKey: selected,
       ...(typeof preferredName === 'string' && preferredName.length <= 24 && { preferredName }),
       conversations: config.targets.map(target => {
         const { name, kind } = target;

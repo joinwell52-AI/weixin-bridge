@@ -37,9 +37,11 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     pageService: { createAuthenticatedBrowserHandler: () => (_req, res) => res.writeHead(403).end() },
     allows(epoch) { return this.epoch === epoch; },
     libraryKey(epoch) { return this.allows(epoch) ? this.userKey : undefined; },
-    workbenchProfile(epoch) {
+    workbenchProfile(epoch,expected) {
       assert.equal(epoch, this.epoch);
-      return { preferredName: '用户-' + id, conversations: [
+      return { ...(id === 'a' && {host:{label:'Task workspace',key:'a'.repeat(64)}}),
+        ...(id === 'a' && expected === 'a'.repeat(64) && {entry:'https://host.example/workspace'}),
+        preferredName: '用户-' + id, conversations: [
         { name: id + '已登记对话', kind: 'codex-queue', selected: true }
       ] };
     },
@@ -278,6 +280,12 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   const own = JSON.parse((await visit('/workbench/profile', { cookie: aDevice })).body);
   assert.deepEqual(own.conversations, [{ name: 'a已登记对话', kind: 'codex-queue', selected: true }]);
   assert.equal(own.preferredName, '用户-a');
+  const hostPath = '/workbench/profile?host=' + own.host.key;
+  assert.equal(own.entry, undefined);
+  assert.equal((await visit(hostPath,{method:'POST',cookie:aDevice})).status,403);
+  assert.equal((await visit(hostPath,{method:'POST',cookie:aDevice,csrf:own.csrf,source:'https://elsewhere.test'})).status,403);
+  assert.equal((await visit(hostPath.replace(/a{64}$/,'b'.repeat(64)),{method:'POST',cookie:aDevice,csrf:own.csrf})).status,409);
+  assert.deepEqual(JSON.parse((await visit(hostPath,{method:'POST',cookie:aDevice,csrf:own.csrf})).body),{url:'https://host.example/workspace'});
   const entryFromWorkbench = await visit('/workbench/files', { cookie: aDevice });
   assert.equal(entryFromWorkbench.headers.location, link);
   assert.match((await visit(link, { cookie: codeCookie(entryFromWorkbench) })).body, /资料.txt/u);
@@ -293,6 +301,8 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.equal((await rename(personalLink, '跨账户改名.txt', { cookie: bSession })).status, 403);
   const bDevice = bPaired.headers['set-cookie'][1].split(';')[0];
   const other = JSON.parse((await visit('/workbench/profile', { cookie: bDevice })).body);
+  assert.equal(other.host,undefined);
+  assert.equal((await visit(hostPath,{method:'POST',cookie:bDevice,csrf:other.csrf})).status,409);
   assert.equal(other.preferredName, '用户-b');
   assert.deepEqual(other.conversations.map(target => target.name), ['b已登记对话']);
   assert.doesNotMatch((await visit(bEntry.headers.location, { cookie: bSession })).body, /资料.txt|资料-[a-f0-9]|指南.txt/u);

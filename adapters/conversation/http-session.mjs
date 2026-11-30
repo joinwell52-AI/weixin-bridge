@@ -144,6 +144,19 @@ export async function selectHttpSession(target, env = process.env) {
   if (result?.id !== target.sessionId || result.selected !== true) throw new Error('host_session_mismatch');
 }
 
+export async function hostWorkbench(target, env, destination, open = false) {
+  if (target?.kind !== 'http-session-events' ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(new URL(target.endpoint).hostname)) return;
+  const { request, sessionPath } = httpSessionClient(target, env, 8000);
+  const entry = await request(sessionPath + '/workbench-entry', { data: { destination, open } });
+  const origin = URL.parse(entry?.origin);
+  if (origin?.protocol !== 'https:' || origin.origin !== entry.origin ||
+      typeof entry.label !== 'string' || !entry.label.trim() || entry.label.length > 80) return;
+  if (!open) return { label: entry.label, origin: origin.origin };
+  const url = URL.parse(entry.url);
+  if (url?.origin === origin.origin && !url.username && !url.password) return { url: url.href };
+}
+
 export async function checkHttpSession(target, env) {
   const { request, readSession, eventsPath } = httpSessionClient(target, env, 10_000);
   const status = await readSession();

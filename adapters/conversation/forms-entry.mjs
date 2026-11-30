@@ -20,21 +20,50 @@ import { fileUserKey } from './file-folder-grants.mjs';
 import { createRelayProbe, keepOfficialRelay, relayUnavailableText, validOfficialRelayTunnel } from './relay.mjs';
 import { resolveFileLimits } from './my-files.mjs';
 import { callFormApi } from './forms-client.mjs';
-import { readConversationProfile, validConversationTarget } from './config.mjs';
+import { conversationLabel, conversationTargetKey, readConversationProfile, validConversationTarget } from './config.mjs';
+import { hostWorkbench, listHttpSessions } from './http-session.mjs';
 
 let language = defaultLanguage;
 const t = (chinese, english) => localize(language, chinese, english);
 
 const readLocal = path => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
 const readConfig = () => JSON.parse(readLocal(process.env.WX_FORM_CONFIG));
-function boundConversationProfile(binding, activeConversation) {
+async function boundConversationProfile(binding, activeConversation, port, expected) {
   if (!binding.conversationEnv || !activeConversation) return { conversations: [] };
   const env = parseEnv(readLocal(binding.conversationEnv));
   const config = JSON.parse(readLocal(env.WX_CONVERSATION_CONFIG));
   if (config.account !== binding.account || config.conversation !== activeConversation ||
       !Array.isArray(config.targets) || !config.targets.every(validConversationTarget)) return { conversations: [] };
-  const { conversations, preferredName } = readConversationProfile(config, env, language);
-  return { conversations, preferredName };
+  const snapshot = () => readConversationProfile(config, env, language);
+  const { conversations, preferredName, selectedKey } = snapshot();
+  const profile = { conversations: [], preferredName };
+  let active;
+  for (const [index, target] of config.targets.entries()) {
+    if (!target.discoverSessions) {
+      profile.conversations.push(conversations[index]);
+      if (target.name === selectedKey) active = target;
+      continue;
+    }
+    const directory = await listHttpSessions(target, env).catch(() => undefined);
+    for (const row of directory?.targets ?? []) {
+      const selected = selectedKey === '@' + conversationTargetKey(row) ||
+        (selectedKey === target.name && row.sessionId === directory.selected);
+      if (selected) active = row;
+      profile.conversations.push({ name: row.name, kind: row.kind, selected,
+        label: conversationLabel(row, { ...config, language }) });
+    }
+  }
+  if (!active || snapshot().selectedKey !== selectedKey) return profile;
+  const destination = createHash('sha256').update(JSON.stringify([String(port), binding.account, activeConversation])).digest('hex');
+  const descriptor = await hostWorkbench(active, env, destination).catch(() => undefined);
+  if (!descriptor) return profile;
+  const key = createHash('sha256').update(JSON.stringify([conversationTargetKey(active), destination, descriptor.origin])).digest('hex');
+  profile.host = { label: descriptor.label, key };
+  if (expected === key) {
+    const entry = await hostWorkbench(active, env, destination, true);
+    if (entry && new URL(entry.url).origin === descriptor.origin) profile.entry = entry.url;
+  }
+  return profile;
 }
 const listen = async (server, port) => {
   server.listen(port, '127.0.0.1');
@@ -113,9 +142,9 @@ async function serve(config, secret) {
           const row = account.get(item.account);
           return row?.epoch === epoch && row.peer ? fileUserKey(row.peer) : undefined;
         },
-        workbenchProfile(epoch) {
+        workbenchProfile(epoch, expected) {
           const row = account.get(item.account);
-          return boundConversationProfile(item, row?.epoch === epoch ? row.conversation : undefined);
+          return boundConversationProfile(item, row?.epoch === epoch ? row.conversation : undefined, env.WX_MCP_PORT, expected);
         },
         find(marker) {
           const row = account.get(item.account);

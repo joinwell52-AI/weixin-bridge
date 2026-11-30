@@ -330,7 +330,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     return res.writeHead(204, { ...safeHeaders, 'set-cookie': [...cookies, clearPending] }).end();
   }
 
-  function workbench(req, res, path) {
+  async function workbench(req, res, path) {
     if (path === '/workbench/profile' && req.method === 'POST' && req.headers['x-wxbr-connect'] === '1') {
       return connectWorkbench(req, res);
     }
@@ -350,7 +350,8 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     if (req.method === 'GET') {
       if (!connected) return json(401, { connected: false });
       try {
-        const profile = binding.workbenchProfile?.(share.epoch) ?? { conversations: [] };
+        const profile = await binding.workbenchProfile?.(share.epoch) ?? { conversations: [] };
+        if (!binding.libraryKey(share.epoch) || !authenticated(getShare(auth[1]), auth[2])) return denied(res);
         return json(200, { ...profile, connected: true, csrf: csrf(auth[1], auth[2]) });
       } catch {
         return json(503, { code: 'profile_unavailable' });
@@ -359,6 +360,19 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     if (req.method !== 'POST') return res.writeHead(405, { ...safeHeaders, allow: 'GET, POST' }).end();
     if (!connected || req.headers.origin !== share.origin ||
         !validCsrf(req.headers['x-wxbr-csrf'], csrf(auth[1], auth[2]))) return denied(res);
+    const query = new URL(req.url, share.origin).searchParams;
+    if (query.has('host')) {
+      const expected = query.get('host');
+      if (!/^[a-f0-9]{64}$/.test(expected)) return json(400, { code: 'invalid_host' });
+      try {
+        const opened = await binding.workbenchProfile?.(share.epoch, expected);
+        if (!opened?.entry || opened.host?.key !== expected) return json(409, { code: 'host_changed' });
+        const current = await binding.workbenchProfile(share.epoch);
+        if (current.host?.key !== expected || !binding.libraryKey(share.epoch) ||
+            !authenticated(getShare(auth[1]), auth[2])) return denied(res);
+        return json(200, { url: opened.entry });
+      } catch { return json(503, { code: 'host_unavailable' }); }
+    }
     putShare(auth[1], { ...share, expiresAt: 0, workbenchUntil: 0, sessionHash: null });
     return res.writeHead(204, { ...safeHeaders, 'set-cookie': [deviceCookie('', 0), cookie({ ...share, workbenchUntil: 0 }, '')] }).end();
   }
