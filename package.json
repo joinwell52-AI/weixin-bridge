@@ -1,6 +1,7 @@
 {
   "name": "weixin-bridge-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
+  "mcpName": "io.github.joinwell52-AI/weixin-bridge",
   "description": "微信桥 · Weixin Bridge MCP",
   "license": "MIT",
   "repository": {
@@ -23,6 +24,7 @@
     "weixin-bridge-forms": "adapters/conversation/forms-entry.mjs"
   },
   "files": [
+    "server.json",
     "weixin-mcp/*.mjs",
     "!weixin-mcp/*.test.mjs",
     "README.md",

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.joinwell52-AI/weixin-bridge",
+  "title": "Weixin Bridge (WXBR)",
+  "description": "Connect personal WeChat to Codex, Cursor, and other AI hosts through a local MCP.",
+  "version": "0.1.2",
+  "repository": {
+    "url": "https://github.com/joinwell52-AI/weixin-bridge",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "weixin-bridge-mcp",
+      "version": "0.1.2",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "WX_MCP_PORT",
+          "description": "Loopback port of the running Weixin Bridge service. Start the service and pair WeChat as described in the repository.",
+          "isRequired": true
+        },
+        {
+          "name": "WX_MCP_TOKEN",
+          "description": "Local capability for the configured host and account grant.",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

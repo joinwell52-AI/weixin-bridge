@@ -11,13 +11,13 @@
 
 **简体中文** · [English](README.en.md) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [Windows 安装](#windows-安装) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
 
-![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](docs/assets/weixin-bridge-promo.png)
+![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
 
 ## 哪里可以找到微信桥
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [Windows 安装说明](#windows-安装) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.1.1 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.1/weixin-bridge-mcp-0.1.1.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.1)。
+- **离线安装包** — [下载 0.1.2 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.2/weixin-bridge-mcp-0.1.2.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.2)。
 
 ## 选择接入方式
 
@@ -43,7 +43,7 @@
 <details>
 <summary>查看工作台实图</summary>
 
-![微信桥个人工作台，显示对话列表和我的文件，使用演示数据](docs/assets/workbench-preview.png)
+![微信桥个人工作台，显示对话列表和我的文件，使用演示数据](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workbench-preview.png)
 
 </details>
 
@@ -57,13 +57,13 @@
 
 ## Windows 安装
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.1) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.2) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 ```powershell
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.1'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.2'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

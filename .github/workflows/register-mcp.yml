@@ -1,0 +1,37 @@
+name: Register Weixin Bridge with the MCP Registry
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify npm metadata and publish to the MCP Registry
+        shell: bash
+        env:
+          PUBLISHER_VERSION: v1.8.21
+          PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz" \
+            --output mcp-publisher.tar.gz
+          printf '%s  mcp-publisher.tar.gz\n' "$PUBLISHER_SHA256" | sha256sum --check -
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/server.json" --output server.json
+          ./mcp-publisher validate server.json
+          name=$(jq -er '.name' server.json)
+          package=$(jq -er '.packages[0].identifier' server.json)
+          version=$(jq -er '.packages[0].version' server.json)
+          curl --fail --silent --show-error --retry 3 "https://registry.npmjs.org/$package/$version" \
+            | jq -e --arg name "$name" --arg version "$version" '.mcpName == $name and .version == $version'
+          ./mcp-publisher login github-oidc --registry=https://registry.modelcontextprotocol.io
+          ./mcp-publisher publish server.json

@@ -11,13 +11,13 @@
 
 [简体中文](README.md) · **English** · [Where to find Weixin Bridge](#where-to-find-weixin-bridge) · [Windows installation](#install-on-windows) · [User guide and tools](docs/user-manual.en.md) · [Verification](#verification)
 
-![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](docs/assets/weixin-bridge-promo.png)
+![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
 
 ## Where to find Weixin Bridge
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.1.1](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.1/weixin-bridge-mcp-0.1.1.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.1).
+- **Offline package** — [Download 0.1.2](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.2/weixin-bridge-mcp-0.1.2.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.2).
 
 ## Choose an integration
 
@@ -33,19 +33,19 @@ Send `/workbench` in WeChat to open your conversation list and personal files to
 <details>
 <summary>See the workbench with sample data</summary>
 
-![Weixin Bridge workbench with a conversation list and My files, shown with sample data](docs/assets/workbench-preview.png)
+![Weixin Bridge workbench with a conversation list and My files, shown with sample data](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workbench-preview.png)
 
 </details>
 
 ## Install on Windows
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.1), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.2), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 ```powershell
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.1'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.2'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
