@@ -1,16 +1,31 @@
-# 微信桥 · Weixin Bridge MCP
+<p align="center">
+  <img src="docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="340">
+</p>
+<h1 align="center">微信桥 · Weixin Bridge MCP</h1>
+<p align="center">在普通微信里续聊本机 AI 对话，也能找 CodeFlowMu 数字员工跟进工作任务。</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
+  <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub 发布" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
+  <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
+</p>
 
-<img src="docs/assets/weixin-bridge-logo-final.png" alt="微信桥 Weixin Bridge" width="360">
+**简体中文** · [English](README.en.md) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [Windows 安装](#windows-安装) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
 
-**简体中文** · [English](README.en.md)
+![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](docs/assets/weixin-bridge-promo.png)
 
-**在普通微信里续聊本机对话，或找 CodeFlowMu 数字员工交办工作。** 两种接入共用微信桥的扫码绑定、消息收发和投递能力。
+## 哪里可以找到微信桥
 
-产品名 **微信桥（Weixin Bridge）**，简称 **WXBR**。npm 包和通用 MCP 服务标识为 `weixin-bridge-mcp`，当前版本为 `0.1.1`。
+- **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [Windows 安装说明](#windows-安装) 启动微信通道并扫码。
+- **离线安装包与更新说明** — 查看 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases)，下载 `.tgz` 并核对 SHA-256。
 
-[GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases) · [npm](https://www.npmjs.com/package/weixin-bridge-mcp) · [MIT 许可证](LICENSE) · [功能说明书](docs/user-manual.md) · [产品与实施方案](docs/product-design.md) · [静态工作台](examples/workbench.html)
+## 选择接入方式
 
-**通用接入**可绑定 Codex 指定本机会话，并内置 Claude Code、DeepSeek Harness、Antigravity、Cursor CLI、OpenCode、GitHub Copilot CLI 和火山方舟的接入配置。独立应用也可复用微信桥的 MCP 收发工具。**CodeFlowMu 专用接入**绑定某一个授权任务的聊天窗口，由 CodeFlowMu 的「AI 接入方案」负责该任务的执行架构、模型和团队设置。[内置宿主与通用接入](docs/product-design.md#内置宿主接入) · [CodeFlowMu 接入边界](docs/codeflowmu-host.md#ai-接入方案)
+| 接入方式 | 可以做什么 | 配置入口 |
+| --- | --- | --- |
+| **通用 MCP** | 续聊 Codex 的指定会话，接入其他支持 ACP 或 HTTP 会话事件的宿主，也可由独立应用调用微信收发工具。 | [宿主接入](#通用宿主接入) · [内置宿主](docs/product-design.md#内置宿主接入) |
+| **CodeFlowMu 专用接入** | 从微信进入已授权的任务聊天。进度、审批和业务结果由 CodeFlowMu 处理，需要填写或确认时可用即页。 | [CodeFlowMu 配置](docs/codeflowmu-host.md) |
+
+微信桥简称 **WXBR**。两种接入共用本机的扫码绑定、消息收发、附件和投递回执，npm 包名为 `weixin-bridge-mcp`。
 
 ## 功能说明
 
@@ -21,8 +36,15 @@
 | 补材料和办审批 | 查看明细或办理确认时，打开原会话中的即页链接。CodeFlowMu 校验权限和版本，正式办理结果回到原会话。 |
 | 通知和投递查询 | 为宿主开通主动通知后，可使用已建立会话的可用上下文发送通知。宿主可以查询微信侧投递状态。 |
 | 图片和文件 | 宿主可在自己的授权目录收发图片和文件，单个附件上限 16 MiB。 |
-| 个人工作台 | 在原会话发送「我的工作台」，打开对话列表和个人文件。网页可批量上传、重命名和下载个人文件。管理员授权的文件夹可查看和下载。 |
+| 个人工作台 | 在原会话发送「我的工作台」，打开对话列表和个人文件。网页可批量上传、重命名和下载个人文件。管理员授权的文件夹可查看和下载。[预览工作台](examples/workbench.html) |
 | 多账号和通用接入 | 一个桥进程可管理多个已授权的机器人账号，按宿主授权隔离。其他应用可通过标准 MCP 工具复用微信收发、附件和投递状态查询。 |
+
+<details>
+<summary>查看工作台实图</summary>
+
+![微信桥个人工作台，显示对话列表和我的文件，使用演示数据](docs/assets/workbench-preview.png)
+
+</details>
 
 ## 插件如何分工
 

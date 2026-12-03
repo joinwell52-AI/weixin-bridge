@@ -1,16 +1,40 @@
-# Weixin Bridge MCP · 微信桥
+<p align="center">
+  <img src="docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="340">
+</p>
+<h1 align="center">Weixin Bridge MCP · 微信桥</h1>
+<p align="center">Continue local AI chats from personal WeChat, or follow up on tasks with a CodeFlowMu digital employee.</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
+  <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
+</p>
 
-<img src="docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge 微信桥" width="360">
+[简体中文](README.md) · **English** · [Where to find Weixin Bridge](#where-to-find-weixin-bridge) · [Windows installation](#install-on-windows) · [User guide and tools](docs/user-manual.en.md) · [Verification](#verification)
 
-[简体中文](README.md) · **English**
+![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](docs/assets/weixin-bridge-promo.png)
 
-Continue a desktop chat from personal WeChat, or work with a CodeFlowMu digital employee in a linked task chat. Weixin Bridge (WXBR) handles QR pairing, message and attachment delivery, and delivery status. [User guide and tool list](docs/user-manual.en.md) · [Static workspace](examples/workbench.html)
+## Where to find Weixin Bridge
 
-The npm package and general-purpose MCP server are named `weixin-bridge-mcp`. The current version is `0.1.1`. [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases) · [npm](https://www.npmjs.com/package/weixin-bridge-mcp) · [MIT License](LICENSE)
+- **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
+- **Offline package and release notes** — Download the `.tgz` and verify its SHA-256 checksum on [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases).
 
-Connect existing Codex chats or use built-in presets for Claude Code, DeepSeek Harness, Antigravity, Cursor CLI, OpenCode, GitHub Copilot CLI, and Volcengine Ark Managed Agents. The local admin MCP detects installed launchers, lists chats when the host supports it, and registers an existing chat for use from WeChat. [Local admin tools](docs/user-manual.en.md#mcp-tools)
+## Choose an integration
 
-Send `/workbench` in WeChat to open your conversation list and personal files together. The workbench supports batch uploads, renaming, and downloads. Folders shared by an administrator are read-only.
+| Integration | What it does | Setup |
+| --- | --- | --- |
+| **General-purpose MCP** | Continue an existing Codex chat, connect an ACP or HTTP session host, or use the messaging tools from an independent app. | [Connect an application](#connect-an-application) · [Admin tools](docs/user-manual.en.md#mcp-tools) |
+| **CodeFlowMu** | Continue an authorized task chat in WeChat. CodeFlowMu handles progress, approvals, and business receipts, with Instant Page available for forms and confirmations. | [CodeFlowMu setup in Chinese](docs/codeflowmu-host.md) |
+
+Weixin Bridge (WXBR) handles local QR pairing, messages, attachments, and delivery receipts for both integrations. Install the `weixin-bridge-mcp` package from npm.
+
+Send `/workbench` in WeChat to open your conversation list and personal files together. The workbench supports batch uploads, renaming, and downloads. Folders shared by an administrator are read-only. [Workspace preview](examples/workbench.html)
+
+<details>
+<summary>See the workbench with sample data</summary>
+
+![Weixin Bridge workbench with a conversation list and My files, shown with sample data](docs/assets/workbench-preview.png)
+
+</details>
 
 ## Install on Windows
 
