@@ -6,6 +6,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
   <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub 发布" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
+  <a href="https://registry.modelcontextprotocol.io/?q=io.github.joinwell52-AI%2Fweixin-bridge"><img alt="官方 MCP Registry 已登记" src="https://img.shields.io/badge/MCP%20Registry-listed-087c62?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
 </p>
 
@@ -18,6 +19,7 @@
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [Windows 安装说明](#windows-安装) 启动微信通道并扫码。
 - **离线安装包** — [下载 0.1.2 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.2/weixin-bridge-mcp-0.1.2.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.2)。
+- **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 
 ## 选择接入方式
 
