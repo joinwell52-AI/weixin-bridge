@@ -79,3 +79,26 @@ test('HTTP 会话事件按回执读取本轮结果，断线恢复不重复提交
   }
   assert.equal(submissions, 5);
 });
+
+
+test('工作台请求通过已配置的会话路径发出，独立于聊天轮次', async t => {
+  const {openCfmWorkbench} = await import(pathToFileURL(join(packageRoot, 'adapters/conversation/http-session.mjs')));
+  const requestId = 'd'.repeat(64);
+  const expected = '[打开 CodeFlowMu 工作台](https://gateway.test/apps/cfm-weixin-workbench/)';
+  const calls = [];
+  const server = createServer(async (req,res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push({path:req.url,method:req.method,auth:req.headers.authorization,body:JSON.parse(Buffer.concat(chunks).toString())});
+    res.writeHead(req.url === '/api/connect/weixin/task/sessions/task-16/quick-action' ? 200 : 404,
+      {'content-type':'application/json'}).end(JSON.stringify({text:expected}));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const target = { name:'任务 16',kind:'http-session-events',sessionId:'task-16',
+    endpoint:'http://127.0.0.1:'+server.address().port+'/api/connect/weixin/task',tokenEnv:'WX_CONVERSATION_HTTP_TEST'};
+  assert.equal(await openCfmWorkbench(target,requestId,{WX_CONVERSATION_HTTP_TEST:'fixture-token'}),expected);
+  assert.deepEqual(calls,[{path:'/api/connect/weixin/task/sessions/task-16/quick-action',method:'POST',
+    auth:'Bearer fixture-token',body:{action:'workbench',request_id:requestId}}]);
+});

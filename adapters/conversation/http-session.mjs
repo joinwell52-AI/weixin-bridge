@@ -117,7 +117,7 @@ function httpSessionClient(target, env, timeout) {
     if (typeof session.status !== 'string') throw new Error('host_invalid_response');
     return session.status;
   }
-  return { request, readSession, eventsPath, signal };
+  return { request, readSession, sessionPath, eventsPath, signal };
 }
 
 export async function checkHttpSession(target, env) {
