@@ -2,7 +2,7 @@
   <img src="docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="340">
 </p>
 <h1 align="center">微信桥 · Weixin Bridge MCP</h1>
-<p align="center">在普通微信里续聊本机 AI 对话，也能找 CodeFlowMu 数字员工跟进工作任务。</p>
+<p align="center">把普通微信接到 Codex、Cursor 和其他兼容的 AI 宿主，在手机上继续原来的对话。</p>
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
   <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub 发布" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
@@ -23,10 +23,10 @@
 
 | 接入方式 | 可以做什么 | 配置入口 |
 | --- | --- | --- |
-| **通用 MCP** | 续聊 Codex 的指定会话，接入其他支持 ACP 或 HTTP 会话事件的宿主，也可由独立应用调用微信收发工具。 | [宿主接入](#通用宿主接入) · [内置宿主](docs/product-design.md#内置宿主接入) |
-| **CodeFlowMu 专用接入** | 从微信进入已授权的任务聊天。进度、审批和业务结果由 CodeFlowMu 处理，需要填写或确认时可用即页。 | [CodeFlowMu 配置](docs/codeflowmu-host.md) |
+| **AI 对话接入** | 续聊 Codex 的指定会话、通过 Cursor CLI 接入 Cursor，或连接支持 ACP、HTTP 会话事件的其他宿主。独立应用也可用 MCP 调用微信收发工具。 | [宿主接入](#通用宿主接入) · [内置宿主](docs/product-design.md#内置宿主接入) |
+| **CodeFlowMu 任务接入** | 从微信进入已授权的任务聊天。进度、审批和业务结果由 CodeFlowMu 处理，需要填写或确认时可用即页。 | [CodeFlowMu 配置](docs/codeflowmu-host.md) |
 
-微信桥简称 **WXBR**。两种接入共用本机的扫码绑定、消息收发、附件和投递回执，npm 包名为 `weixin-bridge-mcp`。
+微信桥（**WXBR**）是通用 MCP。扫码绑定、消息收发、附件和投递回执均由微信桥提供，npm 包名为 `weixin-bridge-mcp`。
 
 ## 功能说明
 

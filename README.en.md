@@ -2,7 +2,7 @@
   <img src="docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="340">
 </p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
-<p align="center">Continue local AI chats from personal WeChat, or follow up on tasks with a CodeFlowMu digital employee.</p>
+<p align="center">Connect personal WeChat to Codex, Cursor, and other compatible AI hosts to continue your conversations from your phone.</p>
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
   <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
@@ -23,10 +23,10 @@
 
 | Integration | What it does | Setup |
 | --- | --- | --- |
-| **General-purpose MCP** | Continue an existing Codex chat, connect an ACP or HTTP session host, or use the messaging tools from an independent app. | [Connect an application](#connect-an-application) · [Admin tools](docs/user-manual.en.md#mcp-tools) |
-| **CodeFlowMu** | Continue an authorized task chat in WeChat. CodeFlowMu handles progress, approvals, and business receipts, with Instant Page available for forms and confirmations. | [CodeFlowMu setup in Chinese](docs/codeflowmu-host.md) |
+| **AI chat integration** | Continue an existing Codex chat, connect Cursor through its CLI, or use another compatible ACP or HTTP session host. Independent apps can call the messaging tools through MCP. | [Connect an application](#connect-an-application) · [Admin tools](docs/user-manual.en.md#mcp-tools) |
+| **CodeFlowMu task integration** | Continue an authorized task chat in WeChat. CodeFlowMu handles progress, approvals, and business receipts, with Instant Page available for forms and confirmations. | [CodeFlowMu setup in Chinese](docs/codeflowmu-host.md) |
 
-Weixin Bridge (WXBR) handles local QR pairing, messages, attachments, and delivery receipts for both integrations. Install the `weixin-bridge-mcp` package from npm.
+Weixin Bridge (WXBR) is a general-purpose MCP for local QR pairing, messages, attachments, and delivery receipts. Install the `weixin-bridge-mcp` package from npm.
 
 Send `/workbench` in WeChat to open your conversation list and personal files together. The workbench supports batch uploads, renaming, and downloads. Folders shared by an administrator are read-only. [Workspace preview](examples/workbench.html)
 
