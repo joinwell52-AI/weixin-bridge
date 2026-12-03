@@ -6,7 +6,7 @@
 
 Continue a desktop chat from personal WeChat, or work with a CodeFlowMu digital employee in a linked task chat. Weixin Bridge (WXBR) handles QR pairing, message and attachment delivery, and delivery status. [User guide and tool list](docs/user-manual.en.md) · [Static workspace](examples/workbench.html)
 
-The npm package and general-purpose MCP server are named `weixin-bridge-mcp`. The first release is `0.1.0`. [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases) · [npm](https://www.npmjs.com/package/weixin-bridge-mcp) · [MIT License](LICENSE)
+The npm package and general-purpose MCP server are named `weixin-bridge-mcp`. The current version is `0.1.1`. [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases) · [npm](https://www.npmjs.com/package/weixin-bridge-mcp) · [MIT License](LICENSE)
 
 Connect existing Codex chats or use built-in presets for Claude Code, DeepSeek Harness, Antigravity, Cursor CLI, OpenCode, GitHub Copilot CLI, and Volcengine Ark Managed Agents. The local admin MCP detects installed launchers, lists chats when the host supports it, and registers an existing chat for use from WeChat. [Local admin tools](docs/user-manual.en.md#mcp-tools)
 
@@ -14,13 +14,13 @@ Send `/workbench` in WeChat to open your conversation list and personal files to
 
 ## Install on Windows
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.0), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.1), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 ```powershell
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.0'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.1'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

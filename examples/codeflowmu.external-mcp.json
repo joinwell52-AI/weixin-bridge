@@ -4,7 +4,7 @@
   "servers": [
     {
       "id": "codeflowmu-weixin-mcp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "enabled": true,
       "roles": ["PM-01"],
       "server": {

@@ -124,7 +124,13 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
   await assert.rejects(askHost({ ...target, kind: 'acp', sessionId: 'wrong-version', args: [script, '--fixture-version-2'] }, '忽略'), /host_acp_version_unsupported/u);
   const activeCodex = { ...target, kind: 'codex-queue', sessionId: 'active-thread' };
   assert.equal(await askHost(activeCodex, '从微信发来的话', { eventId: 'original-event' }), '原会话回复');
-  assert.equal(await askHost(activeCodex, '重启只读回执', { eventId: 'original-event', recover: true, sourceName: '枫' }), '原会话回复');
+  const closedDesktop = async () => { throw new Error('codex_desktop_closed'); };
+  await assert.rejects(askHost(activeCodex, '桌面关闭时不提交', {
+    eventId: 'offline-event', checkQueueConsumer: closedDesktop, onQueued: () => assert.fail('离线消息不应排队')
+  }), /codex_desktop_closed/u);
+  assert.equal(await askHost(activeCodex, '重启只读回执', {
+    eventId: 'original-event', recover: true, sourceName: '枫', checkQueueConsumer: closedDesktop
+  }), '原会话回复');
   let model;
   assert.equal(await askHost(activeCodex, '带称呼的消息', { eventId: 'named-event', sourceName: '枫', onModel: value => { model = value; } }), '原会话回复');
   assert.equal(model, 'test-sol');
@@ -197,6 +203,43 @@ test('微信原会话立即提示本地排队，Codex 尚未开始时只补一�
   await bridge.tick();
   assert.match(replies.findLast(item => item.reply_to === 'first').content.text, /第一条答复/u);
   assert.match(replies.findLast(item => item.reply_to === 'second').content.text, /第二条答复/u);
+});
+
+test('Codex 桌面离线只影响该线路，切换后 CFM 仍可在原微信回复', async t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const deliveries = new Map();
+  const bridge = createConversationBridge({
+    store, account: 'codex', conversation: 'original', initialTarget: '桌面聊天',
+    targets: [
+      { name: '桌面聊天', kind: 'codex-queue', command: process.execPath, workspace: process.cwd(), sessionId: 'desktop' },
+      { name: 'CFM 任务聊天', kind: 'http-session-events', endpoint: 'http://127.0.0.1:18766',
+        sessionId: 'cfm-task', tokenEnv: 'WX_CONVERSATION_HTTP_FIXTURE' }
+    ],
+    async ask(target, text) {
+      if (target.sessionId === 'desktop') throw new Error('codex_desktop_closed');
+      assert.equal(target.sessionId, 'cfm-task');
+      assert.equal(text, '检查任务进度');
+      return '当前任务进度正常';
+    },
+    async channel(tool, args) {
+      assert.equal(tool, 'weixin_send_message');
+      assert.equal(args.conversation_id, 'original');
+      deliveries.set(args.reply_to, args.content.text);
+      return { state: 'accepted' };
+    }
+  });
+  for (const [id, text] of [['desktop-offline', '你好'], ['switch-cfm', '切到 CFM 任务聊天'],
+    ['cfm-task', '检查任务进度']]) {
+    bridge.receive({ account_id: 'codex', conversation_id: 'original', event_id: id, can_reply: true,
+      content: { type: 'text', text } });
+    await bridge.tick();
+    await bridge.idle();
+    await bridge.tick();
+  }
+  assert.match(deliveries.get('desktop-offline'), /Codex 桌面线路离线，这条消息没有排队/u);
+  assert.match(deliveries.get('switch-cfm'), /已切到「CFM 任务聊天」/u);
+  assert.match(deliveries.get('cfm-task'), /当前任务进度正常/u);
 });
 
 test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复提交', async t => {

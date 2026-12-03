@@ -21,6 +21,7 @@ import { createRelayProbe, keepOfficialRelay, relayUnavailableText, validOfficia
 import { resolveFileLimits } from './my-files.mjs';
 import { callFormApi } from './forms-client.mjs';
 import { readConversationProfile, validConversationTarget } from './config.mjs';
+import packageInfo from '../../package.json' with { type: 'json' };
 
 let language = defaultLanguage;
 const t = (chinese, english) => localize(language, chinese, english);
@@ -163,7 +164,7 @@ async function serve(config, secret) {
 }
 
 async function stdio(config, secret) {
-  const server = new Server({ name: 'weixin-forms', version: '0.1.0' }, { capabilities: { tools: {} } });
+  const server = new Server({ name: 'weixin-forms', version: packageInfo.version }, { capabilities: { tools: {} } });
   const tools = listFormTools(language);
   const [formTool, formResultTool, fileLinkTool, myFilesTool, saveMyFileTool, workbenchTool] = tools;
   const routes = new Map([[formTool.name, '/v1/forms'], [formResultTool.name, '/v1/forms/result'],

@@ -263,7 +263,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
         if (hasCloudAttachment) answer += '\n' + t('这条云端对话仅收到了文字。', 'The cloud chat received the text portion.');
       }
     } catch (error) {
-      const connectionError = (target.kind === 'acp' || target.kind === 'cursor' || target.kind === 'http-session-events') &&
+      const connectionError = (target.kind === 'acp' || target.kind === 'cursor' || target.kind === 'http-session-events' ||
+        target.kind === 'codex-queue') &&
         !recover && !get('message', id)?.hostQueued ? hostConnectionMessage(hostConnectionCode(error), language) : undefined;
       answer = error.message === 'host_session_busy'
         ? t('该宿主的会话正在运行，请等本轮结束后再发。', 'The host session is busy. Send your request after the current turn ends.')

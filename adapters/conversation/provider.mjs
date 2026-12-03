@@ -118,7 +118,25 @@ async function modelForTurn(path, turnId) {
   return model;
 }
 
-async function queuedCodex(target, input, { eventId, recover, onQueued, onTurnState, sourceName, onModel, language }) {
+async function checkCodexDesktop(target) {
+  if (!isManagedWindowsCodex(target.command, process.env)) return;
+  const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = String.raw`
+    $session = (Get-Process -Id $PID -ErrorAction Stop).SessionId
+    $desktop = Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {
+      $_.SessionId -eq $session -and $_.MainWindowHandle -ne [IntPtr]::Zero -and
+      $_.Path -match '\\WindowsApps\\OpenAI\.Codex_[^\\]+\\app\\(?:ChatGPT|Codex)\.exe$'
+    } | Select-Object -First 1
+    if ($desktop) { 'open' } else { 'closed' }
+  `;
+  const { stdout } = await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    env: hostEnvironment(), windowsHide: true, timeout: 5000
+  }).catch(() => { throw new Error('host_connection_failed'); });
+  if (stdout.trim() !== 'open') throw new Error('codex_desktop_closed');
+}
+
+async function queuedCodex(target, input, { eventId, recover, onQueued, onTurnState, sourceName, onModel, language,
+  checkQueueConsumer = checkCodexDesktop }) {
   if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
   const code = createHash('sha256').update(eventId).digest('hex').slice(0, 12);
   const markerFor = (channel, name) => '【' + channel + (name ? ' · ' + name + ' · ' : ' ') + 'WXBR ' + code + '】';
@@ -131,6 +149,7 @@ async function queuedCodex(target, input, { eventId, recover, onQueued, onTurnSt
     const read = await peer.request('thread/read', { threadId: target.sessionId, includeTurns: false });
     checkCodexThread(target, read);
     if (!recover) {
+      await checkQueueConsumer(target);
       await exec(target.command, [...target.args, 'queue', '--thread', target.sessionId, '--message=' + marker + '\n' + input], {
         cwd: target.workspace, env: hostEnvironment(), windowsHide: true, timeout: 15_000
       });
@@ -304,18 +323,19 @@ async function acp(target, input, onModel) {
   }
 }
 
+function isManagedWindowsCodex(command, env) {
+  if (process.platform !== 'win32' || !env.LOCALAPPDATA) return false;
+  const [version, leaf, extra] = relative(join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin'), command).split(sep);
+  return /^[0-9a-f]{16}$/iu.test(version) && leaf?.toLowerCase() === 'codex.exe' && extra === undefined;
+}
+
 export function resolveManagedCodexCommand(command, env = process.env) {
-  if (process.platform !== 'win32' || !env.LOCALAPPDATA || existsSync(command)) return command;
+  if (!isManagedWindowsCodex(command, env) || existsSync(command)) return command;
   const root = join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin');
-  const managedPath = path => {
-    const [version, leaf, extra] = relative(root, path).split(sep);
-    return /^[0-9a-f]{16}$/iu.test(version) && leaf?.toLowerCase() === 'codex.exe' && extra === undefined;
-  };
-  if (!managedPath(command)) return command;
   for (const folder of (env.PATH ?? '').split(delimiter)) {
     if (!isAbsolute(folder)) continue;
     const candidate = join(folder, 'codex.exe');
-    if (managedPath(candidate) && existsSync(candidate)) return candidate;
+    if (isManagedWindowsCodex(candidate, env) && existsSync(candidate)) return candidate;
   }
   try {
     const candidates = readdirSync(root, { withFileTypes: true }).flatMap(entry => {

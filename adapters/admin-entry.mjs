@@ -6,6 +6,7 @@ import { AdminError, createAdminConfig } from './admin-config.mjs';
 import { defaultLanguage, languages, localize, readLanguage } from '../core/language.mjs';
 import { hostPresetIds } from './conversation/host-presets.mjs';
 import { hostConnectionMessage } from './conversation/connection-errors.mjs';
+import packageInfo from '../package.json' with { type: 'json' };
 
 function toolDefinitions(language = readLanguage()) {
   const t = (chinese, english) => localize(language, chinese, english);
@@ -113,7 +114,7 @@ if (process.argv.length !== 3 || process.argv[2] !== '--local-admin') {
   process.exitCode = 1;
 } else {
   const admin = createAdminConfig();
-  const server = new Server({ name: 'weixin-bridge-admin', version: '0.1.0' }, { capabilities: { tools: { listChanged: true } } });
+  const server = new Server({ name: 'weixin-bridge-admin', version: packageInfo.version }, { capabilities: { tools: { listChanged: true } } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [...toolDefinitions().values()].map(({ tool }) => tool) }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     let output, isError = false, language = defaultLanguage;

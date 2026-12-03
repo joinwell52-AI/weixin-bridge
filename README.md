@@ -6,7 +6,7 @@
 
 **在普通微信里续聊本机对话，或找 CodeFlowMu 数字员工交办工作。** 两种接入共用微信桥的扫码绑定、消息收发和投递能力。
 
-产品名 **微信桥（Weixin Bridge）**，简称 **WXBR**。npm 包和通用 MCP 服务标识为 `weixin-bridge-mcp`，首发版本为 `0.1.0`。
+产品名 **微信桥（Weixin Bridge）**，简称 **WXBR**。npm 包和通用 MCP 服务标识为 `weixin-bridge-mcp`，当前版本为 `0.1.1`。
 
 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases) · [npm](https://www.npmjs.com/package/weixin-bridge-mcp) · [MIT 许可证](LICENSE) · [功能说明书](docs/user-manual.md) · [产品与实施方案](docs/product-design.md) · [静态工作台](examples/workbench.html)
 
@@ -34,13 +34,13 @@
 
 ## Windows 安装
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.0) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.1) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 ```powershell
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.0'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.1'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

@@ -5,6 +5,7 @@ import { businessStates, channelStates, deliveryStates, isObject, isTaskWindowId
   toolRoutes, validToolArguments } from './schema.mjs';
 import { readLanguage } from '../core/language.mjs';
 import { createInterface } from 'node:readline';
+import packageInfo from '../package.json' with { type: 'json' };
 
 const tools = listTools(readLanguage());
 
@@ -129,7 +130,7 @@ async function handle(message) {
     phase = 'initializing';
     return result({
       protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[0],
-      capabilities: { tools: {} }, serverInfo: { name: 'codeflowmu-weixin', version: '0.1.0' }
+      capabilities: { tools: {} }, serverInfo: { name: 'codeflowmu-weixin', version: packageInfo.version }
     });
   }
   if (phase !== 'ready') return fail(id, -32002, 'Initialization incomplete');

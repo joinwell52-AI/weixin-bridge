@@ -40,6 +40,8 @@ flowchart LR
 | **通用 ACP** | 配置 `kind: acp`，指定本机可执行文件、参数、项目目录和已有会话 ID。微信桥读取 ACP v1 的会话恢复能力，使用 `session/load` 或 `session/resume` 接回同一个会话，再用 `session/prompt` 续聊。适配器取消通过 ACP 请求的交互式工具批准。[ACP 会话规范](https://agentclientprotocol.com/protocol/v1/session-setup) |
 | **HTTP 会话事件** | 配置 `kind: http-session-events`，指定 API 基址、已有会话 ID 和本机凭据环境变量。发送文本后按业务回执读取该轮事件，确认该轮正常结束才回微信。火山方舟 Managed Agents 使用这个接口形状。[方舟会话事件](https://docs.volcengine.com/docs/ark/session-event-stream?lang=zh) |
 
+Windows 上使用 Codex 桌面自带的 CLI 登记 `codex-queue` 时，微信桥在提交前检查本机同一登录会话里是否有 Codex 桌面窗口。关窗后，新消息会收到线路离线提示。CodeFlowMu 普通聊天和任务聊天通过独立的 HTTP 接口运行，按各自的服务和模型状态处理微信消息。
+
 用本机管理员 MCP 的 `weixin_admin_set_acp_target` 登记已安装的 ACP 宿主及已有会话。管理进程读取 `WX_CONVERSATION_CONFIG` 指向的现有对话配置。重启通用对话适配器后，微信里可用「会话列表」查看名称，再用「切到 研究项目」选择。例如使用 Node 启动已安装的 Claude Agent ACP：
 
 ```json

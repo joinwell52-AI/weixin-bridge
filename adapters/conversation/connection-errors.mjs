@@ -8,6 +8,7 @@ const messages = new Map([
   ['invalid_acp_target', ['需要本机 ACP 程序、绝对工作目录和已有会话 ID。请检查这些参数。', 'Provide a local ACP launcher, absolute workspace path and existing session ID.']],
   ['invalid_http_target', ['需要兼容的 HTTP 会话事件 API 和已有会话 ID。请检查 API 地址和凭据环境变量名。', 'Provide a compatible HTTP session-events API and existing session ID. Check the base URL and credential variable name.']],
   ['host_login_required', ['宿主需要登录。请先在本机登录该宿主，然后重试。', 'The host requires sign-in. Sign in on this computer and try again.']],
+  ['codex_desktop_closed', ['Codex 桌面线路离线，这条消息没有排队。请打开 Codex 后重发，或切到其他线路。', 'The Codex desktop route is offline. Open Codex and resend, or switch to another route. This message was not queued.']],
   ['host_cannot_resume', ['这个宿主的 ACP 接口不支持恢复已有会话，微信桥无法续聊该对话。', 'This ACP host does not support restoring existing chats. Weixin Bridge cannot continue this conversation.']],
   ['host_acp_version_unsupported', ['该宿主的 ACP 协议版本与微信桥不兼容。请检查宿主的 ACP v1 入口。', 'This ACP version is incompatible. Check the host’s ACP v1 launcher.']],
   ['host_session_listing_unavailable', ['宿主不提供会话列表。若已知道会话 ID，可以直接验证该会话。', 'This host does not offer session listing. You can verify a session using its ID.']],
