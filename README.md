@@ -15,8 +15,9 @@
 
 ## 哪里可以找到微信桥
 
+- **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [Windows 安装说明](#windows-安装) 启动微信通道并扫码。
-- **离线安装包与更新说明** — 查看 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases)，下载 `.tgz` 并核对 SHA-256。
+- **离线安装包** — [下载 0.1.1 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.1/weixin-bridge-mcp-0.1.1.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.1)。
 
 ## 选择接入方式
 

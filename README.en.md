@@ -15,8 +15,9 @@
 
 ## Where to find Weixin Bridge
 
+- **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
-- **Offline package and release notes** — Download the `.tgz` and verify its SHA-256 checksum on [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases).
+- **Offline package** — [Download 0.1.1](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.1/weixin-bridge-mcp-0.1.1.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.1).
 
 ## Choose an integration
 
