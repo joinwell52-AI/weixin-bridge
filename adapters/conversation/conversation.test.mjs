@@ -669,3 +669,28 @@ test('工作台呢和欢迎语呢直接回复，任务正在等待也不占用 P
     assert.match(sent.find(row=>row.reply_to==='welcome')?.content.text,/怎么称呼你/u);
   } finally {finish('上一轮结束');await bridge.idle();}
 });
+
+
+test('向宿主委托线路列表和选择时，微信桥保留原来的会话和称呼', async t => {
+  const directory=await mkdtemp(join(tmpdir(),'wxbr-host-owned-lines-'));
+  const store=openStore(join(directory,'adapter.sqlite'));
+  t.after(async()=>{store.close();await rm(directory,{recursive:true,force:true});});
+  const target={
+    kind:'http-session-events',name:'普通聊天',endpoint:'http://127.0.0.1:18766/api/connect/weixin/contact/'+
+      'a'.repeat(32)+'/chat',sessionId:'contact-a',tokenEnv:'WX_CONVERSATION_HTTP_TEST',
+    hostManagesSessions:true
+  };
+  const prompts=[], receipts=[];
+  const bridge=createConversationBridge({store,account:'training',conversation:'origin',targets:[target],
+    initialTarget:target.name,assistantName:'小桥',askPreferredName:true,
+    async channel(tool,content){assert.equal(tool,'weixin_send_message');receipts.push(content);return {state:'accepted'};},
+    async ask(route,text,{sourceName}){prompts.push([route.sessionId,text,sourceName]);return '宿主已处理 '+text;}
+  });
+  for(const [id,text] of [['name','叫我小林'],['lines','线路'],['choose','我选2']]){
+    bridge.receive({event_id:id,account_id:'training',conversation_id:'origin',can_reply:true,content:{type:'text',text}});
+    await bridge.tick();await bridge.idle();await bridge.tick();
+  }
+  assert.deepEqual(prompts,[['contact-a','线路','小林'],['contact-a','我选2','小林']]);
+  assert.ok(receipts.every(x=>x.conversation_id==='origin'));
+  assert.ok(receipts.some(x=>x.reply_to==='choose'&&x.content.text.includes('宿主已处理')));
+});

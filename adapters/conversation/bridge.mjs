@@ -77,7 +77,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
     }
     const target = byName.get(name);
     if (openHostWorkbench && cfmWorkbenchCommand.test(text) && target?.kind === 'http-session-events' &&
-        /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/api\/connect\/weixin\/(?:ordinary|task)\/?$/iu.test(target.endpoint)) {
+        /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/api\/connect\/weixin\/(?:ordinary|task|contact\/[a-f0-9]{32}\/chat)\/?$/iu.test(target.endpoint)) {
       put('message',id,{state:'host_workbench',name,targetKey:targetKey(target)});
       return true;
     }
@@ -338,6 +338,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           put('message', id, { state: 'my_files' });
           return;
         }
+        const hostManagesSessions = byName.get(current())?.hostManagesSessions === true;
         if (!attachments.length && recordQuickAction(id, text, current())) return;
         if (archiveCommand.test(text)) {
           const source = get('context', 'last_attachment_event');
@@ -360,12 +361,12 @@ export function createConversationBridge({ store, channel, ask, account, convers
             'Got it. I’ll call you ' + suppliedName + '.') });
           return;
         }
-        if (!attachments.length && sessionsCommand.test(text) && (!forms.has(text) || text === '会话列表' || /^\/sessions$/iu.test(text))) {
+        if (!hostManagesSessions && !attachments.length && sessionsCommand.test(text) && (!forms.has(text) || text === '会话列表' || /^\/sessions$/iu.test(text))) {
           showSessions(id);
           return;
         }
-        const named = !attachments.length && (/^切到\s*(.+)$/u.exec(text) ?? /^\/switch\s+(.+)$/iu.exec(text))?.[1];
-        const numbered = !attachments.length && !forms.has(text) && choices?.expiresAt > Date.now() &&
+        const named = !hostManagesSessions && !attachments.length && (/^切到\s*(.+)$/u.exec(text) ?? /^\/switch\s+(.+)$/iu.exec(text))?.[1];
+        const numbered = !hostManagesSessions && !attachments.length && !forms.has(text) && choices?.expiresAt > Date.now() &&
           (/^我选\s*([1-9]\d?)$/u.exec(text) ?? /^i choose\s+([1-9]\d?)$/iu.exec(text))?.[1];
         if (named || numbered) {
           const selection = named || choices.names[Number(numbered) - 1];

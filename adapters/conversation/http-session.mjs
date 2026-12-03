@@ -132,7 +132,7 @@ export async function openCfmWorkbench(target, requestId, env = process.env) {
   const endpoint = URL.parse(target?.endpoint ?? '');
   if (target?.kind !== 'http-session-events' || !endpoint ||
       !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
-      !/^\/api\/connect\/weixin\/(?:ordinary|task)\/?$/u.test(endpoint.pathname)) {
+      !/^\/api\/connect\/weixin\/(?:ordinary|task|contact\/[a-f0-9]{32}\/chat)\/?$/u.test(endpoint.pathname)) {
     throw new Error('workbench_unavailable');
   }
   const {request, sessionPath} = httpSessionClient(target, env, 8000);
