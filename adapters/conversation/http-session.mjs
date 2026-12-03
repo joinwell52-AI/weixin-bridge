@@ -128,6 +128,19 @@ export async function checkHttpSession(target, env) {
   return { session_state: status };
 }
 
+export async function openCfmWorkbench(target, requestId, env = process.env) {
+  const endpoint = URL.parse(target?.endpoint ?? '');
+  if (target?.kind !== 'http-session-events' || !endpoint ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
+      !/^\/api\/connect\/weixin\/(?:ordinary|task)\/?$/u.test(endpoint.pathname)) {
+    throw new Error('workbench_unavailable');
+  }
+  const {request, sessionPath} = httpSessionClient(target, env, 8000);
+  const result = await request(sessionPath + '/quick-action', {data:{action:'workbench',request_id:requestId}});
+  if (typeof result?.text !== 'string' || !result.text.trim()) throw new Error('host_invalid_response');
+  return result.text;
+}
+
 export async function askHttpSession(target, text, { recover, hostReceipt, onQueued, onModel } = {}) {
   const { request, readSession, eventsPath, signal } = httpSessionClient(target, process.env, 180_000);
   let receipt = hostReceipt;

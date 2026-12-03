@@ -633,3 +633,39 @@ test('欢迎询问称呼，按微信绑定保存并在重启后继续转发', as
   assert.equal(reply('en-switch'), 'Switched to “当前对话”.');
   assert.deepEqual(prompted.at(-1), ['english', '继续聊', 'Alex']);
 });
+
+
+test('工作台呢和欢迎语呢直接回复，任务正在等待也不占用 PM', async t => {
+  const folder=await mkdtemp(join(tmpdir(),'wxbr-quick-'));
+  const store=openStore(join(folder,'adapter.sqlite'));
+  t.after(async()=>{store.close();await rm(folder,{recursive:true,force:true});});
+  const target={kind:'http-session-events',name:'CFM',endpoint:'http://127.0.0.1:18766/api/connect/weixin/task',
+    sessionId:'task-16',tokenEnv:'WX_CONVERSATION_HTTP_CFM'};
+  const sent=[],asked=[];
+  let finish;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const bridge=createConversationBridge({store,account:'training',conversation:'conversation',targets:[target],
+    initialTarget:'CFM',assistantName:'小桥',askPreferredName:true,
+    async channel(_name,delivery){sent.push(delivery);return {state:'accepted'};},
+    async openHostWorkbench(row,requestId){
+      assert.equal(row.sessionId,'task-16');assert.match(requestId,/^[a-f0-9]{64}$/u);
+      return '[打开 CodeFlowMu 工作台](https://gateway.test/workbench)';
+    },
+    async ask(_target,text){asked.push(text);return pending;}
+  });
+  const receive=(id,text)=>bridge.receive({event_id:id,account_id:'training',conversation_id:'conversation',
+    can_reply:true,content:{type:'text',text}});
+  try {
+    receive('original','之前的任务');
+    await bridge.tick();
+    receive('open','工作台呢？');
+    receive('welcome','欢迎语呢？');
+    await bridge.tick();
+    await new Promise(resolve=>setImmediate(resolve));
+    await bridge.tick();
+    assert.deepEqual(asked,['之前的任务']);
+    assert.deepEqual(sent.find(row=>row.reply_to==='open')?.content,
+      {type:'link',title:'打开 CodeFlowMu 工作台',url:'https://gateway.test/workbench'});
+    assert.match(sent.find(row=>row.reply_to==='welcome')?.content.text,/怎么称呼你/u);
+  } finally {finish('上一轮结束');await bridge.idle();}
+});

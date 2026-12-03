@@ -9,7 +9,9 @@ const hashEvent = id => createHash('sha256').update(id).digest('hex').slice(0, 1
 const codexQueueNoticeDelay = 5000;
 const sessionChoiceWindow = 5 * 60_000;
 const archiveCommand = /^(?:(?:(?:把)?(?:刚才的|这个|这份)?(?:文件|附件|图片))?(?:保存|存)到我的文件(?:夹)?|save to my files|\/save-file)[。！.!]?$/iu;
-const workbenchCommand = /^(?:(?:打开)?(?:微信桥|我的)?工作台|\/workbench|open workspace)[。！.!]?$/iu;
+const workbenchCommand = /^(?:(?:打开)?(?:微信桥|我的)?工作台(?:呢|在哪(?:里)?)?|\/workbench|open workspace)[？?。！.!]?$/iu;
+const cfmWorkbenchCommand = /^(?:打开\s*)?(?:(?:CFM|CodeFlowMu)\s*)?工作台(?:呢|在哪(?:里)?)?[？?。！.!]?$/iu;
+const welcomeCommand = /^(?:发(?:一下|一次)?\s*)?欢迎语(?:呢)?[？?。！.!]?$/u;
 const myFilesCommand = /^(?:(?:打开)?我的文件|\/files|my files)[。！.!]?$/iu;
 const helpCommand = /^(?:帮助|使用说明|微信桥(?:帮助|(?:使用)?说明)|\/help)[。！.!]?$/iu;
 const sessionsCommand = /^(?:会话列表|(?:我的)?对话列表|(?:我的)?线路(?:列表)?|\/sessions)[。！.!]?$/iu;
@@ -44,7 +46,7 @@ function mobileReply(output) {
 
 export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget,
   assistantName, welcomeMessage, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
-  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench }) {
+  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench }) {
   const t = (chinese, english) => localize(language, chinese, english);
   const interrupted = t('上一轮中途断开。请先在电脑上核对原会话，再决定是否重发。',
     'The previous turn was interrupted. Check the original chat on your computer before resending.');
@@ -62,6 +64,41 @@ export function createConversationBridge({ store, channel, ask, account, convers
   const get = (category, id) => store.get(scope, category, id);
   const put = (category, id, value) => store.put(scope, category, id, value);
   const current = () => get('context', 'active')?.name ?? initialTarget;
+  function recordQuickAction(id, text, name) {
+    if (welcomeCommand.test(text)) {
+      const preferredName = get('context','preferred_name');
+      const greeting = preferredName
+        ? t(preferredName + '，你好！我是' + (assistantName || '小桥') + '。很高兴再见到你。', 'Hi ' + preferredName + ', good to see you again.')
+        : welcomeMessage || greetingText;
+      put('message',id,{state:'reply',answer:[greeting,
+        ...(askPreferredName && (!preferredName || !welcomeMessage) && !greeting.includes(askName) ? [askName] : []),
+        ...(askPreferredName && !greeting.includes(botRemarkTip) ? [botRemarkTip] : [])].join('\n')});
+      return true;
+    }
+    const target = byName.get(name);
+    if (openHostWorkbench && cfmWorkbenchCommand.test(text) && target?.kind === 'http-session-events' &&
+        /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/api\/connect\/weixin\/(?:ordinary|task)\/?$/iu.test(target.endpoint)) {
+      put('message',id,{state:'host_workbench',name,targetKey:targetKey(target)});
+      return true;
+    }
+    if (openWorkbench && workbenchCommand.test(text)) {
+      put('message',id,{state:'workbench'});
+      return true;
+    }
+    return false;
+  }
+
+  async function sendHostWorkbench(id,item) {
+    try {
+      const target = byName.get(item.name);
+      if (!target || targetKey(target)!==item.targetKey) throw new Error('workbench_target_changed');
+      const {text,links} = mobileReply(await openHostWorkbench(target,hash([scope,id,'workbench'])));
+      put('message',id,{state:'reply',answer:links.length ? '' : text,links,workbenchLink:true});
+    } catch {
+      put('message',id,{state:'reply',answer:t('小桥暂时打不开 CodeFlowMu 工作台。请检查这条线路是否仍连接。','I couldn’t open the CodeFlowMu workspace. Check whether this route is still connected.')});
+    }
+  }
+
   function showHelp(id) {
     const lines = [t('微信桥使用说明', 'Weixin Bridge guide')];
     if (openWorkbench) lines.push(t('「工作台」统一查看对话列表和我的文件。', '“/workbench” opens your conversations and My files in one place.'));
@@ -301,10 +338,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           put('message', id, { state: 'my_files' });
           return;
         }
-        if (openWorkbench && !attachments.length && workbenchCommand.test(text)) {
-          put('message', id, { state: 'workbench' });
-          return;
-        }
+        if (!attachments.length && recordQuickAction(id, text, current())) return;
         if (archiveCommand.test(text)) {
           const source = get('context', 'last_attachment_event');
           if (saveMyFile && source) {
@@ -370,6 +404,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
           try { await settleDeliveries(id, item.deliveries); } catch (error) { failures.push(error); }
           continue;
         }
+        if (item.state === 'queued' && !item.hostReceipt && !item.attachments?.length &&
+            recordQuickAction(id,item.text,item.name)) item = get('message',id);
         const blocked = item.state === 'queued' && [...jobs.values()].some(job => job.key === item.targetKey);
         if (item.state === 'queued' || item.state === 'running') {
           try {
@@ -379,8 +415,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
           item = get('message', id);
         }
         if (jobs.has(id)) continue;
-        if (item.state === 'archive' || item.state === 'workbench' || item.state === 'my_files') {
-          const completion = item.state === 'archive' ? archive(id, item.source) : sendPersonalLink(id, item.state === 'workbench');
+        if (item.state === 'host_workbench' || item.state === 'archive' || item.state === 'workbench' || item.state === 'my_files') {
+          const completion = item.state === 'host_workbench' ? sendHostWorkbench(id,item) : item.state === 'archive' ? archive(id, item.source) : sendPersonalLink(id, item.state === 'workbench');
           const job = { completion: completion.finally(() => jobs.delete(id)) };
           jobs.set(id, job);
           job.completion.catch(() => {});
@@ -398,11 +434,14 @@ export function createConversationBridge({ store, channel, ask, account, convers
           const deliveries = [];
           try {
             const append = receipt => deliveries.push({ id: receipt.delivery_id, state: receipt.state });
-            append(await send(id, hash([scope, id]), item.answer));
+            if (item.answer) append(await send(id, hash([scope, id]), item.answer));
             for (const link of item.links ?? []) {
               try { append(await send(id, hash([scope, id, link.url]), link)); } catch (error) {
                 if (!permanentDeliveryErrors.includes(error.message)) throw error;
                 if (error.message !== 'origin_denied') deliveries.push({ state: 'failed' });
+                else if (item.workbenchLink) append(await send(id, hash([scope,id,'workbench-origin']),
+                  t('这个工作台的网址还没加入微信桥允许的来源，请在电脑端检查网关设置。',
+                    'The workspace address is not yet approved in Weixin Bridge. Check the gateway settings.')));
               }
             }
             saveDeliveries(id, deliveries);
