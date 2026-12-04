@@ -616,7 +616,11 @@ test('欢迎询问称呼，按微信绑定保存并在重启后继续转发', as
   const welcomed = start('welcome-already-accepted');
   welcomed.noteBindingWelcome('accepted');
   await deliver(welcomed, 'welcome-already-accepted', 'already-welcomed', '你好');
-  assert.equal(sent.find(item => item.reply_to === 'already-welcomed').content.text, '小桥收到，稍后回复。');
+  assert.match(sent.find(item => item.reply_to === 'already-welcomed').content.text, /我该怎么称呼你/u);
+  const continued = start('welcome-already-accepted');
+  continued.noteBindingWelcome('accepted');
+  await deliver(continued, 'welcome-already-accepted', 'another-message', '继续聊');
+  assert.equal(sent.find(item => item.reply_to === 'another-message').content.text, '小桥收到，稍后回复。');
   await deliver(welcomed, 'welcome-already-accepted', 'set-welcomed-name', '叫我木木');
   await deliver(welcomed, 'welcome-already-accepted', 'continue-after-welcome', '继续聊');
   assert.deepEqual(prompted.at(-1), ['welcome-already-accepted', '继续聊', '木木']);
@@ -693,6 +697,42 @@ test('向宿主委托线路列表和选择时，微信桥保留原来的会话�
   assert.deepEqual(prompts,[['contact-a','线路','小林'],['contact-a','我选2','小林']]);
   assert.ok(receipts.every(x=>x.conversation_id==='origin'));
   assert.ok(receipts.some(x=>x.reply_to==='choose'&&x.content.text.includes('宿主已处理')));
+});
+
+
+test('同一微信可在 Codex 和 CodeFlowMu 间切换，任务编号由宿主处理', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'wxbr-shared-host-routes-'));
+  const store = openStore(join(folder, 'adapter.sqlite'));
+  t.after(async () => { store.close(); await rm(folder, { recursive: true, force: true }); });
+  const targets = [
+    { kind: 'codex-queue', name: 'Codex', command: process.execPath, workspace: folder, sessionId: 'desktop' },
+    { kind: 'http-session-events', name: 'CodeFlowMu', sessionId: 'contact-a',
+      endpoint: 'http://127.0.0.1:18766/api/connect/weixin/contact/' + 'a'.repeat(32) + '/chat',
+      tokenEnv: 'WX_CONVERSATION_HTTP_TEST', hostManagesSessions: true }
+  ];
+  const prompts = [], controls = [], sent = [];
+  const bridge = createConversationBridge({
+    store, account: 'training', conversation: 'origin', targets, initialTarget: 'Codex',
+    async ask(route, text) { prompts.push([route.sessionId, text]); return route.name + ' reply'; },
+    async openHostLine(route, _id, text) { controls.push([route.sessionId, text]); return '宿主已处理'; },
+    async channel(_tool, delivery) { sent.push(delivery); return { state: 'accepted' }; }
+  });
+  for (const [id, text] of [
+    ['global', '线路'], ['to-cfm', '我选2'], ['cfm', 'CFM ping'],
+    ['expire-global', '/sessions'], ['tasks', '任务列表'], ['task-choice', '我选2'],
+    ['global-from-cfm', '/sessions'], ['to-codex', 'I choose 1'], ['codex', 'Codex ping'],
+    ['named-to-cfm', '/switch CodeFlowMu'], ['named-to-codex', '/switch Codex'], ['codex-again', 'Codex again']
+  ]) {
+    bridge.receive({ event_id: id, account_id: 'training', conversation_id: 'origin',
+      can_reply: true, content: { type: 'text', text } });
+    await bridge.tick(); await bridge.idle(); await bridge.tick();
+  }
+  assert.deepEqual(prompts, [['contact-a', 'CFM ping'], ['desktop', 'Codex ping'], ['desktop', 'Codex again']]);
+  assert.deepEqual(controls, [['contact-a', '任务列表'], ['contact-a', '我选2']]);
+  assert.ok(sent.every(row => row.conversation_id === 'origin'));
+  assert.match(sent.find(row => row.reply_to === 'global-from-cfm')?.content.text, /1\. Codex[\s\S]+2\. CodeFlowMu/u);
+  assert.match(sent.findLast(row => row.reply_to === 'cfm')?.content.text, /CodeFlowMu reply/u);
+  assert.match(sent.findLast(row => row.reply_to === 'codex')?.content.text, /Codex reply/u);
 });
 
 

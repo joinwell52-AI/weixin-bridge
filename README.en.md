@@ -18,7 +18,7 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.1.2](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.2/weixin-bridge-mcp-0.1.2.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.2).
+- **Offline package** — [Download 0.1.3](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.3/weixin-bridge-mcp-0.1.3.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.3).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -31,6 +31,8 @@
 
 Weixin Bridge (WXBR) is a general-purpose MCP for local QR pairing, messages, attachments, and delivery receipts. Install the `weixin-bridge-mcp` package from npm.
 
+One ClawBot can connect to authorized Codex and CodeFlowMu chats. Send `/sessions`, then reply with `I choose` and the route number. In CodeFlowMu, send `任务列表` to see your authorized tasks. Replies to messages sent before a switch keep their original route label and return to the same ClawBot.
+
 Send `/workbench` in WeChat to open your conversation list and personal files together. The workbench supports batch uploads, renaming, and downloads. Folders shared by an administrator are read-only. [Workspace preview](examples/workbench.html)
 
 <details>
@@ -42,13 +44,15 @@ Send `/workbench` in WeChat to open your conversation list and personal files to
 
 ## Install on Windows
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.2), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.3), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+
+To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
 ```powershell
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.2'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.3'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

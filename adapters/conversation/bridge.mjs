@@ -60,6 +60,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
   const botRemarkTip = t('想给我换个备注名，可以点这条微信会话右上角的设置，再点「…」里的「备注名」。',
     'To change my display name, open this chat’s settings in WeChat and edit my remark name.');
   const byName = new Map(targets.map(target => [target.name, target]));
+  const sharesHostRoutes = targets.length > 1 && targets.some(target => target.hostManagesSessions === true);
   const forms = new Map(Object.entries(formShortcuts));
   const scope = conversationScope(account, conversation);
   const get = (category, id) => store.get(scope, category, id);
@@ -122,10 +123,22 @@ export function createConversationBridge({ store, channel, ask, account, convers
     const names = [...byName.keys()];
     const choices = names.map((name, index) => (index + 1) + '. ' + name).join('\n');
     put('context', 'session_choices', { names, expiresAt: Date.now() + sessionChoiceWindow });
+    const taskHint = sharesHostRoutes
+      ? t('\n进入 CodeFlowMu 后，发「任务列表」查看已授权任务。', '\nIn CodeFlowMu, send “任务列表” to list authorized tasks.')
+      : '';
     put('message', id, { state: 'reply', answer: t(
       '当前对话：' + current() + '\n' + choices + '\n回复「我选」加序号，或发「切到 对话名」。',
       'Current chat: ' + current() + '\n' + choices + '\nReply “I choose” followed by the number, or send “/switch chat name”.'
-    ) });
+    ) + taskHint });
+  }
+
+  function selectSession(id, selection) {
+    if (!byName.has(selection)) {
+      showSessions(id);
+      return;
+    }
+    put('context', 'active', { name: selection });
+    put('message', id, { state: 'reply', answer: t('已切到「' + selection + '」。', 'Switched to “' + selection + '”.') });
   }
   const signature = (name, model) => conversationLabel(byName.get(name) ?? { name }, { assistantName, showHost, language, model });
   const greetingText = assistantName ? t('你好，我是' + assistantName + '。', 'Hi, I’m ' + assistantName + '.')
@@ -175,7 +188,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
       const greeting = welcomeEvent === id && welcomeMessage;
       let message = greeting || (item.attachments?.length ? attachmentArrival : arrival);
       let showRemarkTip = Boolean(greeting && askPreferredName);
-      if (bindingWelcomeState !== 'accepted' && askPreferredName && !get('context', 'preferred_name')) {
+      // An iLink acceptance is not proof the phone displayed the unsolicited welcome.
+      if (askPreferredName && !get('context', 'preferred_name')) {
         let promptEvent = get('context', 'name_prompt_event');
         if (!promptEvent) {
           promptEvent = id;
@@ -348,6 +362,22 @@ export function createConversationBridge({ store, channel, ask, account, convers
           return;
         }
         const hostManagesSessions = byName.get(current())?.hostManagesSessions === true;
+        const named = !attachments.length && (/^切到\s*(.+)$/u.exec(text) ?? /^\/switch\s+(.+)$/iu.exec(text))?.[1];
+        const numbered = !attachments.length && !forms.has(text) && choices?.expiresAt > Date.now() &&
+          (/^我选\s*([1-9]\d?)$/u.exec(text) ?? /^i choose\s+([1-9]\d?)$/iu.exec(text))?.[1];
+        const listsSessions = !attachments.length && sessionsCommand.test(text) &&
+          (!forms.has(text) || text === '会话列表' || /^\/sessions$/iu.test(text));
+        if (sharesHostRoutes && hostManagesSessions) {
+          // The bridge owns the outer list. Once a task list is requested this snapshot has already been cleared.
+          if (listsSessions) {
+            showSessions(id);
+            return;
+          }
+          if (byName.has(named) || numbered) {
+            selectSession(id, byName.has(named) ? named : choices.names[Number(numbered) - 1]);
+            return;
+          }
+        }
         if (!attachments.length && recordQuickAction(id, text, current())) return;
         if (archiveCommand.test(text)) {
           const source = get('context', 'last_attachment_event');
@@ -370,21 +400,12 @@ export function createConversationBridge({ store, channel, ask, account, convers
             'Got it. I’ll call you ' + suppliedName + '.') });
           return;
         }
-        if (!hostManagesSessions && !attachments.length && sessionsCommand.test(text) && (!forms.has(text) || text === '会话列表' || /^\/sessions$/iu.test(text))) {
+        if (!hostManagesSessions && listsSessions) {
           showSessions(id);
           return;
         }
-        const named = !hostManagesSessions && !attachments.length && (/^切到\s*(.+)$/u.exec(text) ?? /^\/switch\s+(.+)$/iu.exec(text))?.[1];
-        const numbered = !hostManagesSessions && !attachments.length && !forms.has(text) && choices?.expiresAt > Date.now() &&
-          (/^我选\s*([1-9]\d?)$/u.exec(text) ?? /^i choose\s+([1-9]\d?)$/iu.exec(text))?.[1];
-        if (named || numbered) {
-          const selection = named || choices.names[Number(numbered) - 1];
-          if (!byName.has(selection)) {
-            showSessions(id);
-            return;
-          }
-          put('context', 'active', { name: selection });
-          put('message', id, { state: 'reply', answer: t('已切到「' + selection + '」。', 'Switched to “' + selection + '”.') });
+        if (!hostManagesSessions && (named || numbered)) {
+          selectSession(id, named || choices.names[Number(numbered) - 1]);
           return;
         }
         const form = !attachments.length && forms.get(text);
