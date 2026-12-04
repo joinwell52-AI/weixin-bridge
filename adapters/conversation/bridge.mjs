@@ -10,7 +10,8 @@ const codexQueueNoticeDelay = 5000;
 const sessionChoiceWindow = 5 * 60_000;
 const archiveCommand = /^(?:(?:(?:把)?(?:刚才的|这个|这份)?(?:文件|附件|图片))?(?:保存|存)到我的文件(?:夹)?|save to my files|\/save-file)[。！.!]?$/iu;
 const workbenchCommand = /^(?:(?:打开)?(?:微信桥|我的)?工作台(?:呢|在哪(?:里)?)?|\/workbench|open workspace)[？?。！.!]?$/iu;
-const cfmWorkbenchCommand = /^(?:打开\s*)?(?:(?:CFM|CodeFlowMu)\s*)?工作台(?:呢|在哪(?:里)?)?[？?。！.!]?$/iu;
+const cfmWorkbenchCommand = /^(?:(?:打开\s*)?(?:(?:CFM|CodeFlowMu|我的)\s*)?工作台(?:呢|在哪(?:里)?)?|\/workbench|open workspace)[？?。！.!]?$/iu;
+const cfmLineCommand = /^(?:(?:查看|切换)?(?:我的)?线路(?:列表|呢|在哪(?:里)?)?|(?:我的)?对话列表|会话列表|任务列表|\/sessions|普通聊天|(?:我选|选择|选|切到)\s*[1-9]\d*)[？?。！.!]?$/iu;
 const welcomeCommand = /^(?:发(?:一下|一次)?\s*)?欢迎语(?:呢)?[？?。！.!]?$/u;
 const myFilesCommand = /^(?:(?:打开)?我的文件|\/files|my files)[。！.!]?$/iu;
 const helpCommand = /^(?:帮助|使用说明|微信桥(?:帮助|(?:使用)?说明)|\/help)[。！.!]?$/iu;
@@ -46,7 +47,7 @@ function mobileReply(output) {
 
 export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget,
   assistantName, welcomeMessage, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
-  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench }) {
+  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine }) {
   const t = (chinese, english) => localize(language, chinese, english);
   const interrupted = t('上一轮中途断开。请先在电脑上核对原会话，再决定是否重发。',
     'The previous turn was interrupted. Check the original chat on your computer before resending.');
@@ -76,6 +77,10 @@ export function createConversationBridge({ store, channel, ask, account, convers
       return true;
     }
     const target = byName.get(name);
+    if(openHostLine&&target?.kind==='http-session-events'&&target.hostManagesSessions&&cfmLineCommand.test(text.normalize('NFKC'))){
+      put('message',id,{state:'host_line',name,targetKey:targetKey(target),text});
+      return true;
+    }
     if (openHostWorkbench && cfmWorkbenchCommand.test(text) && target?.kind === 'http-session-events' &&
         /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/api\/connect\/weixin\/(?:ordinary|task|contact\/[a-f0-9]{32}\/chat)\/?$/iu.test(target.endpoint)) {
       put('message',id,{state:'host_workbench',name,targetKey:targetKey(target)});
@@ -88,14 +93,18 @@ export function createConversationBridge({ store, channel, ask, account, convers
     return false;
   }
 
-  async function sendHostWorkbench(id,item) {
+  async function sendHostAction(id,item) {
     try {
       const target = byName.get(item.name);
       if (!target || targetKey(target)!==item.targetKey) throw new Error('workbench_target_changed');
-      const {text,links} = mobileReply(await openHostWorkbench(target,hash([scope,id,'workbench'])));
-      put('message',id,{state:'reply',answer:links.length ? '' : text,links,workbenchLink:true});
+      const requestId=hash([scope,id,item.state==='host_line'?'line':'workbench']);
+      const output=item.state==='host_line' ? await openHostLine(target,requestId,item.text) : await openHostWorkbench(target,requestId);
+      const {text,links} = mobileReply(output);
+      put('message',id,{state:'reply',answer:links.length ? '' : text,links,workbenchLink:item.state==='host_workbench'});
     } catch {
-      put('message',id,{state:'reply',answer:t('小桥暂时打不开 CodeFlowMu 工作台。请检查这条线路是否仍连接。','I couldn’t open the CodeFlowMu workspace. Check whether this route is still connected.')});
+      put('message',id,{state:'reply',answer:item.state==='host_line'
+        ?t('线路暂时无法查询或切换，请稍后重试。','The route list or selection is unavailable. Try again shortly.')
+        :t('小桥暂时打不开 CodeFlowMu 工作台。请检查这条线路是否仍连接。','I couldn’t open the CodeFlowMu workspace. Check whether this route is still connected.')});
     }
   }
 
@@ -416,8 +425,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
           item = get('message', id);
         }
         if (jobs.has(id)) continue;
-        if (item.state === 'host_workbench' || item.state === 'archive' || item.state === 'workbench' || item.state === 'my_files') {
-          const completion = item.state === 'host_workbench' ? sendHostWorkbench(id,item) : item.state === 'archive' ? archive(id, item.source) : sendPersonalLink(id, item.state === 'workbench');
+        if (item.state === 'host_line' || item.state === 'host_workbench' || item.state === 'archive' || item.state === 'workbench' || item.state === 'my_files') {
+          const completion = ['host_line','host_workbench'].includes(item.state) ? sendHostAction(id,item) : item.state === 'archive' ? archive(id, item.source) : sendPersonalLink(id, item.state === 'workbench');
           const job = { completion: completion.finally(() => jobs.delete(id)) };
           jobs.set(id, job);
           job.completion.catch(() => {});

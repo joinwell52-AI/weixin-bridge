@@ -128,7 +128,15 @@ export async function checkHttpSession(target, env) {
   return { session_state: status };
 }
 
-export async function openCfmWorkbench(target, requestId, env = process.env) {
+export function openCfmWorkbench(target, requestId, env = process.env) {
+  return cfmQuickAction(target,{action:'workbench',request_id:requestId},env);
+}
+
+export function openCfmLine(target, requestId, command, env = process.env) {
+  return cfmQuickAction(target,{action:'line',request_id:requestId,command},env);
+}
+
+async function cfmQuickAction(target,data,env) {
   const endpoint = URL.parse(target?.endpoint ?? '');
   if (target?.kind !== 'http-session-events' || !endpoint ||
       !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname) ||
@@ -136,7 +144,7 @@ export async function openCfmWorkbench(target, requestId, env = process.env) {
     throw new Error('workbench_unavailable');
   }
   const {request, sessionPath} = httpSessionClient(target, env, 8000);
-  const result = await request(sessionPath + '/quick-action', {data:{action:'workbench',request_id:requestId}});
+  const result = await request(sessionPath + '/quick-action', {data});
   if (typeof result?.text !== 'string' || !result.text.trim()) throw new Error('host_invalid_response');
   return result.text;
 }

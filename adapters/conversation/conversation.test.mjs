@@ -694,3 +694,36 @@ test('向宿主委托线路列表和选择时，微信桥保留原来的会话�
   assert.ok(receipts.every(x=>x.conversation_id==='origin'));
   assert.ok(receipts.some(x=>x.reply_to==='choose'&&x.content.text.includes('宿主已处理')));
 });
+
+
+test('CodeFlowMu 联系人直接获取线路和我的工作台，等待中的 PM 收不到命令', async t => {
+  const folder=await mkdtemp(join(tmpdir(),'wxbr-contact-quick-'));
+  const store=openStore(join(folder,'adapter.sqlite'));
+  t.after(async()=>{store.close();await rm(folder,{recursive:true,force:true});});
+  const target={kind:'http-session-events',name:'普通聊天',endpoint:'http://127.0.0.1:18766/api/connect/weixin/contact/'+
+    'a'.repeat(32)+'/chat',sessionId:'contact-a',tokenEnv:'WX_CONVERSATION_HTTP_TEST',hostManagesSessions:true};
+  const asked=[],sent=[],controls=[];
+  let finish;
+  const pending=new Promise(resolve=>{finish=resolve;});
+  const bridge=createConversationBridge({store,account:'training',conversation:'origin',targets:[target],initialTarget:target.name,
+    async ask(route,text){asked.push(text);return pending;},
+    async channel(_tool,content){sent.push(content);return {state:'accepted'};},
+    async openHostWorkbench(){return '[打开 CodeFlowMu 工作台](https://gateway.test/board)';},
+    async openHostLine(route,id,command){
+      assert.equal(route.sessionId,'contact-a');assert.match(id,/^[a-f0-9]{64}$/);
+      controls.push(command);
+      return command==='我选2'?'已切到任务 16':'1. 普通聊天\n2. 任务 16';
+    },
+  });
+  const receive=(event_id,text)=>bridge.receive({event_id,account_id:'training',conversation_id:'origin',can_reply:true,content:{type:'text',text}});
+  try{
+    receive('busy','前面的任务问题');await bridge.tick();
+    receive('lines','线路呢？');receive('choose','我选2');receive('workbench','我的工作台');await bridge.tick();
+    await new Promise(resolve=>setImmediate(resolve));await bridge.tick();
+    assert.deepEqual(asked,['前面的任务问题']);
+    assert.deepEqual(controls,['线路呢？','我选2']);
+    assert.ok(sent.some(x=>x.reply_to==='lines'&&x.content.text.includes('任务 16')));
+    assert.ok(sent.some(x=>x.reply_to==='choose'&&x.content.text==='已切到任务 16'));
+    assert.ok(sent.some(x=>x.reply_to==='workbench'&&x.content.type==='link'&&x.conversation_id==='origin'));
+  }finally{finish('前面的任务结束');await bridge.idle();}
+});

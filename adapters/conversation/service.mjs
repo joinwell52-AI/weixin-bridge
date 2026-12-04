@@ -13,7 +13,7 @@ import { openStore } from '../store.mjs';
 import { createConversationBridge } from './bridge.mjs';
 import { conversationState, validConversationName as validName, validConversationTarget } from './config.mjs';
 import { askHost } from './provider.mjs';
-import { openCfmWorkbench } from './http-session.mjs';
+import { openCfmWorkbench, openCfmLine } from './http-session.mjs';
 import { callFormApi } from './forms-client.mjs';
 
 let language = defaultLanguage;
@@ -140,7 +140,7 @@ async function main() {
   try {
     try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new Error('data_directory_in_use'); }
     store = openStore(stateFile);
-    bridge = createConversationBridge({ ...config, store, channel, ask: askHost, language, openHostWorkbench: openCfmWorkbench, ...formsActions() });
+    bridge = createConversationBridge({ ...config, store, channel, ask: askHost, language, openHostWorkbench: openCfmWorkbench, openHostLine: openCfmLine, ...formsActions() });
     console.log(t('微信桥通用对话适配器已启动。', 'The Weixin Bridge conversation adapter is running.'));
     let previousError;
     while (!stop.signal.aborted) {
