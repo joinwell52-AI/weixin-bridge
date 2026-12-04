@@ -717,11 +717,11 @@ test('CodeFlowMu 联系人直接获取线路和我的工作台，等待中的 PM
   });
   const receive=(event_id,text)=>bridge.receive({event_id,account_id:'training',conversation_id:'origin',can_reply:true,content:{type:'text',text}});
   try{
-    receive('busy','前面的任务问题');await bridge.tick();
-    receive('lines','线路呢？');receive('choose','我选2');receive('workbench','我的工作台');await bridge.tick();
+    receive('busy','南京到机场的路线');await bridge.tick();
+    receive('lines','路线');receive('choose','我选2');receive('workbench','我的工作台');await bridge.tick();
     await new Promise(resolve=>setImmediate(resolve));await bridge.tick();
-    assert.deepEqual(asked,['前面的任务问题']);
-    assert.deepEqual(controls,['线路呢？','我选2']);
+    assert.deepEqual(asked,['南京到机场的路线']);
+    assert.deepEqual(controls,['路线','我选2']);
     assert.ok(sent.some(x=>x.reply_to==='lines'&&x.content.text.includes('任务 16')));
     assert.ok(sent.some(x=>x.reply_to==='choose'&&x.content.text==='已切到任务 16'));
     assert.ok(sent.some(x=>x.reply_to==='workbench'&&x.content.type==='link'&&x.conversation_id==='origin'));
