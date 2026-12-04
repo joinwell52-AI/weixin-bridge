@@ -57,6 +57,7 @@ async function runAccount(channel, id, storage, grants, signal) {
   if (accountSignal.aborted) return;
   try {
     await wire.notifyStart(accountSignal);
+    if (!accountSignal.aborted) channel.setStatus(id, 'online');
   } catch (error) {
     if (error instanceof SessionExpired) {
       expire();

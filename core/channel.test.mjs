@@ -436,6 +436,51 @@ test('管理入口预检配置并从实际运行服务查询授权范围', { tim
   }
 });
 
+test('通道收到微信上线确认后无需等第一条消息即可报告在线', {timeout:15000}, async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'wxbr-idle-first-poll-'));
+  const {FileStorage}=await import(pathToFileURL(createRequire(join(root,'package.json')).resolve('@wechatbot/wechatbot')));
+  const storage=new FileStorage(join(directory,'accounts','account-training'));
+  await mkdir(directory,{recursive:true});
+  const channel=openChannel(join(directory,'channel.sqlite'));
+  try{channel.bind('training','mock-bot','mock-user');}
+  finally{channel.close();}
+  await storage.set('credentials',{accountId:'mock-bot',userId:'mock-user',token:'mock-token',baseUrl:'https://ilinkai.weixin.qq.com'});
+  const fixture=join(directory,'mock.mjs');
+  await writeFile(fixture,`
+    import { setTimeout } from 'node:timers/promises';
+    const local=globalThis.fetch;
+    globalThis.fetch=async(url,options)=>{
+      const target=new URL(url);
+      if(target.hostname!=='ilinkai.weixin.qq.com')return local(url,options);
+      if(target.pathname.endsWith('/getupdates'))await setTimeout(35000,undefined,{signal:options.signal});
+      return Response.json({ret:0});
+    };
+  `);
+  const listener=createServer();
+  listener.listen(0,'127.0.0.1');await once(listener,'listening');
+  const port=listener.address().port;
+  await new Promise(done=>listener.close(done));
+  const file=join(directory,'channel.json');
+  await writeFile(file,JSON.stringify({hosts:[{id:'fixture',tokenEnv:'WX_MCP_TOKEN',accounts:['training'],origins:[]}]}));
+  const worker=spawn(process.execPath,['--import',pathToFileURL(fixture).href,join(root,'core/service.mjs'),'serve'],{
+    env:{...process.env,WX_MCP_CONFIG:file,WX_MCP_DATA_DIR:directory,WX_MCP_PORT:String(port),WX_MCP_TOKEN:training.secret},
+    windowsHide:true,
+  });
+  const stopped=once(worker,'close');
+  try{
+    await Promise.race([once(worker.stdout,'data'),stopped.then(()=>{throw Error('Channel worker exited during startup');})]);
+    const call=createChannelClient({port,secret:training.secret});
+    let status;
+    for(let i=0;i<15;i++){
+      status=(await call('weixin_channel_status',{})).accounts[0].state;
+      if(status==='online')break;
+      await new Promise(done=>setTimeout(done,100));
+    }
+    assert.equal(status,'online');
+    assert.deepEqual((await call('weixin_read_events',{account_id:'training'})).events,[]);
+  }finally{worker.kill();await stopped;await rm(directory,{recursive:true,force:true});}
+});
+
 test('图片和文件通过实际 MCP 下载及入队，重启后按首次快照投递', { timeout: 15000 }, async t => {
   const { fetchMedia } = await load('core/media.mjs');
   const directory = await mkdtemp(join(tmpdir(), 'wx-media-'));
