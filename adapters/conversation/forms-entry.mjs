@@ -15,11 +15,11 @@ import { createChannelClient } from '../../core/http.mjs';
 import { openStore } from '../store.mjs';
 import { mediaRoot } from '../../core/media.mjs';
 import { createPageClient } from '../codeflowmu/page-client.mjs';
-import { createFormApi, createFormPublisher, listFormTools, resolveFormRelay } from './forms.mjs';
+import { createFormApi, createFormPublisher, resolveFormRelay } from './forms.mjs';
 import { fileUserKey } from './file-folder-grants.mjs';
-import { createRelayProbe, keepOfficialRelay, relayUnavailableText, validOfficialRelayTunnel } from './relay.mjs';
+import { createRelayProbe, keepOfficialRelay, validOfficialRelayTunnel } from './relay.mjs';
 import { resolveFileLimits } from './my-files.mjs';
-import { callFormApi } from './forms-client.mjs';
+import { createFormsToolCaller, formatToolResult, listFormTools } from './forms-mcp.mjs';
 import { readConversationProfile, validConversationTarget } from './config.mjs';
 import packageInfo from '../../package.json' with { type: 'json' };
 
@@ -166,23 +166,11 @@ async function serve(config, secret) {
 async function stdio(config, secret) {
   const server = new Server({ name: 'weixin-forms', version: packageInfo.version }, { capabilities: { tools: {} } });
   const tools = listFormTools(language);
-  const [formTool, formResultTool, fileLinkTool, myFilesTool, saveMyFileTool, workbenchTool] = tools;
-  const routes = new Map([[formTool.name, '/v1/forms'], [formResultTool.name, '/v1/forms/result'],
-    [fileLinkTool.name, '/v1/files/share'], [myFilesTool.name, '/v1/files/open'], [saveMyFileTool.name, '/v1/files/save'],
-    [workbenchTool.name, '/v1/workbench/open']]);
+  const callForm = createFormsToolCaller({ apiPort: config.apiPort, secret, language });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    let result = { code: 'unknown_tool' }, isError = true;
-    const path = routes.get(params.name);
-    if (path) {
-      try {
-        ({ data: result, isError } = await callFormApi(config.apiPort, secret, path, params.arguments ?? {}));
-        if (result.code === 'relay_unavailable') result.message = relayUnavailableText(language);
-      } catch {
-        result = { code: 'form_service_unavailable' };
-      }
-    }
-    return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, isError };
+    const { result, isError } = await callForm(params.name, params.arguments ?? {});
+    return formatToolResult(result, isError);
   });
   await server.connect(new StdioServerTransport());
 }

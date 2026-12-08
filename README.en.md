@@ -18,7 +18,7 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.1.3](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.3/weixin-bridge-mcp-0.1.3.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.3).
+- **Offline package** — [Download 0.1.4](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.4/weixin-bridge-mcp-0.1.4.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.4).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -44,7 +44,7 @@ Send `/workbench` in WeChat to open your conversation list and personal files to
 
 ## Install on Windows
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.3), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.4), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -52,7 +52,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.3'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.4'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
@@ -85,15 +85,28 @@ The setting covers scan screens, default bridge messages, MCP tool descriptions,
 
 ## Connect an application
 
+For a local development build, `weixin-bridge-service connect <account-alias>` binds the account and starts the service in one operation. Set the channel configuration and data directory first. To connect a desktop chat, also set `WX_CONVERSATION_CONFIG` and `WX_MCP_TOKEN`, and register the desired host and its existing chat. You can omit `conversation` for a new account. Open the displayed scan page and confirm in WeChat. The page displays service readiness and the welcome receipt while the configured channel and conversation remain running.
+
+For an existing account, the same command starts the service with the saved authorization. If authorization expires, stop the service for that data directory and run `connect <account-alias> --repair`. Confirm using the same WeChat account to keep the local conversation, registered routes and preferred name. Check the original WeChat chat to verify that the welcome message appeared.
+
 Register `weixin-bridge-mcp` as a stdio MCP server using the channel’s `WX_MCP_PORT` and a scoped `WX_MCP_TOKEN`. For a desktop chat, copy the conversation example, set `WX_CONVERSATION_CONFIG`, and run `weixin-bridge-conversation`. Register the intended workspace and an existing chat or session ID. The `codex-queue` target continues an existing Codex chat. Use an ACP target for another host that supports session resumption. [Channel grant and conversation examples](examples/)
 
 CodeFlowMu uses a separate adapter for one authorized root task chat per binding. Register `codeflowmu-weixin-mcp` in CodeFlowMu with the adapter port and a dedicated `CFM_WEIXIN_CAPABILITY`. Point `hostUrl` at the private CodeFlowMu business endpoint. CodeFlowMu controls AI access, task creation, approvals, and business receipts. The adapter replies with a task number after receiving the corresponding receipt. [Adapter example](examples/bridge.config.json) · [CodeFlowMu setup in Chinese](docs/codeflowmu-host.md)
 
 ## Connect Instant Page
 
-Use `npm install --ignore-scripts instant-page-mcp@0.4.2` in the same installation directory. Set `instantPageRoot` in the form publisher configuration to the installed package’s absolute path. Give each binding its channel environment file, and set `WX_FORM_CONFIG` and a separate `WX_FORM_CAPABILITY`. Run `weixin-bridge-forms serve` for the publisher and register `weixin-bridge-forms` without arguments for stdio.
+Use `npm install --ignore-scripts instant-page-mcp@0.8.0` in the same installation directory. Set `instantPageRoot` in the form publisher configuration to the installed package’s absolute path. Give each binding its channel environment file, and set `WX_FORM_CONFIG` and a separate `WX_FORM_CAPABILITY`. Run `weixin-bridge-forms serve` for the publisher and register `weixin-bridge-forms` without arguments for stdio.
 
-Configure a phone-accessible HTTPS origin and authorize it for the publisher’s channel grant. Use relay mode `0` for the free relay and `1` for your own HTTPS relay. Route only `/open/…`, `/p/…` and `/w/…` to the public publisher port. Keep the publisher API on loopback. [Form configuration](examples/forms.config.json) · [HTTPS relay setup in Chinese](docs/mobile-pages.md)
+**Regular WeChat chat works without a public relay.** Opening local forms, image previews, and file downloads from a phone requires an HTTPS origin. The bridge computer stores the form records and images.
+
+| Mode | Setup after installation |
+| --- | --- |
+| **Temporary public relay (`0`)** | Install `cloudflared` and run `cloudflared tunnel --url http://127.0.0.1:18790`. Use your configured publisher `publicPort` if it differs from `18790`. Set `relayMode` to `0`, put the generated `https://…trycloudflare.com` origin in `relayOrigins.free` and the host grant’s `origins`, then start or restart the form publisher. Keep the tunnel running while people use the links. If a replacement tunnel gives you a new address, update the configuration and request new links. |
+| **Self-hosted relay (`1`)** | Configure your own HTTPS domain, Nginx or Caddy, and a reverse SSH tunnel. Set `relayMode` to `1` and put your origin in `relayOrigins.official`. `ai.chedian.cc` serves the project’s own deployment. |
+
+Keep the publisher API on loopback. [Form configuration](examples/forms.config.json) · [HTTPS relay setup in Chinese](docs/mobile-pages.md#使用自有服务器转发)
+
+When upgrading a self-hosted relay, update the bridge and its server routing rules together. The current rules forward authorized image previews and CSV exports. [Nginx example](examples/mobile-pages.nginx.conf) · [Caddy example](examples/mobile-pages.Caddyfile)
 
 ## Verification
 

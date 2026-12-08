@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const root = process.env.WX_TEST_PACKAGE_ROOT ? resolve(process.env.WX_TEST_PACKAGE_ROOT) :
   fileURLToPath(new URL('../', import.meta.url));
@@ -309,6 +310,97 @@ test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 H
   const translated = await fetch(english.url).then(response => response.text());
   assert.match(translated, /<html lang="en">/);
   assert.match(translated, /WeChat confirmation is unavailable/);
+});
+
+test('扫码确认后自动启用收发和对话，补授权沿用原会话', { timeout: 20000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-connect-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = join(directory, 'mock.mjs');
+  const trace = join(directory, 'sent.jsonl');
+  await writeFile(trace, '');
+  await writeFile(fixture, `
+    import { appendFileSync } from 'node:fs';
+    import { setTimeout } from 'node:timers/promises';
+    for (const stream of [process.stdin, process.stdout]) Object.defineProperty(stream, 'isTTY', { value: true });
+    const fetchLocal = globalThis.fetch;
+    globalThis.fetch = async (url, options) => {
+      const target = new URL(url);
+      if (target.hostname !== 'ilinkai.weixin.qq.com') return fetchLocal(url, options);
+      const path = target.pathname;
+      if (path.endsWith('/get_bot_qrcode')) return Response.json({ qrcode: 'ticket', qrcode_img_content: 'test-qr' });
+      if (path.endsWith('/get_qrcode_status')) return Response.json({ status: 'confirmed', bot_token: 'test',
+        ilink_bot_id: process.env.WX_TEST_BOT, ilink_user_id: process.env.WX_TEST_PEER, baseurl: 'https://ilinkai.weixin.qq.com' });
+      if (path.endsWith('/getupdates')) {
+        await setTimeout(70, undefined, { signal: options.signal });
+        return Response.json({ ret: 0, get_updates_buf: 'next', msgs: JSON.parse(options.body).get_updates_buf ? [] : [{
+          message_type: 1, from_user_id: 'person', message_id: '123', context_token: 'original',
+          item_list: [{ type: 1, text_item: { text: '对话列表' } }]
+        }] });
+      }
+      if (path.endsWith('/sendmessage')) appendFileSync(${JSON.stringify(trace)}, JSON.stringify(JSON.parse(options.body).msg) + '\\n');
+      return Response.json({ ret: 0, message_id: '1234' });
+    };
+  `);
+  const listener = createServer();
+  listener.listen(0, '127.0.0.1');
+  await once(listener, 'listening');
+  const { port } = listener.address();
+  await new Promise(done => listener.close(done));
+  const channelFile = join(directory, 'channel.json'), conversationFile = join(directory, 'conversation.json');
+  await writeFile(channelFile, JSON.stringify({
+    hosts: [{ id: 'fixture', tokenEnv: 'WX_MCP_TOKEN', accounts: ['training'], origins: [] }]
+  }));
+  const profile = { account: 'training', initialTarget: '已登记对话', targets: [
+    { name: '已登记对话', kind: 'codex-queue', sessionId: 'desktop-chat', command: process.execPath, workspace: directory }
+  ] };
+  await writeFile(conversationFile, JSON.stringify(profile));
+  const env = { ...process.env, WX_MCP_CONFIG: channelFile, WX_MCP_DATA_DIR: directory,
+    WX_MCP_PORT: String(port), WX_MCP_TOKEN: training.secret, WX_CONVERSATION_CONFIG: conversationFile,
+    WX_CONVERSATION_DATA_DIR: join(directory, 'conversation'), WX_CONVERSATION_FORMS_ENV: '',
+    WX_FORM_CONFIG: '', WX_BRIDGE_LANGUAGE_FILE: join(directory, 'language.json') };
+  const channel = createChannelClient({ port, secret: training.secret });
+  const childArgs = ['--import', pathToFileURL(fixture).href, join(root, 'core/service.mjs'), 'connect', 'training'];
+  const sent = async () => (await readFile(trace, 'utf8')).split('\n').filter(Boolean).map(JSON.parse);
+  async function verifyConnection(bot, repair) {
+    const child = spawn(process.execPath, [...childArgs, ...(repair ? ['--repair'] : [])], {
+      env: { ...env, WX_TEST_BOT: bot, WX_TEST_PEER: 'person' }, windowsHide: true
+    });
+    const closed = once(child, 'close');
+    let output = '', errors = '';
+    child.stdout.setEncoding('utf8').on('data', part => { output += part; });
+    child.stderr.setEncoding('utf8').on('data', part => { errors += part; });
+    try {
+      const deadline = Date.now() + 6000;
+      const expected = repair ? 2 : 1;
+      while (Date.now() < deadline && child.exitCode === null) {
+        const url = output.match(/http:\/\/127\.0\.0\.1:\d+\/scan\/[a-f0-9-]+/u)?.[0];
+        const state = url && await fetch(url + '/state').then(reply => reply.json()).catch(() => undefined);
+        const out = await sent();
+        if (state?.status === 'connected_welcome_accepted' && out.filter(item => item.context_token === 'original').length === expected) {
+          assert.equal(state.code, null);
+          assert.match(await fetch(url).then(reply => reply.text()), /微信已绑定，微信桥已上线/u);
+          assert.match(out.at(-1).item_list[0].text_item.text, /已登记对话/u);
+          assert.equal(out.filter(item => !item.context_token).length, expected);
+          const { accounts: [account] } = await channel('weixin_channel_status', {});
+          assert.equal(account.state, 'online');
+          return account.conversation_id;
+        }
+        await delay(75);
+      }
+      assert.fail('Scan did not finish with active messaging: ' + output + errors);
+    } finally {
+      child.kill();
+      await closed;
+    }
+  }
+  const conversation = await verifyConnection('original-bot', false);
+  await writeFile(conversationFile, JSON.stringify({ ...profile, conversation }));
+  const rejected = spawnSync(process.execPath, [...childArgs, '--repair'], { env: {
+    ...env, WX_TEST_BOT: 'wrong-bot', WX_TEST_PEER: 'another-person'
+  }, encoding: 'utf8', timeout: 6000 });
+  assert.equal(rejected.status, 1, rejected.stderr);
+  assert.match(rejected.stderr, /binding_account_mismatch/u);
+  assert.equal(await verifyConnection('replacement-bot', true), conversation);
 });
 
 test('扫码状态长轮询使用独立超时，其余 SDK 请求保留原超时', async t => {

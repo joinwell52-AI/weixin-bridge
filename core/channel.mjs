@@ -95,11 +95,13 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
     account,
     setStatus: (id, state) => status.set(id, state),
     bindingWelcomeState(id) { return bindingWelcomeState(active(id).epoch); },
-    bind(id, bot, peer, welcome) {
+    bind(id, bot, peer, welcome, { resume = false, epoch = randomUUID() } = {}) {
       if (!identifier(id) || !nonempty(bot, 512) || !nonempty(peer, 512)) fail('invalid_binding');
-      if (account(id)?.active) fail('already_bound');
+      const previous = account(id);
+      if (resume && (!previous?.active || previous.peer !== peer)) fail('binding_account_mismatch');
+      if (!resume && previous?.active) fail('already_bound');
       const content = welcome === undefined ? undefined : checkContent({ type: 'text', text: welcome }, {});
-      const epoch = randomUUID(), conversation = randomUUID();
+      const conversation = resume ? previous.conversation : randomUUID();
       db.exec('BEGIN IMMEDIATE');
       try {
         run(`INSERT INTO accounts VALUES (?,?,?,?,?,1,'')

@@ -1,13 +1,14 @@
 import { createServer } from 'node:http';
 
-const pageRoute = /^\/p\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/submit)?$/u;
-const workPackageRoute = /^\/w\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\/(form|records(?:\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})?)$/u;
+const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
+const pageRoute = new RegExp(`^/p/(${uuid})(?:/(submit|export[.]csv|attachments/${uuid}))?$`, 'u');
+const workPackageRoute = new RegExp(`^/w/(${uuid})/(form|records[.]csv|records(?:/${uuid}(?:/attachments/${uuid})?)?)$`, 'u');
 const privateHeaders = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
 
 function browserResource({ url = '', method }) {
   const page = pageRoute.exec(url);
-  if (page && method === (page[2] ? 'POST' : 'GET')) {
-    return { pageId: page[1], access: page[2] ? 'submit' : 'read' };
+  if (page && method === (page[2] === 'submit' ? 'POST' : 'GET')) {
+    return { pageId: page[1], access: page[2] === 'submit' ? 'submit' : 'read' };
   }
   const workPackage = workPackageRoute.exec(url);
   if (workPackage && (method === 'GET' || (method === 'POST' && workPackage[2] === 'form'))) {

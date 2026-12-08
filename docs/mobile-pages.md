@@ -35,21 +35,40 @@ Codex 用 `weixin_get_form_result` 检查是否保存。传生成表单时的 `e
 | `relayMode` | HTTPS 来源 | 用法 |
 | --- | --- | --- |
 | `0` | `relayOrigins.free` | 免费临时转发。启动 Cloudflare Quick Tunnel 后填入分配的 HTTPS 地址。 |
-| `1` | `relayOrigins.official` | WXBR 自有服务器转发。部署完成后可使用 `https://ai.chedian.cc`。 |
+| `1` | `relayOrigins.official` | 使用自己的服务器和 HTTPS 域名。`https://ai.chedian.cc` 是项目部署实例。 |
 
 地址只填 HTTPS 来源，例如 `https://ai.chedian.cc`，结尾不加斜杠。将要用的地址加入对应微信桥宿主的 `origins`，该清单有改动时重启微信桥通道服务。切换 `relayMode` 后重启表单发布服务。模式 1 配好 SSH 参数后，由微信桥发布服务连接和重连。旧配置只有 `publicOrigin` 时继续使用已部署的转发。切换作用于新表单，同一原消息重试仍复用原投递。切换前先办完仍需使用的旧链接。
 
-创建本机 `forms.env`，设置 `WX_FORM_CONFIG` 为配置绝对路径，`WX_FORM_CAPABILITY` 为至少 32 字符的随机凭据。然后在 Windows 启动并注册一次。
+创建本机 `forms.env`，设置 `WX_FORM_CONFIG` 为配置绝对路径，`WX_FORM_CAPABILITY` 为至少 32 字符的随机凭据。然后启动表单发布服务，并在现有的 `weixin-bridge-mcp` 配置中补充 `WX_CONVERSATION_FORMS_ENV` 指向 `forms.env` 的绝对路径（**只注册一次，表单按需启用**）：
 
 ```powershell
 $wxFormsEnv = 'E:\wx-install\forms.env'
 $wxFormsEntry = 'E:\wx-install\node_modules\weixin-bridge-mcp\adapters\conversation\forms-entry.mjs'
 node "--env-file=$wxFormsEnv" $wxFormsEntry serve
-# 在另一个 PowerShell 窗口运行下面一行
-codex mcp add weixin-forms -- node "--env-file=$wxFormsEnv" $wxFormsEntry
 ```
 
-注册后重新打开 Codex 并检查 `weixin-forms`。当前已运行的旧会话可能仍使用启动时载入的 MCP 定义。
+在 Codex 的 `config.toml` 中，于同一个 `weixin-bridge-mcp` 条目下添加 `WX_CONVERSATION_FORMS_ENV`（路径按实际部署替换）：
+
+```toml
+[mcp_servers.weixin-bridge-mcp]
+command = 'C:\path\to\node.exe'
+args = ['--env-file=C:\path\to\channel.env', 'E:\path\to\weixin-bridge-mcp\core\server.mjs']
+
+[mcp_servers.weixin-bridge-mcp.env]
+WX_CONVERSATION_FORMS_ENV = 'C:\path\to\forms.env'
+```
+
+配置后重新连接宿主或重开 Codex，即可在 `weixin-bridge-mcp` 下发现全部 12 个工具（原有 6 个微信通信工具 + 6 个表单与文件工具）。当前已运行的旧会话可能仍使用启动时载入的 MCP 定义。若 `WX_CONVERSATION_FORMS_ENV` 指向的文件缺失或配置无效，统一入口会在 `stderr` 输出诊断信息（不含凭据和文件内容）并继续提供 6 个基础通信工具；若表单发布服务暂时离线，工具列表保持不变，调用表单工具会返回 `form_service_unavailable`，待发布服务恢复后可直接重试。
+
+> **兼容用法**：旧独立入口 `weixin-forms`（`codex mcp add weixin-forms -- node "--env-file=$wxFormsEnv" $wxFormsEntry`）继续保留支持，供尚未合并配置的旧宿主使用；新部署建议直接使用统一入口 `weixin-bridge-mcp`。
+
+#### 从双入口迁移到单入口及回滚步骤
+
+1. **备份配置**：先备份宿主的 MCP 配置文件（例如 Codex 的 `config.toml`）以及当前服务启动脚本。
+2. **统一版本并重启发布服务**：将 `weixin-bridge-mcp` 升级到包含统一入口的同一版本，确认通道服务与 `forms-entry.mjs serve` 使用该版本启动，继续复用原 `channel.env`、`forms.env` 及数据目录。
+3. **切换并验证**：在 `weixin-bridge-mcp` 的 `env` 中补充 `WX_CONVERSATION_FORMS_ENV` 指向现有 `forms.env`。先**禁用**（暂不删除）旧 `weixin-forms` 条目，避免宿主同时发现两组同名表单工具；若宿主有按 MCP 名称绑定的工具授权或工作流，将 `weixin-forms` 下的授权迁至 `weixin-bridge-mcp`。
+4. **迁移验收**：重连宿主确认 `weixin-bridge-mcp` 列出 12 个工具，验证微信收发、新建/回读迁移前表单记录、文件分享、「我的文件」和工作台均可正常访问后，再移除旧 `weixin-forms` 条目。
+5. **回滚方式**：若需回退，恢复备份的宿主 MCP 配置并切回原启动版本即可，原有微信配对、SQLite、表单记录和个人文件均保持兼容。
 
 ### 指定表单保存目录
 
@@ -109,6 +128,8 @@ ssh -NT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=ye
 
 服务器仅流式转发。即页的表单和提交记录、微信桥发布的文件都留在 Windows。Windows 休眠、关机或 SSH 断开时，手机暂时无法访问这些页面和文件。固定服务器方案需用实际域名、证书和手机联调验收。
 
+已有自建转发的部署在升级微信桥时，也要用新版 Nginx 或 Caddy 示例更新路由。升级后用原授权链接验证图片预览和 CSV 导出。取消浏览器授权后，相同资源应返回 403。无需重新创建已保存的表单或重新上传图片。
+
 在微信桥专用的 Nginx 代理规则内关闭缓存、文件保存和磁盘缓冲。用 HTTP/1.1 向本机转发，避免分块上传触发请求缓冲。[Nginx 代理指令](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering)
 
 ```nginx
@@ -145,7 +166,7 @@ proxy_store off;
 | 方案 1 · 免费临时公网 | 用已试用的 Cloudflare Quick Tunnel，把本机页面网关接到临时 HTTPS 地址。 | 本机开发和手机联调。隧道停止后链接失效，重开会分配新地址。 |
 | 方案 2 · WXBR 自有服务器转发 | 复用 `ai.chedian.cc` 所在服务器的现有 Nginx，通过固定 HTTPS 入口和 SSH 隧道转发到 Windows。 | 需要长期使用的表单和文件。业务权限由页面网关校验，服务器承担转发流量。 |
 
-方案 2 由 WXBR 项目方运营。腾讯微信的 iLink 通道用于消息和附件传输，手机打开即页表单时使用上表的 HTTPS 入口。[腾讯 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)
+`ai.chedian.cc` 的部署由 WXBR 项目方运营，当前只转发到项目的发布服务。其他部署需要配置自己的 HTTPS 入口和 SSH 隧道。腾讯微信的 iLink 通道用于消息和附件传输，手机打开即页表单时使用所配置的 HTTPS 入口。[腾讯 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)
 
 ### 资料留在 Windows 时的评估
 

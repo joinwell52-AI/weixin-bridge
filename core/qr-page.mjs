@@ -14,10 +14,16 @@ const chineseLabels = {
   refreshing: '二维码已过期，正在获取新码…',
   bound: '微信绑定成功。启动微信桥后，发一条消息即可验证。',
   welcome_sending: '微信绑定成功，正在主动发送欢迎语…',
+  connecting: '微信已确认授权，正在启动收发服务…',
+  connecting_welcome: '微信桥已上线，正在主动发送欢迎语…',
+  connected_welcome_accepted: '微信已绑定，微信桥已上线。欢迎语已由微信平台受理，请在手机会话中查看。',
+  connected_welcome_unconfirmed: '微信已绑定，微信桥已上线。欢迎语的发送结果未确认。',
+  bound_connection_unavailable: '微信已确认授权，微信桥暂未上线。请在终端查看启动结果。',
   bound_welcome_accepted: '微信平台已受理欢迎语，请在手机会话中查看。',
   bound_welcome_unconfirmed: '微信绑定成功，欢迎语的发送结果未确认。',
   qr_expired: '二维码已过期，请重新启动扫码绑定。',
   qr_binding_exists: '微信提示已有绑定。请先核对现有连接，再决定是否更换。',
+  binding_account_mismatch: '请用原先绑定的微信扫码。现有绑定仍保留。',
   qr_network_unavailable: '暂时无法取得微信的确认回执，请检查网络后重新绑定。',
   qr_binding_failed: '微信暂未完成绑定，请查看终端结果。'
 };
@@ -30,10 +36,16 @@ const englishLabels = {
   refreshing: 'QR code expired. Getting a new code…',
   bound: 'WeChat is connected. Start Weixin Bridge and send a test message.',
   welcome_sending: 'WeChat is connected. Sending the welcome message…',
+  connecting: 'WeChat confirmed authorization. Starting Weixin Bridge…',
+  connecting_welcome: 'Weixin Bridge is online. Sending the welcome message…',
+  connected_welcome_accepted: 'WeChat is bound and Weixin Bridge is online. WeChat accepted the welcome message. Check the conversation on your phone.',
+  connected_welcome_unconfirmed: 'WeChat is bound and Weixin Bridge is online. Delivery of the welcome message is unconfirmed.',
+  bound_connection_unavailable: 'WeChat confirmed authorization. Weixin Bridge could not come online. Check the terminal for details.',
   bound_welcome_accepted: 'WeChat accepted the welcome message. Check the conversation on your phone.',
   bound_welcome_unconfirmed: 'WeChat is connected. Delivery of the welcome message is unconfirmed.',
   qr_expired: 'The QR code expired. Start a new connection attempt.',
   qr_binding_exists: 'WeChat reports an existing connection. Check that connection before replacing it.',
+  binding_account_mismatch: 'Scan using the previously connected WeChat account. The existing binding is preserved.',
   qr_network_unavailable: 'WeChat confirmation is unavailable. Check your network and try again.',
   qr_binding_failed: 'WeChat did not confirm the connection. Check the terminal for details.'
 };
@@ -85,7 +97,8 @@ function show(value) {
     }));
     painted = value.generation;
   }
-  if (!value.status.startsWith('bound') && !value.status.startsWith('qr_')) setTimeout(refresh, 750);
+  if (['pending', 'ready', 'scanned', 'verification', 'refreshing', 'welcome_sending', 'connecting', 'connecting_welcome']
+    .includes(value.status)) setTimeout(refresh, 750);
 }
 async function refresh() {
   try {

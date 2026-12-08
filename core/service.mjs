@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-import { FileStorage } from '@wechatbot/wechatbot';
+import { FileStorage, MemoryStorage } from '@wechatbot/wechatbot';
 import qr from 'qrcode-terminal';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
@@ -116,8 +117,10 @@ async function runAccount(channel, id, storage, grants, signal) {
 async function main() {
   language = readLanguage();
   const [mode = 'serve', id] = process.argv.slice(2);
+  const connect = mode === 'connect';
+  const repair = connect && process.argv.includes('--repair');
   if (mode === '--help') {
-    console.log('weixin-bridge-service [serve | check | status | bind <account_id> [--qr-page] | revoke <account_id>]');
+    console.log('weixin-bridge-service [serve | check | status | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
     return;
   }
   if (mode === 'status' && id === undefined) {
@@ -125,8 +128,18 @@ async function main() {
     console.log(JSON.stringify(await call('weixin_channel_status', {}), null, 2));
     return;
   }
-  let configuration;
-  if (['serve', 'check'].includes(mode) && id === undefined) {
+  let configuration, adapter, profile;
+  if (connect && validAlias(id)) {
+    configuration = loadServiceConfig();
+    if (![...configuration.grants.values()].some(grant => grant.accounts.includes(id))) throw new RequestError('account_not_granted');
+    if (process.env.WX_CONVERSATION_CONFIG) {
+      adapter = await import('../adapters/conversation/service.mjs');
+      profile = adapter.loadConversationConfig({ allowUnassigned: true });
+      if (profile.account !== id) throw new RequestError('binding_account_mismatch');
+      if (![...configuration.grants.values()].some(grant =>
+        grant.accounts.includes(id) && grant.secret === process.env.WX_MCP_TOKEN)) throw new RequestError('invalid_channel_connection');
+    }
+  } else if (['serve', 'check'].includes(mode) && id === undefined) {
     configuration = loadServiceConfig();
     if (mode === 'check') {
       const { port, grants } = configuration;
@@ -141,27 +154,51 @@ async function main() {
   const directory = resolve(process.env.WX_MCP_DATA_DIR || join(process.env.LOCALAPPDATA || homedir(), 'Weixin-Bridge'));
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = new DatabaseSync(join(directory, 'owner.sqlite'));
-  const storage = alias => new FileStorage(join(directory, 'accounts', 'account-' + alias.toLowerCase()));
+  const storagePath = alias => join(directory, 'accounts', 'account-' + alias.toLowerCase());
+  const storage = (alias, epoch = channel?.account(alias)?.epoch) => {
+    const base = storagePath(alias);
+    const revision = epoch && join(base, epoch);
+    return new FileStorage(revision && existsSync(join(revision, 'credentials.json')) ? revision : base);
+  };
   let channel, server, qrPage;
   const shutdown = new AbortController();
+  async function listen() {
+    const { port, grants } = configuration;
+    server = createChannelServer(channel, grants);
+    server.listen(port, '127.0.0.1');
+    try { await once(server, 'listening'); }
+    catch (error) {
+      if (error.code === 'EADDRINUSE') throw new RequestError('port_in_use');
+      throw error;
+    }
+    console.log(t('微信桥已监听本机端口 ', 'Weixin Bridge is listening on local port ') + port);
+  }
   try {
     try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new RequestError('data_directory_in_use'); }
     channel = openChannel(join(directory, 'channel.sqlite'));
     if (mode === 'revoke') {
+      const credentials = storage(id);
       channel.revoke(id);
-      await storage(id).clear();
+      await credentials.clear();
       console.log(t('已撤销本机绑定。', 'The local WeChat connection was revoked.'));
       return;
     }
-    if (mode === 'bind') {
-      if (channel.account(id)?.active) throw new RequestError('already_bound');
-      if (process.argv.includes('--qr-page')) {
+    const previous = id && channel.account(id);
+    if (profile?.conversation && (!previous?.active || profile.conversation !== previous.conversation)) {
+      throw new RequestError('conversation_not_bound');
+    }
+    if (repair && !previous?.active) throw new RequestError('not_bound');
+    if (connect) await listen();
+    if (mode === 'bind' || (connect && (!previous?.active || repair))) {
+      if (mode === 'bind' && previous?.active) throw new RequestError('already_bound');
+      if (!process.stdin.isTTY || !process.stdout.isTTY) throw new RequestError('interactive_terminal_required');
+      if (connect || process.argv.includes('--qr-page')) {
         qrPage = await openQrPage(language);
         console.log(t('请在电脑浏览器打开扫码页：', 'Open the scan page in your computer browser: ') + qrPage.url);
       }
       let credentials;
       try {
-        credentials = await createBindingBot(storage(id)).login({ force: true, callbacks: {
+        credentials = await createBindingBot(connect ? new MemoryStorage() : new FileStorage(storagePath(id))).login({ force: true, callbacks: {
           onQrUrl: url => {
             if (qrPage) qrPage.setCode(url);
             else qr.generate(url, { small: true });
@@ -176,37 +213,45 @@ async function main() {
             return pin();
           }
         } });
-        channel.bind(id, credentials.accountId, credentials.userId, bindingWelcome());
+        if (connect) {
+          if (repair && previous.peer !== credentials.userId) throw new RequestError('binding_account_mismatch');
+          const epoch = randomUUID();
+          const nextStorage = new FileStorage(join(storagePath(id), epoch));
+          const previousStorage = repair ? storage(id) : undefined;
+          await nextStorage.set('credentials', credentials);
+          try { channel.bind(id, credentials.accountId, credentials.userId, bindingWelcome(), { resume: repair, epoch }); }
+          catch (error) { await nextStorage.clear().catch(() => {}); throw error; }
+          // The current epoch selects the credential revision after the binding commits.
+          await previousStorage?.delete('credentials').catch(() => {});
+        } else {
+          channel.bind(id, credentials.accountId, credentials.userId, bindingWelcome());
+        }
       } catch (error) {
         const failure = bindingFailure(error);
         qrPage?.setStatus(failure.message);
         if (qrPage) await delay(1500);
         throw failure;
       }
-      qrPage?.setStatus('welcome_sending');
-      console.log(t('已绑定本机账号别名 ' + id + '，正在主动发送欢迎语。',
-        'Connected local account ' + id + '. Sending the welcome message.'));
-      let confirmed = false;
-      try {
-        await channel.drain(id, createILinkTransport(credentials), new Map(), shutdown.signal);
-        confirmed = channel.bindingWelcomeState(id) === 'accepted';
-      } catch { /* The binding remains valid if the welcome cannot be sent. */ }
-      qrPage?.setStatus(confirmed ? 'bound_welcome_accepted' : 'bound_welcome_unconfirmed');
-      console.log(confirmed
-        ? t('微信平台已受理欢迎语，请在手机会话中查看。', 'WeChat accepted the welcome message. Check the conversation on your phone.')
-        : t('绑定已成功，欢迎语的发送结果未确认。', 'WeChat is connected. Delivery of the welcome message is unconfirmed.'));
-      if (qrPage) await delay(1500);
-      return;
+      if (!connect) {
+        qrPage?.setStatus('welcome_sending');
+        console.log(t('已绑定本机账号别名 ' + id + '，正在主动发送欢迎语。',
+          'Connected local account ' + id + '. Sending the welcome message.'));
+        let confirmed = false;
+        try {
+          await channel.drain(id, createILinkTransport(credentials), new Map(), shutdown.signal);
+          confirmed = channel.bindingWelcomeState(id) === 'accepted';
+        } catch { /* The binding remains valid if the welcome cannot be sent. */ }
+        qrPage?.setStatus(confirmed ? 'bound_welcome_accepted' : 'bound_welcome_unconfirmed');
+        console.log(confirmed
+          ? t('微信平台已受理欢迎语，请在手机会话中查看。', 'WeChat accepted the welcome message. Check the conversation on your phone.')
+          : t('绑定已成功，欢迎语的发送结果未确认。', 'WeChat is connected. Delivery of the welcome message is unconfirmed.'));
+        if (qrPage) await delay(1500);
+        return;
+      }
+      qrPage.setStatus('connecting');
     }
-    const { port, grants } = configuration;
-    server = createChannelServer(channel, grants);
-    server.listen(port, '127.0.0.1');
-    try { await once(server, 'listening'); }
-    catch (error) {
-      if (error.code === 'EADDRINUSE') throw new RequestError('port_in_use');
-      throw error;
-    }
-    console.log(t('微信桥已监听本机端口 ', 'Weixin Bridge is listening on local port ') + port);
+    if (!server) await listen();
+    const { grants } = configuration;
     const stopped = new Promise(resolve => {
       function stop() { shutdown.abort(); resolve(); }
       process.once('SIGINT', stop);
@@ -215,6 +260,35 @@ async function main() {
     const accounts = new Set([...grants.values()].flatMap(host => host.accounts));
     const jobs = [...accounts].map(alias => runAccount(channel, alias, storage(alias), grants, shutdown.signal)
       .catch(() => { channel.setStatus(alias, 'degraded'); console.error(t('通道初始化失败：', 'Could not initialize channel: ') + alias); }));
+    let adapterReady = !adapter, adapterFailed = false;
+    if (adapter) {
+      jobs.push(adapter.runConversationService({ config: { ...profile, conversation: channel.account(id).conversation },
+        signal: shutdown.signal, onReady: () => { adapterReady = true; } }).catch(() => {
+        adapterFailed = true;
+        console.error(t('对话适配器启动失败。', 'The conversation adapter could not start.'));
+      }));
+    }
+    if (connect && qrPage) {
+      const grant = [...grants.values()].find(value => value.accounts.includes(id));
+      jobs.push((async () => {
+        while (!shutdown.signal.aborted) {
+          const account = channel.invoke(grant, 'weixin_channel_status', {}).accounts.find(value => value.account_id === id);
+          if (adapterFailed || account.state === 'expired') {
+            qrPage.setStatus('bound_connection_unavailable');
+            return;
+          }
+          if (adapterReady && account.state === 'online') {
+            const welcome = account.welcome_state;
+            if (welcome !== 'queued' && welcome !== 'sending') {
+              qrPage.setStatus(welcome === 'accepted' ? 'connected_welcome_accepted' : 'connected_welcome_unconfirmed');
+              return;
+            }
+            qrPage.setStatus('connecting_welcome');
+          }
+          await delay(250, undefined, { signal: shutdown.signal }).catch(() => {});
+        }
+      })());
+    }
     await stopped;
     await Promise.all(jobs);
   } finally {

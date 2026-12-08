@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { parseEnv } from 'node:util';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,15 +14,16 @@ import { conversationState, validConversationName as validName, validConversatio
 import { askHost } from './provider.mjs';
 import { openCfmWorkbench, openCfmLine } from './http-session.mjs';
 import { callFormApi } from './forms-client.mjs';
+import { readFormsConnection, readFormsConnectionFromSettings } from './forms-mcp.mjs';
 
 let language = defaultLanguage;
 const t = (chinese, english) => localize(language, chinese, english);
 
-function loadConfig() {
+export function loadConversationConfig({ allowUnassigned = false } = {}) {
   const config = JSON.parse(readFileSync(process.env.WX_CONVERSATION_CONFIG, 'utf8').replace(/^\uFEFF/, ''));
   const { account, conversation, targets, initialTarget, assistantName, welcomeMessage,
     askPreferredName = false, showHost = false, showModel = false, formShortcuts = {} } = config;
-  if (!validAlias(account) || !validAlias(conversation) || !Array.isArray(targets) ||
+  if (!validAlias(account) || (!validAlias(conversation) && !(allowUnassigned && conversation === undefined)) || !Array.isArray(targets) ||
       targets.length === 0 || targets.length > 30 || !validName(initialTarget)) {
     throw new Error('invalid_conversation_config');
   }
@@ -60,14 +60,16 @@ function loadConfig() {
 
 function formsActions() {
   const envFile = process.env.WX_CONVERSATION_FORMS_ENV;
-  const settings = envFile ? parseEnv(readFileSync(envFile, 'utf8').replace(/^\uFEFF/, '')) : process.env;
-  const { WX_FORM_CONFIG, WX_FORM_CAPABILITY } = settings;
-  if (!WX_FORM_CONFIG && !WX_FORM_CAPABILITY) return {};
-  if (!WX_FORM_CONFIG || !validSecret(WX_FORM_CAPABILITY)) throw new Error('invalid_forms_connection');
-  const { apiPort } = JSON.parse(readFileSync(WX_FORM_CONFIG, 'utf8').replace(/^\uFEFF/, ''));
-  if (!validPort(apiPort)) throw new Error('invalid_forms_connection');
+  let connection;
+  try {
+    connection = envFile ? readFormsConnection(envFile) : readFormsConnectionFromSettings(process.env);
+  } catch {
+    throw new Error('invalid_forms_connection');
+  }
+  if (!connection) return {};
+  const { apiPort, secret } = connection;
   const action = path => async args => {
-    const { data, isError } = await callFormApi(apiPort, WX_FORM_CAPABILITY, path, args);
+    const { data, isError } = await callFormApi(apiPort, secret, path, args);
     if (isError) throw new Error(data?.code ?? 'form_service_unavailable');
     return data;
   };
@@ -76,14 +78,9 @@ function formsActions() {
   };
 }
 
-async function main() {
+export async function runConversationService({ config, signal, onReady, statusOnly = false } = {}) {
   language = readLanguage();
-  if (process.argv.includes('--help')) {
-    console.log('weixin-bridge-conversation [--status]\n' + t('设置 WX_CONVERSATION_CONFIG、WX_MCP_PORT 和 WX_MCP_TOKEN 后运行。',
-      'Set WX_CONVERSATION_CONFIG, WX_MCP_PORT and WX_MCP_TOKEN before starting.'));
-    return;
-  }
-  const config = loadConfig();
+  config ??= loadConversationConfig();
   const { WX_MCP_PORT, WX_MCP_TOKEN } = process.env;
   if (!validPort(WX_MCP_PORT) || !validSecret(WX_MCP_TOKEN)) throw new Error('invalid_channel_connection');
   const { scope, directory, stateFile } = conversationState(config);
@@ -108,7 +105,7 @@ async function main() {
     if (result.isError) throw new Error(result.structuredContent?.code ?? 'channel_unavailable');
     return result.structuredContent;
   }
-  if (process.argv.includes('--status')) {
+  if (statusOnly) {
     try {
       const { accounts } = await channel('weixin_channel_status', {});
       const account = accounts.find(value => value.account_id === config.account);
@@ -133,6 +130,7 @@ async function main() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = new DatabaseSync(join(directory, 'owner.sqlite'));
   const stop = new AbortController();
+  const stopped = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
   const abort = () => stop.abort();
   process.once('SIGINT', abort);
   process.once('SIGTERM', abort);
@@ -143,11 +141,12 @@ async function main() {
     bridge = createConversationBridge({ ...config, store, channel, ask: askHost, language, openHostWorkbench: openCfmWorkbench, openHostLine: openCfmLine, ...formsActions() });
     console.log(t('微信桥通用对话适配器已启动。', 'The Weixin Bridge conversation adapter is running.'));
     let previousError;
-    while (!stop.signal.aborted) {
+    while (!stopped.aborted) {
       try {
         const { accounts } = await channel('weixin_channel_status', {});
         const account = accounts.find(value => value.account_id === config.account);
         if (account?.conversation_id === config.conversation) {
+          if (account.state === 'online') onReady?.();
           bridge.noteBindingWelcome(account.welcome_state);
           const { events, next_cursor } = await channel('weixin_read_events', { account_id: config.account });
           for (const event of events) bridge.receive(event);
@@ -164,7 +163,7 @@ async function main() {
           'The Weixin Bridge channel is unavailable. Retrying.'));
         previousError = 'channel_unavailable';
       }
-      await delay(750, undefined, { signal: stop.signal }).catch(() => {});
+      await delay(750, undefined, { signal: stopped }).catch(() => {});
     }
   } finally {
     process.off('SIGTERM', abort);
@@ -175,8 +174,20 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(t('微信桥通用对话适配器启动失败：', 'The Weixin Bridge conversation adapter could not start: ') +
-    (/^[a-z_]+$/.test(error.message) ? error.message : 'startup_failed'));
-  process.exitCode = 1;
-});
+async function main() {
+  if (process.argv.includes('--help')) {
+    language = readLanguage();
+    console.log('weixin-bridge-conversation [--status]\n' + t('设置 WX_CONVERSATION_CONFIG、WX_MCP_PORT 和 WX_MCP_TOKEN 后运行。',
+      'Set WX_CONVERSATION_CONFIG, WX_MCP_PORT and WX_MCP_TOKEN before starting.'));
+    return;
+  }
+  await runConversationService({ statusOnly: process.argv.includes('--status') });
+}
+
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(process.argv[1])) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(t('微信桥通用对话适配器启动失败：', 'The Weixin Bridge conversation adapter could not start: ') +
+      (/^[a-z_]+$/.test(error.message) ? error.message : 'startup_failed'));
+    process.exitCode = 1;
+  });
+}

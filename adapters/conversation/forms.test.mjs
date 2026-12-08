@@ -431,6 +431,17 @@ test('工作表发布按微信原事件投递，隔离另一账号并在绑定�
   const cookieA = firstEntry.headers['set-cookie'][0].split(';')[0];
   assert.equal((await get(firstEntry.headers.location, cookieA)).statusCode, 200);
   assert.equal((await get(secondEntry.headers.location, cookieA)).statusCode, 403);
+  const csvA = firstEntry.headers.location.replace(/\/form$/u, '/records.csv');
+  const csvB = secondEntry.headers.location.replace(/\/form$/u, '/records.csv');
+  assert.equal((await get(csvA, cookieA)).statusCode, 200);
+  assert.equal((await get(csvB, cookieA)).statusCode, 403);
+  assert.equal((await get(csvA)).statusCode, 403);
+  const attachment = '/records/10000000-0000-4000-8000-000000000003/attachments/10000000-0000-4000-8000-000000000004';
+  const imageA = firstEntry.headers.location.replace(/\/form$/u, attachment);
+  const imageB = secondEntry.headers.location.replace(/\/form$/u, attachment);
+  assert.equal((await get(imageA, cookieA)).statusCode, 200);
+  assert.equal((await get(imageB, cookieA)).statusCode, 403);
+  assert.equal((await get(imageA)).statusCode, 403);
   assert.equal((await get('/v1/forms', cookieA)).statusCode, 404);
 
   const pdfCode = 'a'.repeat(64);

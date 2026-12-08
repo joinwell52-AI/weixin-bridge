@@ -3,7 +3,7 @@
   "name": "io.github.joinwell52-AI/weixin-bridge",
   "title": "Weixin Bridge (WXBR)",
   "description": "Connect personal WeChat to Codex, Cursor, and other AI hosts through a local MCP.",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "repository": {
     "url": "https://github.com/joinwell52-AI/weixin-bridge",
     "source": "github"
@@ -13,7 +13,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "weixin-bridge-mcp",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         {
