@@ -18,7 +18,7 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [Windows 安装说明](#windows-安装) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.1.5 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.5/weixin-bridge-mcp-0.1.5.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.5)。
+- **离线安装包** — [下载 0.1.6 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.6/weixin-bridge-mcp-0.1.6.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.6)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -62,7 +62,11 @@
 
 ## Windows 安装
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.5) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+0.1.6 支持在 MCP 宿主内直接连接微信。登记 `weixin-bridge-mcp` 时，首次安装可省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`。在宿主里调用 `weixin_connect`，微信桥会打开本机扫码页。手机确认后，微信收发在后台运行。微信要求配对码时，直接在扫码页输入。已经绑定的账号会继续使用原配置，多开宿主窗口共享同一个后台通道。
+
+也可运行 `weixin-bridge-service setup` 创建默认本机配置并打开扫码页。微信桥会自动分配并保存端口，生成可导入宿主的 `mcp_config.json`。授权失效后，在宿主里重新调用 `weixin_connect`，或运行 `weixin-bridge-service setup --repair` 用同一个微信重新绑定。AI 会话接入和手机表单分别按下文配置。
+
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.6) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -70,7 +74,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.5'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.6'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
@@ -105,7 +109,7 @@ Set-Location (Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App')
 
 ## 通用宿主接入
 
-本地开发版可用 `weixin-bridge-service connect <账号别名>` 完成绑定与启动。先设置通道配置和数据目录。接入桌面对话时再设置 `WX_CONVERSATION_CONFIG` 和 `WX_MCP_TOKEN`，配置里登记要连接的宿主及已有对话，新账号可以省略 `conversation`。执行命令后打开显示的扫码页，在微信确认。扫码页会显示通道上线和欢迎语回执，收发以及已配置的对话同时开始运行。
+0.1.6 可用 `weixin-bridge-service connect <账号别名>` 完成绑定与启动。先设置通道配置和数据目录。接入桌面对话时再设置 `WX_CONVERSATION_CONFIG` 和 `WX_MCP_TOKEN`，配置里登记要连接的宿主及已有对话，新账号可以省略 `conversation`。执行命令后打开显示的扫码页，在微信确认。扫码页会显示通道上线和欢迎语回执，收发以及已配置的对话同时开始运行。
 
 已有绑定时，同一命令会沿用授权直接启动。授权过期时，停止该数据目录的旧服务，用 `connect <账号别名> --repair` 拉起扫码流程。用原微信确认后继续使用原会话、已登记线路及称呼。欢迎语是否在手机上显示，以原微信会话为准。
 

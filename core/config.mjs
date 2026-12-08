@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, unwatchFile, watchFile } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { RequestError } from './channel.mjs';
 import { mediaRoot } from './media.mjs';
 
@@ -53,4 +54,24 @@ export function loadServiceConfig(env = process.env) {
     secrets.add(secret);
   }
   return { port: Number(env.WX_MCP_PORT), grants };
+}
+
+export function watchServiceOrigins({ port, grants }, env = process.env) {
+  const file = env.WX_MCP_CONFIG;
+  function refresh() {
+    let next;
+    try { next = loadServiceConfig(env); }
+    catch { return; } // Retain the last valid configuration during an incomplete edit.
+    if (next.port !== port) return;
+    for (const grant of grants.values()) {
+      const replacement = next.grants.get(grant.id);
+      if (!replacement) continue;
+      if (isDeepStrictEqual({ ...grant, origins: null }, { ...replacement, origins: null })) {
+        grant.origins = replacement.origins;
+      }
+    }
+  }
+  watchFile(file, { interval: 500, persistent: false }, refresh);
+  refresh();
+  return () => unwatchFile(file, refresh);
 }

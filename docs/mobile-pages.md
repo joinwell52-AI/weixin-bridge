@@ -37,7 +37,7 @@ Codex 用 `weixin_get_form_result` 检查是否保存。传生成表单时的 `e
 | `0` | `relayOrigins.free` | 免费临时转发。启动 Cloudflare Quick Tunnel 后填入分配的 HTTPS 地址。 |
 | `1` | `relayOrigins.official` | 使用自己的服务器和 HTTPS 域名。`https://ai.chedian.cc` 是项目部署实例。 |
 
-地址只填 HTTPS 来源，例如 `https://ai.chedian.cc`，结尾不加斜杠。将要用的地址加入对应微信桥宿主的 `origins`，该清单有改动时重启微信桥通道服务。切换 `relayMode` 后重启表单发布服务。模式 1 配好 SSH 参数后，由微信桥发布服务连接和重连。旧配置只有 `publicOrigin` 时继续使用已部署的转发。切换作用于新表单，同一原消息重试仍复用原投递。切换前先办完仍需使用的旧链接。
+地址只填 HTTPS 来源，例如 `https://ai.chedian.cc`，结尾不加斜杠。将要用的地址加入对应微信桥宿主的 `origins`。从 0.1.6 起，通道服务可自动重新读取已获授权宿主的 HTTPS 来源清单，`0.1.5` 及更早版本需重启通道服务。切换 `relayMode` 后重启表单发布服务。模式 1 配好 SSH 参数后，由微信桥发布服务连接和重连。旧配置只有 `publicOrigin` 时继续使用已部署的转发。切换作用于新表单，同一原消息重试仍复用原投递。切换前先办完仍需使用的旧链接。
 
 创建本机 `forms.env`，设置 `WX_FORM_CONFIG` 为配置绝对路径，`WX_FORM_CAPABILITY` 为至少 32 字符的随机凭据。然后启动表单发布服务，并在现有的 `weixin-bridge-mcp` 配置中补充 `WX_CONVERSATION_FORMS_ENV` 指向 `forms.env` 的绝对路径（**只注册一次，表单按需启用**）：
 

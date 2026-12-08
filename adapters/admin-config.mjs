@@ -366,7 +366,7 @@ export function createAdminConfig(env = process.env) {
           host.origins.push(origin);
           writeConfig(channel.path, config);
         }
-        return activation(changed ? ['channel'] : [], { account, origin });
+        return activation([], { account, origin });
       });
     },
     setRelay({ mode, origin }) {

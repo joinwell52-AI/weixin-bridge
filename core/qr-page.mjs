@@ -11,6 +11,8 @@ const chineseLabels = {
   ready: '请用手机微信扫一扫，扫码后在手机确认。',
   scanned: '已扫码，等待你在手机微信上确认。',
   verification: '请在启动微信桥的终端输入手机显示的配对码。',
+  browser_verification: '请输入手机微信显示的配对码。',
+  verification_submitted: '配对码已提交，等待微信确认。',
   refreshing: '二维码已过期，正在获取新码…',
   bound: '微信绑定成功。启动微信桥后，发一条消息即可验证。',
   welcome_sending: '微信绑定成功，正在主动发送欢迎语…',
@@ -18,14 +20,14 @@ const chineseLabels = {
   connecting_welcome: '微信桥已上线，正在主动发送欢迎语…',
   connected_welcome_accepted: '微信已绑定，微信桥已上线。欢迎语已由微信平台受理，请在手机会话中查看。',
   connected_welcome_unconfirmed: '微信已绑定，微信桥已上线。欢迎语的发送结果未确认。',
-  bound_connection_unavailable: '微信已确认授权，微信桥暂未上线。请在终端查看启动结果。',
+  bound_connection_unavailable: '微信已确认授权，微信桥暂未上线。请返回宿主查看微信桥状态。',
   bound_welcome_accepted: '微信平台已受理欢迎语，请在手机会话中查看。',
   bound_welcome_unconfirmed: '微信绑定成功，欢迎语的发送结果未确认。',
   qr_expired: '二维码已过期，请重新启动扫码绑定。',
   qr_binding_exists: '微信提示已有绑定。请先核对现有连接，再决定是否更换。',
   binding_account_mismatch: '请用原先绑定的微信扫码。现有绑定仍保留。',
   qr_network_unavailable: '暂时无法取得微信的确认回执，请检查网络后重新绑定。',
-  qr_binding_failed: '微信暂未完成绑定，请查看终端结果。'
+  qr_binding_failed: '微信暂未完成绑定，请返回宿主重试。'
 };
 
 const englishLabels = {
@@ -33,6 +35,8 @@ const englishLabels = {
   ready: 'Scan this code in WeChat and confirm on your phone.',
   scanned: 'Code scanned. Confirm the connection in WeChat.',
   verification: 'Enter the pairing code from your phone in the terminal where you started Weixin Bridge.',
+  browser_verification: 'Enter the pairing code displayed in WeChat on your phone.',
+  verification_submitted: 'Pairing code submitted. Waiting for WeChat confirmation.',
   refreshing: 'QR code expired. Getting a new code…',
   bound: 'WeChat is connected. Start Weixin Bridge and send a test message.',
   welcome_sending: 'WeChat is connected. Sending the welcome message…',
@@ -40,14 +44,14 @@ const englishLabels = {
   connecting_welcome: 'Weixin Bridge is online. Sending the welcome message…',
   connected_welcome_accepted: 'WeChat is bound and Weixin Bridge is online. WeChat accepted the welcome message. Check the conversation on your phone.',
   connected_welcome_unconfirmed: 'WeChat is bound and Weixin Bridge is online. Delivery of the welcome message is unconfirmed.',
-  bound_connection_unavailable: 'WeChat confirmed authorization. Weixin Bridge could not come online. Check the terminal for details.',
+  bound_connection_unavailable: 'WeChat confirmed authorization. Check the Weixin Bridge status in your host.',
   bound_welcome_accepted: 'WeChat accepted the welcome message. Check the conversation on your phone.',
   bound_welcome_unconfirmed: 'WeChat is connected. Delivery of the welcome message is unconfirmed.',
   qr_expired: 'The QR code expired. Start a new connection attempt.',
   qr_binding_exists: 'WeChat reports an existing connection. Check that connection before replacing it.',
   binding_account_mismatch: 'Scan using the previously connected WeChat account. The existing binding is preserved.',
   qr_network_unavailable: 'WeChat confirmation is unavailable. Check your network and try again.',
-  qr_binding_failed: 'WeChat did not confirm the connection. Check the terminal for details.'
+  qr_binding_failed: 'WeChat did not confirm the connection. Return to your host to retry.'
 };
 
 function qrCells(value) {
@@ -61,7 +65,10 @@ function render(current, language) {
   const labels = localize(language, chineseLabels, englishLabels);
   const title = localize(language, '微信桥 · 手机扫码', 'Weixin Bridge · Scan with WeChat');
   const qrLabel = localize(language, '微信绑定二维码', 'WeChat connection QR code');
-  const closed = localize(language, '扫码页已关闭，可在终端查看绑定结果。', 'The scan page closed. Check the terminal for the connection result.');
+  const closed = localize(language, '扫码页已关闭。可在宿主里查看连接状态。', 'The scan page closed. Check the connection status in your host.');
+  const pinLabel = localize(language, '微信配对码', 'WeChat pairing code');
+  const confirmLabel = localize(language, '确认配对', 'Confirm pairing');
+  const pinError = localize(language, '配对码未提交，请检查后重试。', 'The code was not submitted. Check it and try again.');
   return `<!doctype html><html lang="${language}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
@@ -72,18 +79,45 @@ h1{font-size:26px;margin:0 0 8px}
 p{line-height:1.55;margin:10px 0}
 canvas{display:block;width:min(100%,410px);height:auto;margin:0 auto;image-rendering:pixelated}
 canvas[hidden]{display:none}
+form{margin-top:18px} label{display:block;margin-bottom:8px} input,button{font:inherit;padding:10px}
+input{width:8em;border:1px solid #9ab4a5;border-radius:6px} button{margin-left:8px;color:white;background:#176641;border:0;border-radius:6px}
 </style>
 <main><h1>${title}</h1>
 <p id="status" role="status">${labels[current.status]}</p>
 <canvas id="qr" role="img" aria-label="${qrLabel}" hidden></canvas>
+<form id="pair" hidden autocomplete="off">
+  <label for="pin">${pinLabel}</label>
+  <input id="pin" type="text" inputmode="numeric" pattern="[0-9]{1,12}" maxlength="12" required>
+  <button type="submit">${confirmLabel}</button>
+</form>
 </main>
 <script>
 const labels = ${JSON.stringify(labels)};
 const canvas = document.getElementById('qr');
 const status = document.getElementById('status');
+const form = document.getElementById('pair');
+const pin = document.getElementById('pin');
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = form.querySelector('button');
+  button.disabled = true;
+  try {
+    const reply = await fetch(location.pathname + '/verify', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: pin.value.trim() }) });
+    if (!reply.ok) throw new Error('verification_unavailable');
+    form.hidden = true;
+    status.textContent = labels.verification_submitted;
+  } catch {
+    status.textContent = ${JSON.stringify(pinError)};
+  } finally {
+    pin.value = '';
+    button.disabled = false;
+  }
+});
 let painted = -1;
 function show(value) {
   status.textContent = labels[value.status];
+  form.hidden = value.status !== 'browser_verification';
   canvas.hidden = !value.code;
   if (value.code && painted !== value.generation) {
     const side = (value.code.length + 8) * 10;
@@ -97,7 +131,7 @@ function show(value) {
     }));
     painted = value.generation;
   }
-  if (['pending', 'ready', 'scanned', 'verification', 'refreshing', 'welcome_sending', 'connecting', 'connecting_welcome']
+  if (['pending', 'ready', 'scanned', 'verification', 'browser_verification', 'verification_submitted', 'refreshing', 'welcome_sending', 'connecting', 'connecting_welcome']
     .includes(value.status)) setTimeout(refresh, 750);
 }
 async function refresh() {
@@ -107,6 +141,7 @@ async function refresh() {
     show(await reply.json());
   } catch {
     canvas.hidden = true;
+    form.hidden = true;
     status.textContent = ${JSON.stringify(closed)};
   }
 }
@@ -117,9 +152,39 @@ show(${JSON.stringify(current)});
 export async function openQrPage(language = defaultLanguage) {
   const path = '/scan/' + randomUUID();
   const statePath = path + '/state';
+  const verifyPath = path + '/verify';
   const privateHeaders = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
   let current = { status: 'pending', code: null, generation: 0 };
-  const server = createServer((req, res) => {
+  let verification;
+  const setStatus = status => {
+    const code = ['ready', 'scanned'].includes(status) ? current.code : null;
+    current = { ...current, status: Object.hasOwn(chineseLabels, status) ? status : 'qr_binding_failed', code };
+  };
+  async function acceptCode(req, res) {
+    if (req.headers.origin !== 'http://' + req.headers.host || req.headers['content-type'] !== 'application/json') {
+      return res.writeHead(403, privateHeaders).end();
+    }
+    const pending = verification;
+    if (!pending) return res.writeHead(409, privateHeaders).end();
+    try {
+      let body = '', bytes = 0;
+      for await (const chunk of req) {
+        bytes += chunk.length;
+        if (bytes > 64) return res.writeHead(413, privateHeaders).end();
+        body += chunk.toString();
+      }
+      const { code } = JSON.parse(body);
+      if (typeof code !== 'string' || !/^[0-9]{1,12}$/u.test(code)) return res.writeHead(400, privateHeaders).end();
+      if (pending !== verification) return res.writeHead(409, privateHeaders).end();
+      setStatus('verification_submitted');
+      pending.finish(code);
+      return res.writeHead(204, privateHeaders).end();
+    } catch { return res.writeHead(400, privateHeaders).end(); }
+  }
+  const server = createServer({ requestTimeout: 5000, headersTimeout: 5000 }, (req, res) => {
+    if (req.headers.host === '127.0.0.1:' + server.address().port && req.url === verifyPath && req.method === 'POST') {
+      return acceptCode(req, res);
+    }
     if (req.method !== 'GET' || (req.url !== path && req.url !== statePath) ||
         req.headers.host !== '127.0.0.1:' + server.address().port) {
       res.writeHead(404).end();
@@ -142,10 +207,22 @@ export async function openQrPage(language = defaultLanguage) {
     setCode(value) {
       current = { status: 'ready', code: qrCells(value), generation: current.generation + 1 };
     },
-    setStatus(status) {
-      const code = ['ready', 'scanned'].includes(status) ? current.code : null;
-      current = { ...current, status: Object.hasOwn(chineseLabels, status) ? status : 'qr_binding_failed', code };
+    setStatus,
+    requestCode() {
+      if (verification) return verification.promise;
+      setStatus('browser_verification');
+      const { promise, resolve } = Promise.withResolvers();
+      const timer = setTimeout(() => verification?.finish(''), 120_000);
+      verification = { promise, finish(code) {
+        clearTimeout(timer);
+        verification = undefined;
+        resolve(code);
+      } };
+      return promise;
     },
-    close: () => new Promise(done => server.close(done))
+    close() {
+      verification?.finish('');
+      return new Promise(done => server.close(done));
+    }
   };
 }

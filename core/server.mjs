@@ -5,7 +5,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { createChannelClient } from './http.mjs';
 import { RequestError } from './channel.mjs';
 import { listTools, validArguments } from './tools.mjs';
-import { readLanguage } from './language.mjs';
+import { localize, readLanguage } from './language.mjs';
+import { defaultAccount, readDefaultProfile, readSetupState } from './setup.mjs';
+import { hasDefaultBinding, launchDefaultSetup } from './setup-launcher.mjs';
 import {
   createFormsToolCaller,
   formatToolResult,
@@ -17,6 +19,13 @@ import packageInfo from '../package.json' with { type: 'json' };
 
 const language = readLanguage();
 const baseTools = listTools(language);
+const useDefaultProfile = !process.env.WX_MCP_PORT && !process.env.WX_MCP_TOKEN;
+const connectTool = {
+  name: 'weixin_connect',
+  description: localize(language, '连接微信。打开本机扫码页，手机确认后由后台启动微信收发。已有绑定会直接恢复。',
+    'Connect WeChat. Open the local QR page and start messaging in the background after phone confirmation. Reuse an existing binding.'),
+  inputSchema: { type: 'object', properties: { repair: { type: 'boolean' } }, additionalProperties: false }
+};
 let forms;
 const formsEnv = process.env.WX_CONVERSATION_FORMS_ENV;
 if (formsEnv !== undefined && formsEnv !== '') {
@@ -31,9 +40,25 @@ if (formsEnv !== undefined && formsEnv !== '') {
     console.error(`weixin-bridge-mcp: WX_CONVERSATION_FORMS_ENV disabled (${code})`);
   }
 }
-const tools = forms ? [...baseTools, ...forms.tools] : baseTools;
+const tools = [...(useDefaultProfile ? [connectTool] : []), ...baseTools, ...(forms?.tools ?? [])];
 const server = new Server({ name: 'weixin-bridge-mcp', version: packageInfo.version }, { capabilities: { tools: {} } });
 const call = createChannelClient({ port: process.env.WX_MCP_PORT, secret: process.env.WX_MCP_TOKEN });
+async function callDefault(name, args) {
+  const settings = readDefaultProfile();
+  if (!settings) {
+    if (name !== 'weixin_channel_status') throw new RequestError('connector_unavailable');
+    return { accounts: [{ account_id: defaultAccount, state: 'unbound' }],
+      link_format: 'text', receive_types: ['text'], send_types: ['text', 'link'] };
+  }
+  const invoke = createChannelClient({ port: settings.WX_MCP_PORT, secret: settings.WX_MCP_TOKEN });
+  try { return await invoke(name, args); }
+  catch (error) {
+    if (!(error instanceof RequestError) || error.message !== 'channel_unavailable' || !hasDefaultBinding(settings)) throw error;
+    if (readSetupState(settings.WX_MCP_DATA_DIR)?.state === 'expired') throw new RequestError('wechat_authorization_expired');
+    await launchDefaultSetup({ resumeOnly: true });
+    return invoke(name, args);
+  }
+}
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
 server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   const name = params.name;
@@ -44,8 +69,15 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   }
   let output, isError = false;
   try {
-    if (!validArguments(name, args)) throw new RequestError('invalid_arguments');
-    output = await call(name, args);
+    if (useDefaultProfile && name === connectTool.name) {
+      if (Object.keys(args).some(key => key !== 'repair') || (args.repair !== undefined && typeof args.repair !== 'boolean')) {
+        throw new RequestError('invalid_arguments');
+      }
+      output = await launchDefaultSetup({ repair: args.repair === true });
+    } else {
+      if (!validArguments(name, args)) throw new RequestError('invalid_arguments');
+      output = await (useDefaultProfile ? callDefault(name, args) : call(name, args));
+    }
   } catch (error) {
     isError = true;
     output = { code: error instanceof RequestError ? error.message : 'channel_unavailable' };

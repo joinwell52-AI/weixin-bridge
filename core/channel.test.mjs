@@ -10,6 +10,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
+import { parseEnv } from 'node:util';
 
 const root = process.env.WX_TEST_PACKAGE_ROOT ? resolve(process.env.WX_TEST_PACKAGE_ROOT) :
   fileURLToPath(new URL('../', import.meta.url));
@@ -312,7 +313,7 @@ test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 H
   assert.match(translated, /WeChat confirmation is unavailable/);
 });
 
-test('扫码确认后自动启用收发和对话，补授权沿用原会话', { timeout: 20000 }, async t => {
+test('扫码确认后自动启用收发和对话，补授权沿用原会话', { timeout: 25000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-connect-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const fixture = join(directory, 'mock.mjs');
@@ -401,6 +402,67 @@ test('扫码确认后自动启用收发和对话，补授权沿用原会话', { 
   assert.equal(rejected.status, 1, rejected.stderr);
   assert.match(rejected.stderr, /binding_account_mismatch/u);
   assert.equal(await verifyConnection('replacement-bot', true), conversation);
+
+  const freshDirectory = join(directory, 'fresh');
+  const freshEnv = { ...env, WX_TEST_BOT: 'fresh-bot', WX_TEST_PEER: 'person',
+    WX_MCP_CONFIG: '', WX_MCP_TOKEN: '', WX_MCP_PORT: '', WX_CONVERSATION_CONFIG: '', WX_MCP_DATA_DIR: freshDirectory };
+  const entry = childArgs.slice(0, -2);
+  const envPath = join(freshDirectory, 'channel.env');
+  async function verifySetup(firstRun) {
+    const child = spawn(process.execPath, [...entry, 'setup', '--no-open'], { env: freshEnv, windowsHide: true });
+    const stopped = once(child, 'close');
+    let output = '', errors = '';
+    child.stdout.setEncoding('utf8').on('data', data => { output += data; });
+    child.stderr.setEncoding('utf8').on('data', data => { errors += data; });
+    try {
+      for (let attempt = 0; attempt < 65 && child.exitCode === null; attempt++) {
+        const settings = await readFile(envPath, 'utf8').then(parseEnv).catch(() => undefined);
+        const local = settings && createChannelClient({ port: settings.WX_MCP_PORT, secret: settings.WX_MCP_TOKEN });
+        const channelStatus = await local?.('weixin_channel_status', {}).catch(() => undefined);
+        const account = channelStatus?.accounts[0];
+        if (account?.state === 'online' && account.welcome_state === 'accepted') {
+          assert.equal(output.includes('/scan/'), firstRun);
+          assert.equal(account.account_id, 'weixin');
+          const hostConfig = JSON.parse(await readFile(join(freshDirectory, 'mcp_config.json'), 'utf8'));
+          assert.ok(hostConfig.mcpServers['weixin-bridge-mcp'].args.includes('--env-file=' + envPath));
+          assert.ok(!JSON.stringify(hostConfig).includes(settings.WX_MCP_TOKEN));
+          if (firstRun) {
+            let event;
+            for (let retry = 0; retry < 15 && !event; retry++) {
+              const { events } = await local('weixin_read_events', { account_id: 'weixin' });
+              event = events[0];
+              if (!event) await delay(100);
+            }
+            assert.ok(event?.can_reply);
+            const link = { account_id: 'weixin', conversation_id: account.conversation_id,
+              reply_to: event.event_id, request_id: 'new-form-origin', content: { type: 'link', url: origin + '/form' } };
+            await assert.rejects(local('weixin_send_message', link), /origin_denied/u);
+            const saved = JSON.parse(await readFile(settings.WX_MCP_CONFIG, 'utf8'));
+            saved.hosts[0].origins.push(origin);
+            await writeFile(settings.WX_MCP_CONFIG, JSON.stringify(saved));
+            let queued;
+            for (let retry = 0; retry < 15 && !queued; retry++) {
+              try { queued = await local('weixin_send_message', link); }
+              catch (error) {
+                if (error.message !== 'origin_denied') throw error;
+                await delay(100);
+              }
+            }
+            assert.ok(queued?.delivery_id, 'The running channel should pick up a new authorized origin');
+          }
+          return { port: settings.WX_MCP_PORT, conversation: account.conversation_id };
+        }
+        await delay(80);
+      }
+      assert.fail('Default setup did not come online: ' + output + errors);
+    } finally {
+      child.kill();
+      await stopped;
+    }
+  }
+  const firstStart = await verifySetup(true);
+  assert.deepEqual(await verifySetup(false), firstStart);
+  assert.equal((await sent()).filter(item => item.item_list[0].text_item.text.includes('我是小桥')).length, 1);
 });
 
 test('扫码状态长轮询使用独立超时，其余 SDK 请求保留原超时', async t => {

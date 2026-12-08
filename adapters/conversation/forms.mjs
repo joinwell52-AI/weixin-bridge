@@ -82,10 +82,28 @@ export function resolveFormLinkTtl(seconds = 3600) {
 
 export function listFormTools(language) {
   const t = (chinese, english) => localize(language, chinese, english);
+  const scalarTypes = ['text', 'textarea', 'number', 'date', 'select'];
+  const fieldProperties = {
+    ref: { type: 'string', description: t('稳定的 ASCII 字段标识，例如 vehicle_model。', 'Stable ASCII identifier, e.g. vehicle_model.') },
+    label: { type: 'string' }, required: { type: 'boolean' },
+    min: { type: 'number' }, max: { type: 'number' }, integer: { type: 'boolean' },
+    max_length: { type: 'integer', minimum: 1 }, options: { type: 'array', items: { type: 'string' } }
+  };
+  const field = properties => ({ type: 'object', additionalProperties: false, required: ['ref', 'label', 'type'],
+    properties: { ...fieldProperties, ...properties } });
+  const tableColumns = { type: 'array', minItems: 1, maxItems: 20, items: field({
+    type: { enum: [...scalarTypes, 'image'] }, readonly: { type: 'boolean' }, highlight: { type: 'boolean' },
+    summary: { enum: ['sum', 'count'] }, accept: { enum: ['images', 'images_and_pdf'] },
+    multiple: { type: 'boolean' }, max_files: { type: 'integer', minimum: 1, maximum: 10 },
+    compute: { type: 'object', additionalProperties: false, required: ['op', 'refs'], properties: {
+      op: { enum: ['mul', 'add'] }, refs: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 },
+      precision: { type: 'integer', minimum: 0, maximum: 6 }
+    } }
+  }) };
   return [{
     name: 'weixin_create_form',
-    description: t('调用即页创建手机表单并发回原微信会话。识别结果需要修改确认时，传入 initial_values。新建登记册时省略它。',
-      'Use Instant Page to create a mobile form and send it to the original WXBR event. Use initial_values for an editable review form. Omit it for a new record list.'),
+    description: t('调用即页创建手机表单并发回原微信。自动计算金额时，用 table 字段，在数字列设置 compute（例如 mul：单价 × 数量），并用 summary: sum 做汇总。新建登记册时省略 initial_values。',
+      'Create an Instant Page form and send it to the original WeChat chat. For calculated totals, use a table field with a numeric compute column (for example, mul for price × quantity) and summary: sum. Omit initial_values for a new record list.'),
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['event', 'title', 'fields'],
       properties: {
@@ -98,15 +116,14 @@ export function listFormTools(language) {
         initial_values: { type: 'object', additionalProperties: { type: ['string', 'number'] },
           description: t('预填可修改的核对结果。与 initial_record 互斥。',
             'Prefill a review form for editing and confirmation. Mutually exclusive with initial_record.') },
-        fields: { type: 'array', minItems: 1, maxItems: 20, items: {
-          type: 'object', additionalProperties: false, required: ['ref', 'label', 'type'],
-          properties: {
-            ref: { type: 'string', description: t('稳定的 ASCII 字段标识，例如 vehicle_model。', 'Stable ASCII identifier, e.g. vehicle_model.') },
-            label: { type: 'string' }, type: { type: 'string', enum: ['text', 'textarea', 'number', 'date', 'select'] },
-            required: { type: 'boolean' }, min: { type: 'number' }, max: { type: 'number' },
-            max_length: { type: 'integer', minimum: 1 }, options: { type: 'array', items: { type: 'string' } }
-          }
-        } }
+        fields: { type: 'array', minItems: 1, maxItems: 20, items: { oneOf: [
+          field({ type: { enum: scalarTypes } }),
+          { ...field({ type: { const: 'table' }, columns: tableColumns,
+            initial_rows: { type: 'integer', minimum: 1, maximum: 50 },
+            min_rows: { type: 'integer', minimum: 0, maximum: 50 },
+            max_rows: { type: 'integer', minimum: 1, maximum: 100 },
+            row_numbers: { type: 'boolean' }, allow_add_remove: { type: 'boolean' } }), required: ['ref', 'label', 'type', 'columns'] }
+        ] } }
       }
     }
   }, {

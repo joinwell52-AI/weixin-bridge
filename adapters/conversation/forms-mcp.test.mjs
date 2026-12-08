@@ -148,6 +148,21 @@ test('统一入口启用表单扩展后列出 12 个工具、跟随语言配置�
   assert.equal(formCalls.length, 6);
   assert.ok(formCalls.every(call => call.auth === 'Bearer ' + formSecret));
 
+  const table = { ref: 'products', label: 'Products', type: 'table', columns: [
+    { ref: 'price', label: 'Price', type: 'number' },
+    { ref: 'quantity', label: 'Quantity', type: 'number', integer: true },
+    { ref: 'amount', label: 'Total', type: 'number', readonly: true, summary: 'sum',
+      compute: { op: 'mul', refs: ['price', 'quantity'], precision: 2 } }
+  ] };
+  const formSchema = tools.find(tool => tool.name === 'weixin_create_form').inputSchema;
+  const tableSchema = formSchema.properties.fields.items.oneOf.find(field => field.properties.type.const === 'table');
+  assert.ok(tableSchema.required.includes('columns'));
+  assert.deepEqual(tableSchema.properties.columns.items.properties.compute.properties.op.enum, ['mul', 'add']);
+  const calculated = await client.callTool({ name: 'weixin_create_form',
+    arguments: { event: '0123456789ab', title: 'Products', fields: [table] } });
+  assert.equal(calculated.isError, false);
+  assert.deepEqual(formCalls.at(-1).body.fields, [table]);
+
   const relayErr = await client.callTool({
     name: 'weixin_create_form',
     arguments: { event: '0123456789ab', title: 'relay-check', fields: [{ ref: 'a', label: 'A', type: 'text' }] }

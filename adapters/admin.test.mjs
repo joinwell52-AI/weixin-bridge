@@ -198,7 +198,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   await call('set_relay', { mode: 1, origin: official }, 'origin_not_authorized');
   assert.equal((await read(formsFile)).relayMode, undefined);
   await call('allow_origin', { account: 'beta', origin: official }, 'account_not_configured');
-  assert.deepEqual((await call('allow_origin', { account: 'alpha', origin: official })).restart_required, ['channel']);
+  assert.deepEqual((await call('allow_origin', { account: 'alpha', origin: official })).restart_required, []);
   assert.deepEqual((await read(channelsFile)).hosts.map(host => host.origins), [[free, official], [free]]);
   assert.deepEqual((await call('set_relay', { mode: 1, origin: official })).restart_required, ['forms']);
   assert.equal((await call('get_settings')).forms.public_origin, official);

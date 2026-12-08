@@ -1,0 +1,88 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { closeSync, existsSync, openSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { RequestError } from './channel.mjs';
+import { createChannelClient } from './http.mjs';
+import { configureDefaultProfile, defaultAccount, readSetupState } from './setup.mjs';
+
+const entry = fileURLToPath(new URL('./service.mjs', import.meta.url));
+const scanPattern = /^http:\/\/127\.0\.0\.1:\d{1,5}\/scan\/[a-f0-9-]{36}$/u;
+let starting;
+
+export function hasDefaultBinding(settings) {
+  const file = join(settings.WX_MCP_DATA_DIR, 'channel.sqlite');
+  if (!existsSync(file)) return false;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try { return db.prepare('SELECT active FROM accounts WHERE id=?').get(defaultAccount)?.active === 1; }
+  finally { db.close(); }
+}
+
+async function accountStatus(settings) {
+  try {
+    const call = createChannelClient({ port: settings.WX_MCP_PORT, secret: settings.WX_MCP_TOKEN });
+    const { accounts } = await call('weixin_channel_status', {});
+    return accounts.find(account => account.account_id === defaultAccount);
+  } catch (error) {
+    if (error instanceof RequestError && error.message === 'channel_unavailable') return undefined;
+    throw error;
+  }
+}
+
+export function launchDefaultSetup(options = {}) {
+  starting ??= launch(options).finally(() => { starting = undefined; });
+  return starting;
+}
+
+async function launch({ repair = false, resumeOnly = false, noOpen = false }) {
+  const { settings } = await configureDefaultProfile();
+  const dir = settings.WX_MCP_DATA_DIR;
+  const lock = new DatabaseSync(join(dir, 'setup-launch.sqlite'));
+  try {
+    lock.exec('PRAGMA busy_timeout=3500');
+    try { lock.exec('BEGIN EXCLUSIVE'); }
+    catch { throw new RequestError('setup_in_progress'); }
+    const account = await accountStatus(settings);
+    const state = readSetupState(dir);
+    const needsRepair = repair || state?.state === 'expired';
+    if (account?.state === 'online') return { state: 'online', account_id: defaultAccount };
+    if (account) {
+      if (account.state === 'unbound' && state?.state === 'pairing' && scanPattern.test(state.scan_url)) {
+        return { state: 'pairing', scan_url: state.scan_url };
+      }
+      return { state: account.state };
+    }
+    if (!hasDefaultBinding(settings)) {
+      if (repair) throw new RequestError('not_bound');
+      if (resumeOnly) throw new RequestError('connector_unavailable');
+    }
+    if (resumeOnly && needsRepair) throw new RequestError('wechat_authorization_expired');
+
+    const log = openSync(join(dir, 'service.log'), 'a', 0o600);
+    let child;
+    try {
+      child = spawn(process.execPath, [entry, 'setup', '--desktop-pairing',
+        ...(needsRepair ? ['--repair'] : []), ...(noOpen ? ['--no-open'] : [])], {
+        env: { ...process.env, ...settings }, detached: true, windowsHide: true, stdio: ['ignore', log, log]
+      });
+      await once(child, 'spawn');
+      child.unref();
+    } finally { closeSync(log); }
+
+    const until = Date.now() + 4000;
+    do {
+      const next = readSetupState(dir);
+      if (next?.pid === child.pid) {
+        if (next.state === 'pairing' && scanPattern.test(next.scan_url)) return { state: 'pairing', scan_url: next.scan_url };
+        if (next.state === 'starting' || next.state === 'online') return { state: next.state, account_id: defaultAccount };
+        throw new RequestError(next.state);
+      }
+      if (child.exitCode !== null) throw new RequestError('setup_start_failed');
+      await delay(75);
+    } while (Date.now() < until);
+    return { state: 'starting', account_id: defaultAccount };
+  } finally { lock.close(); }
+}

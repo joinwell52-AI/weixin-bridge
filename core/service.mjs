@@ -12,20 +12,21 @@ import { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openChannel, RequestError } from './channel.mjs';
 import { createChannelClient, createChannelServer } from './http.mjs';
-import { loadServiceConfig, validAlias } from './config.mjs';
+import { loadServiceConfig, validAlias, watchServiceOrigins } from './config.mjs';
 import { createILinkTransport, SessionExpired } from './ilink.mjs';
 import { openQrPage } from './qr-page.mjs';
 import { createBindingBot, bindingFailure } from './binding.mjs';
 import { defaultLanguage, localize, readLanguage } from './language.mjs';
+import { configureDefaultProfile, defaultAccount, showSetupQr, writeSetupState } from './setup.mjs';
 
 let language = defaultLanguage;
 const t = (chinese, english) => localize(language, chinese, english);
-const bindingWelcome = () => t([
-  '你好，我是微信桥 · WXBR。微信已经连上啦！',
+const bindingWelcome = (setup = false) => t([
+  setup ? '你好，我是小桥。微信已经连上啦！' : '你好，我是微信桥 · WXBR。微信已经连上啦！',
   '我该怎么称呼你？可以回复「叫我小林」。',
   '想给我换个备注名，可以点这条微信会话右上角的设置，再点「…」里的「备注名」。'
 ], [
-  'Hi, I’m Weixin Bridge (WXBR). Your WeChat is connected!',
+  setup ? 'Hi, I’m Xiaoqiao. Your WeChat is connected!' : 'Hi, I’m Weixin Bridge (WXBR). Your WeChat is connected!',
   'What should I call you? You can reply “Call me Alex”.',
   'To give me a different display name, open this chat’s settings in WeChat and edit my remark name.'
 ]).join('\n');
@@ -38,12 +39,13 @@ async function pin() {
   try { return (await reader.question('')).trim(); }
   finally { reader.close(); process.stdout.write('\n'); }
 }
-async function runAccount(channel, id, storage, grants, signal) {
+async function runAccount(channel, id, storage, grants, signal, onExpired) {
   const row = channel.account(id);
   if (!row?.active) return;
   const credentials = await storage.get('credentials');
   if (credentials?.accountId !== row.bot || credentials.userId !== row.peer) {
     channel.setStatus(id, 'expired');
+    onExpired?.();
     return;
   }
   const wire = createILinkTransport(credentials);
@@ -54,6 +56,7 @@ async function runAccount(channel, id, storage, grants, signal) {
     expired = true;
     channel.setStatus(id, 'expired');
     local.abort();
+    onExpired?.();
   }
   if (accountSignal.aborted) return;
   try {
@@ -116,12 +119,22 @@ async function runAccount(channel, id, storage, grants, signal) {
 }
 async function main() {
   language = readLanguage();
-  const [mode = 'serve', id] = process.argv.slice(2);
+  const [command = process.env.WX_MCP_CONFIG ? 'serve' : 'setup', account] = process.argv.slice(2);
+  const setup = command === 'setup';
+  const desktopPairing = setup && process.argv.includes('--desktop-pairing');
+  const mode = setup ? 'connect' : command;
+  const id = setup ? defaultAccount : account;
   const connect = mode === 'connect';
   const repair = connect && process.argv.includes('--repair');
   if (mode === '--help') {
-    console.log('weixin-bridge-service [serve | check | status | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
+    console.log('weixin-bridge-service [setup [--repair] [--no-open] | serve | check | status | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
     return;
+  }
+  if (setup) {
+    if (process.argv.slice(3).some(flag => !['--no-open', '--repair', '--desktop-pairing'].includes(flag))) throw new RequestError('invalid_command');
+    const { settings, hostFile } = await configureDefaultProfile();
+    Object.assign(process.env, settings);
+    console.log(t('本机 MCP 宿主配置：', 'Local MCP host configuration: ') + hostFile);
   }
   if (mode === 'status' && id === undefined) {
     const call = createChannelClient({ port: process.env.WX_MCP_PORT, secret: process.env.WX_MCP_TOKEN });
@@ -160,8 +173,11 @@ async function main() {
     const revision = epoch && join(base, epoch);
     return new FileStorage(revision && existsSync(join(revision, 'credentials.json')) ? revision : base);
   };
-  let channel, server, qrPage;
+  let channel, server, qrPage, stopWatchingOrigins;
   const shutdown = new AbortController();
+  function setupState(state, scan_url) {
+    if (desktopPairing) writeSetupState(directory, { state, ...(scan_url && { scan_url }) });
+  }
   async function listen() {
     const { port, grants } = configuration;
     server = createChannelServer(channel, grants);
@@ -171,6 +187,7 @@ async function main() {
       if (error.code === 'EADDRINUSE') throw new RequestError('port_in_use');
       throw error;
     }
+    stopWatchingOrigins = watchServiceOrigins(configuration);
     console.log(t('微信桥已监听本机端口 ', 'Weixin Bridge is listening on local port ') + port);
   }
   try {
@@ -191,10 +208,12 @@ async function main() {
     if (connect) await listen();
     if (mode === 'bind' || (connect && (!previous?.active || repair))) {
       if (mode === 'bind' && previous?.active) throw new RequestError('already_bound');
-      if (!process.stdin.isTTY || !process.stdout.isTTY) throw new RequestError('interactive_terminal_required');
+      if (!desktopPairing && (!process.stdin.isTTY || !process.stdout.isTTY)) throw new RequestError('interactive_terminal_required');
       if (connect || process.argv.includes('--qr-page')) {
         qrPage = await openQrPage(language);
+        setupState('pairing', qrPage.url);
         console.log(t('请在电脑浏览器打开扫码页：', 'Open the scan page in your computer browser: ') + qrPage.url);
+        if (setup && !process.argv.includes('--no-open') && process.env.WX_BRIDGE_NO_BROWSER !== '1') showSetupQr(qrPage.url);
       }
       let credentials;
       try {
@@ -208,7 +227,12 @@ async function main() {
             console.log(t('请在微信中确认。', 'Confirm the connection in WeChat.'));
           },
           onExpired: () => qrPage?.setStatus('refreshing'),
-          onVerifyCode: () => {
+          onVerifyCode: async () => {
+            if (desktopPairing) {
+              const code = await qrPage.requestCode();
+              if (!code) throw new RequestError('qr_expired');
+              return code;
+            }
             qrPage?.setStatus('verification');
             return pin();
           }
@@ -219,7 +243,7 @@ async function main() {
           const nextStorage = new FileStorage(join(storagePath(id), epoch));
           const previousStorage = repair ? storage(id) : undefined;
           await nextStorage.set('credentials', credentials);
-          try { channel.bind(id, credentials.accountId, credentials.userId, bindingWelcome(), { resume: repair, epoch }); }
+          try { channel.bind(id, credentials.accountId, credentials.userId, bindingWelcome(setup), { resume: repair, epoch }); }
           catch (error) { await nextStorage.clear().catch(() => {}); throw error; }
           // The current epoch selects the credential revision after the binding commits.
           await previousStorage?.delete('credentials').catch(() => {});
@@ -228,6 +252,7 @@ async function main() {
         }
       } catch (error) {
         const failure = bindingFailure(error);
+        setupState(failure.message);
         qrPage?.setStatus(failure.message);
         if (qrPage) await delay(1500);
         throw failure;
@@ -252,13 +277,20 @@ async function main() {
     }
     if (!server) await listen();
     const { grants } = configuration;
+    setupState('starting', qrPage?.url);
     const stopped = new Promise(resolve => {
       function stop() { shutdown.abort(); resolve(); }
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);
+      shutdown.signal.addEventListener('abort', resolve, { once: true });
     });
     const accounts = new Set([...grants.values()].flatMap(host => host.accounts));
-    const jobs = [...accounts].map(alias => runAccount(channel, alias, storage(alias), grants, shutdown.signal)
+    const jobs = [...accounts].map(alias => runAccount(channel, alias, storage(alias), grants, shutdown.signal,
+      desktopPairing && alias === id ? () => {
+        setupState('expired');
+        if (qrPage) qrPage.setStatus('bound_connection_unavailable');
+        shutdown.abort();
+      } : undefined)
       .catch(() => { channel.setStatus(alias, 'degraded'); console.error(t('通道初始化失败：', 'Could not initialize channel: ') + alias); }));
     let adapterReady = !adapter, adapterFailed = false;
     if (adapter) {
@@ -280,6 +312,7 @@ async function main() {
           if (adapterReady && account.state === 'online') {
             const welcome = account.welcome_state;
             if (welcome !== 'queued' && welcome !== 'sending') {
+              setupState('online', qrPage.url);
               qrPage.setStatus(welcome === 'accepted' ? 'connected_welcome_accepted' : 'connected_welcome_unconfirmed');
               return;
             }
@@ -293,6 +326,7 @@ async function main() {
     await Promise.all(jobs);
   } finally {
     shutdown.abort();
+    stopWatchingOrigins?.();
     await qrPage?.close();
     if (server?.listening) await new Promise(done => server.close(done));
     channel?.close();

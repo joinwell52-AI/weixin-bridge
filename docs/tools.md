@@ -1,5 +1,9 @@
 # 通用 MCP 工具合同
 
+## 首次连接微信
+
+在 0.1.6 的默认配置中，宿主登记 `weixin-bridge-mcp` 时可同时省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`，然后用 `weixin_connect` 打开本机扫码页。手机确认后由后台通道接收消息。有配对码时在扫码页输入。已配置端口和能力值的宿主继续使用原来的账号授权。
+
 ## 本机管理员配置
 
 在本机管理宿主注册一个独立的 stdio MCP，命令使用安装后的 `weixin-bridge-admin`，参数为 `--local-admin`。进程从 `WX_FORM_CONFIG`、`CFM_WEIXIN_CONFIG` 和 `WX_CONVERSATION_CONFIG` 读取对应的配置路径，可按实际部署登记所需的服务。管理工具在这个本机 MCP 入口提供。
