@@ -20,7 +20,7 @@
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
 - **Offline package** — [Download 0.1.4](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.4/weixin-bridge-mcp-0.1.4.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.4).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
-- **Other MCP directories** — [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
+- **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
 ## Choose an integration
 
