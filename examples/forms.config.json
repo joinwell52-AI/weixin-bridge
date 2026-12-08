@@ -6,6 +6,7 @@
   },
   "publicPort": 18790,
   "apiPort": 18791,
+  "formLinkTtlSeconds": 3600,
   "directory": "E:/wx-install/forms-data",
   "pageDataDirectory": "E:/wx-install/page-data",
   "instantPageRoot": "E:/wx-install/node_modules/instant-page-mcp",

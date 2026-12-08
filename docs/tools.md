@@ -17,6 +17,7 @@
 | `weixin_admin_set_acp_target` | 登记名称 `name`、本机程序 `command`、工作目录 `workspace` 和已有会话 `session_id`，可带程序参数 `args` 及显示名 `host_name`。使用管理员认可的本机程序和参数。 |
 | `weixin_admin_allow_origin` | 传 `account`、`origin`，为该账号的表单发布授权增加一个 HTTPS 地址。 |
 | `weixin_admin_set_relay` | 传数字 `mode`，`0` 是免费，`1` 是自有服务器。传可选的 `origin` 可更新该档的地址。 |
+| `weixin_admin_set_form_link_ttl` | 传 `ttl_seconds` 设置新表单链接的有效期，单位为秒，例如 `86400` 是一天。重启表单发布服务后生效。用 `weixin_admin_get_settings` 查询当前设置。 |
 | `weixin_admin_set_official_relay_tunnel` | 保存官方转发的 `host`、`user`、本机 `identity_file`、`known_hosts_file`，可选 `ssh_port` 和 `remote_port`。模式 `1` 下由微信桥发布服务负责 SSH 连接和自动重连。 |
 | `weixin_admin_set_page_directory` | 传 Windows 绝对路径 `directory`。停止发布服务后，可由工具复制每个账号的页面和已整理结果，再保存新目录。源记录保留，可作为回退。 |
 | `weixin_admin_set_file_limits` | 传 `max_file_mib` 和 `quota_mib` 配置「我的文件」单文件上限与每用户配额，默认 1024 和 5120。重启发布服务后生效。 |

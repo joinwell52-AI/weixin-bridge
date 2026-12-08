@@ -12,7 +12,7 @@ import { hostPreset, listHostPresets, resolveHostLauncher } from './conversation
 import { checkAcpSession, listAcpSessions } from './conversation/provider.mjs';
 import { checkHttpSession } from './conversation/http-session.mjs';
 import { hostConnectionCode } from './conversation/connection-errors.mjs';
-import { resolveFormRelay } from './conversation/forms.mjs';
+import { resolveFormLinkTtl, resolveFormRelay } from './conversation/forms.mjs';
 import { validOfficialRelayTunnel } from './conversation/relay.mjs';
 import { resolveFileLimits } from './conversation/my-files.mjs';
 import { fileFolderGrants, fileFolderScope, fileUserKey } from './conversation/file-folder-grants.mjs';
@@ -235,6 +235,7 @@ export function createAdminConfig(env = process.env) {
           public_origin: resolveFormRelay(config).origin, page_directory: config.pageDataDirectory ?? config.directory,
           official_relay_managed: config.relayMode === 1 && validOfficialRelayTunnel(config.officialRelayTunnel),
           file_limits_mib: { max_file: maxFileMiB, per_user: quotaMiB },
+          form_link_ttl_seconds: resolveFormLinkTtl(config.formLinkTtlSeconds),
           accounts: formAccounts(config).map(({ account }) => account) };
       }
       if (env.CFM_WEIXIN_CONFIG) {
@@ -418,6 +419,17 @@ export function createAdminConfig(env = process.env) {
         const changed = !isDeepStrictEqual(config.fileLimits, limits);
         if (changed) writeConfig(path, { ...config, fileLimits: limits });
         return activation(changed ? ['forms'] : [], { max_file_mib, quota_mib });
+      });
+    },
+    setFormLinkTtl({ ttl_seconds }) {
+      let seconds;
+      try { seconds = resolveFormLinkTtl(ttl_seconds); }
+      catch { fail('invalid_form_link_ttl'); }
+      const path = formsFile();
+      return update(path, config => {
+        const changed = seconds !== (config.formLinkTtlSeconds === undefined ? resolveFormLinkTtl() : config.formLinkTtlSeconds);
+        if (changed || config.formLinkTtlSeconds === undefined) writeConfig(path, { ...config, formLinkTtlSeconds: seconds });
+        return activation(changed ? ['forms'] : [], { form_link_ttl_seconds: seconds });
       });
     },
     setPageDirectory({ directory }) {

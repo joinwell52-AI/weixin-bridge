@@ -15,7 +15,7 @@ import { createChannelClient } from '../../core/http.mjs';
 import { openStore } from '../store.mjs';
 import { mediaRoot } from '../../core/media.mjs';
 import { createPageClient } from '../codeflowmu/page-client.mjs';
-import { createFormApi, createFormPublisher, resolveFormRelay } from './forms.mjs';
+import { createFormApi, createFormPublisher, resolveFormLinkTtl, resolveFormRelay } from './forms.mjs';
 import { fileUserKey } from './file-folder-grants.mjs';
 import { createRelayProbe, keepOfficialRelay, validOfficialRelayTunnel } from './relay.mjs';
 import { resolveFileLimits } from './my-files.mjs';
@@ -57,6 +57,7 @@ async function serve(config, secret) {
     throw new Error('invalid_form_page_data_directory');
   }
   const relay = resolveFormRelay(config);
+  const formLinkTtlSeconds = resolveFormLinkTtl(config.formLinkTtlSeconds);
   const fileLimits = resolveFileLimits(config.fileLimits);
   const tunnel = config.relayMode === 1 ? config.officialRelayTunnel : undefined;
   if (tunnel !== undefined && !validOfficialRelayTunnel(tunnel)) throw new Error('invalid_form_relay_tunnel');
@@ -131,7 +132,7 @@ async function serve(config, secret) {
       });
     }
     publisher = createFormPublisher({ ...relay, secret, store, bindings: data, language, filesRoot,
-      fileLimits, relayProbe: createRelayProbe(),
+      fileLimits, formLinkTtlSeconds, relayProbe: createRelayProbe(),
       pdfDirectory: mediaRoot(config.directory), reportExportError: () => console.error(t('微信桥核对表副本写入失败。',
         'Weixin Bridge could not write a copy of the review form.')) });
     api = createFormApi({ publish: publisher.publish, publishFile: publisher.publishFile, openMyFiles: publisher.openMyFiles,

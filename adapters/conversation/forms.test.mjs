@@ -387,10 +387,10 @@ test('工作表发布按微信原事件投递，隔离另一账号并在绑定�
   });
   const a = binding('one', '111111111111', '10000000-0000-4000-8000-000000000001');
   const b = binding('two', '222222222222', '10000000-0000-4000-8000-000000000002');
-  const publisherOptions = { secret, store, bindings: [a, b], pdfDirectory };
+  const publisherOptions = { secret, store, bindings: [a, b], pdfDirectory, formLinkTtlSeconds: 7200 };
   const { publish, browser } = createFormPublisher({ ...resolveFormRelay({ relayMode: 0, relayOrigins }), ...publisherOptions });
   const switched = createFormPublisher({
-    ...resolveFormRelay({ relayMode: 1, relayOrigins, publicOrigin: origin }), ...publisherOptions, language: 'en'
+    ...resolveFormRelay({ relayMode: 1, relayOrigins, publicOrigin: origin }), ...publisherOptions, formLinkTtlSeconds: 1800, language: 'en'
   });
   const api = createFormApi({ publish, secret });
   const servers = [browser, api, switched.browser];
@@ -428,6 +428,8 @@ test('工作表发布按微信原事件投递，隔离另一账号并在绑定�
   const secondEntry = await get(pathB);
   assert.equal(firstEntry.statusCode, 303);
   assert.equal(secondEntry.statusCode, 303);
+  const maxAge = Number(/Max-Age=(\d+)/u.exec(firstEntry.headers['set-cookie'][0])[1]);
+  assert.ok(maxAge >= 7190 && maxAge <= 7200);
   const cookieA = firstEntry.headers['set-cookie'][0].split(';')[0];
   assert.equal((await get(firstEntry.headers.location, cookieA)).statusCode, 200);
   assert.equal((await get(secondEntry.headers.location, cookieA)).statusCode, 403);
@@ -464,6 +466,9 @@ test('工作表发布按微信原事件投递，隔离另一账号并在绑定�
 
   assert.deepEqual(await switched.publish(form('111111111111', '第一张表')), first);
   assert.equal(deliveries.at(-1).content.url, deliveries[0].content.url);
+  const afterRestart = await get(pathA, undefined, { server: switched.browser, requestedOrigin: relayOrigins.official });
+  const originalMaxAge = Number(/Max-Age=(\d+)/u.exec(afterRestart.headers['set-cookie'][0])[1]);
+  assert.ok(originalMaxAge >= 7190 && originalMaxAge <= 7200);
   const firstCode = pathA.slice('/open/'.length);
   const preUpgradeShare = store.get('weixin-forms', 'share', firstCode);
   delete preUpgradeShare.origin;

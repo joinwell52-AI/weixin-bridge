@@ -116,7 +116,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
       WX_CONVERSATION_HTTP_ARK: 'test-cloud-key' }, stderr: 'pipe' }));
   t.after(() => client.close());
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 18);
+  assert.equal(tools.length, 19);
   assert.equal(tools.find(tool => tool.name === 'weixin_admin_list_conversations').annotations.readOnlyHint, true);
   assert.equal(tools.find(tool => tool.name === 'weixin_admin_switch_conversation').annotations.readOnlyHint, false);
   const call = async (operation, args = {}, expected) => {
@@ -132,6 +132,11 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   await call('set_file_limits', { max_file_mib: 64, quota_mib: 32 }, 'invalid_form_file_limits');
   assert.deepEqual((await call('set_file_limits', { max_file_mib: 64, quota_mib: 256 })).restart_required, ['forms']);
   assert.deepEqual((await call('get_settings')).forms.file_limits_mib, { max_file: 64, per_user: 256 });
+  assert.equal((await call('get_settings')).forms.form_link_ttl_seconds, 3600);
+  await call('set_form_link_ttl', { ttl_seconds: 0 }, 'invalid_form_link_ttl');
+  assert.deepEqual((await call('set_form_link_ttl', { ttl_seconds: 86400 })).restart_required, ['forms']);
+  assert.equal((await call('get_settings')).forms.form_link_ttl_seconds, 86400);
+  assert.deepEqual((await call('set_form_link_ttl', { ttl_seconds: 86400 })).restart_required, []);
   const grantFolder = { account: 'alpha', name: '项目资料', directory: project };
   await call('grant_file_folder', { ...grantFolder, account: 'beta' }, 'account_not_configured');
   await call('grant_file_folder', { ...grantFolder, directory: wxData }, 'file_folder_protected');

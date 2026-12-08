@@ -6,6 +6,7 @@ import { AdminError, createAdminConfig } from './admin-config.mjs';
 import { defaultLanguage, languages, localize, readLanguage } from '../core/language.mjs';
 import { hostPresetIds } from './conversation/host-presets.mjs';
 import { hostConnectionMessage } from './conversation/connection-errors.mjs';
+import { maxFormLinkTtlSeconds } from './conversation/forms.mjs';
 import packageInfo from '../package.json' with { type: 'json' };
 
 function toolDefinitions(language = readLanguage()) {
@@ -86,6 +87,9 @@ function toolDefinitions(language = readLanguage()) {
       'Set the My files size limit and per-user storage quota in MiB.'), 'setFileLimits',
       { max_file_mib: { type: 'integer', minimum: 1, maximum: 1024 },
         quota_mib: { type: 'integer', minimum: 1, maximum: 1048576 } }, ['max_file_mib', 'quota_mib']],
+    ['weixin_admin_set_form_link_ttl', t('设置新生成的微信表单链接有效期，单位为秒。重启表单发布服务后生效。',
+      'Set the lifetime of newly published WeChat form links, in seconds. Restart the form publisher to apply.'),
+      'setFormLinkTtl', { ttl_seconds: { type: 'integer', minimum: 1, maximum: maxFormLinkTtlSeconds } }, ['ttl_seconds']],
     ['weixin_admin_grant_file_folder', t('向指定微信用户授权本机文件夹。用户可以查看和下载。',
       'Grant one WeChat user read-only access to a local folder.'), 'grantFileFolder',
       { account: string(t('已绑定的微信账号别名。', 'Bound WeChat account alias.')),

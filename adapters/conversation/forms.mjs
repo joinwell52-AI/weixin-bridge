@@ -72,6 +72,14 @@ export function resolveFormRelay({ publicOrigin, relayMode, relayOrigins }) {
   return { origin, legacyOrigin: publicOrigin };
 }
 
+export const maxFormLinkTtlSeconds = 34_560_000;
+export function resolveFormLinkTtl(seconds = 3600) {
+  if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > maxFormLinkTtlSeconds) {
+    throw error('invalid_form_link_ttl');
+  }
+  return seconds;
+}
+
 export function listFormTools(language) {
   const t = (chinese, english) => localize(language, chinese, english);
   return [{
@@ -191,7 +199,7 @@ function readSharedFile(directory, name) {
 
 export function createFormPublisher({ origin, legacyOrigin = origin, secret, store, bindings, pdfDirectory, filesRoot, relayProbe, fileLimits,
   language = defaultLanguage,
-  ttlSeconds = 3600, reportExportError = () => {} }) {
+  ttlSeconds = 3600, formLinkTtlSeconds = ttlSeconds, reportExportError = () => {} }) {
   const publicUrl = new URL(origin);
   const byAccount = new Map(bindings.map(binding => [binding.id, binding]));
   const pendingExports = new Map();
@@ -301,7 +309,7 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
     const package_ref = 'form-' + token.slice(0, 28);
     const title = args.title.trim();
     const createdAt = Date.now();
-    const base = { account: binding.id, epoch: event.epoch, origin, title, createdAt, expiresAt: createdAt + ttlSeconds * 1000 };
+    const base = { account: binding.id, epoch: event.epoch, origin, title, createdAt, expiresAt: createdAt + formLinkTtlSeconds * 1000 };
     const existing = getShare(token);
     if (existing && Boolean(existing.pageId) !== Boolean(args.initial_values)) throw error('form_request_conflict');
     if (existing && !active(existing)) throw error('form_link_expired');

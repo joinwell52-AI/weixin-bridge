@@ -18,7 +18,7 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.1.4](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.4/weixin-bridge-mcp-0.1.4.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.4).
+- **Offline package** — [Download 0.1.5](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.5/weixin-bridge-mcp-0.1.5.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.5).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -44,7 +44,7 @@ Send `/workbench` in WeChat to open your conversation list and personal files to
 
 ## Install on Windows
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.4), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.5), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -52,7 +52,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.4'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.5'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
@@ -105,6 +105,8 @@ Use `npm install --ignore-scripts instant-page-mcp@0.8.0` in the same installati
 | **Self-hosted relay (`1`)** | Configure your own HTTPS domain, Nginx or Caddy, and a reverse SSH tunnel. Set `relayMode` to `1` and put your origin in `relayOrigins.official`. `ai.chedian.cc` serves the project’s own deployment. |
 
 Keep the publisher API on loopback. [Form configuration](examples/forms.config.json) · [HTTPS relay setup in Chinese](docs/mobile-pages.md#使用自有服务器转发)
+
+**Form link lifetime** defaults to one hour. For a 24-hour link, call `weixin_admin_set_form_link_ttl` with `{"ttl_seconds":86400}` or set `"formLinkTtlSeconds": 86400` in the form publisher configuration. Restart the publisher to apply the setting. Existing links keep their original expiry and submitted records stay on the bridge computer.
 
 When upgrading a self-hosted relay, update the bridge and its server routing rules together. The current rules forward authorized image previews and CSV exports. [Nginx example](examples/mobile-pages.nginx.conf) · [Caddy example](examples/mobile-pages.Caddyfile)
 
