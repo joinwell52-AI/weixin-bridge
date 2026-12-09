@@ -9,7 +9,7 @@ import { localize, readLanguage } from './language.mjs';
 import { defaultAccount, readDefaultProfile, readSetupState } from './setup.mjs';
 import { hasDefaultBinding, launchDefaultSetup } from './setup-launcher.mjs';
 import { defaultWorkspaceEnabled, readWorkspaceRuntime, workspaceRelayStarting } from './default-workspace.mjs';
-import { confirmedConversationModel, conversationLabel, validConversationName } from '../adapters/conversation/config.mjs';
+import { confirmedConversationModel, conversationLabel, conversationModelPattern, validConversationName } from '../adapters/conversation/config.mjs';
 import { runWindowTool } from '../adapters/conversation/window-queue.mjs';
 import {
   createFormsToolCaller,
@@ -24,12 +24,16 @@ const language = readLanguage();
 const baseTools = listTools(language).map(tool => tool.name === 'weixin_send_message' ? {
   ...tool,
   description: tool.description + ' ' + localize(language,
-    '当前窗口回复普通聊天时传 current_chat 加署名。只填写宿主能确认的对话名和模型。需要原样回包时省略。',
-    'For a normal reply from the current chat, supply current_chat to add a signature. Include a title and model only when known. Omit it when replying verbatim.'),
-  inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, current_chat: {
+    '带 reply_to 的文字回复默认加上【宿主·小桥】。正文只写回答。确知对话名或模型时可用 current_chat 补充。仅在要求原样回包时传 verbatim: true。',
+    'Text replies with reply_to get a host signature by default. Send only the answer in the body. Use current_chat to include a known title or model. Set verbatim: true only for an exact reply.'),
+  inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties,
+    verbatim: { type: 'boolean', description: localize(language, '设为 true 时原样发送文字。', 'Set true to send the reply text unchanged.') },
+    current_chat: {
     type: 'object', additionalProperties: false, properties: {
       title: { type: 'string', minLength: 1, maxLength: 60 },
-      model: { type: 'string', minLength: 1, maxLength: 100 }
+      model: { type: 'string', minLength: 1, maxLength: 100, pattern: conversationModelPattern,
+        description: localize(language, '模型显示名，例如 Gemini 4 Neon 或 gpt-6.2-sol。',
+          'Model display name, e.g. Gemini 4 Neon or gpt-6.2-sol.') }
     }
   } } }
 } : tool);
@@ -46,7 +50,7 @@ const windowTools = windowId && process.env.WX_CONVERSATION_CONFIG ? [{
     'Return this window’s answer to Weixin Bridge, which adds the route signature and replies to the originating WeChat conversation.'),
   inputSchema: { type: 'object', additionalProperties: false, required: ['event_id', 'claim', 'text'], properties: {
     event_id: { type: 'string' }, claim: { type: 'string' }, text: { type: 'string', minLength: 1, maxLength: 4000 },
-    model: { type: 'string', minLength: 1, maxLength: 100 }
+    model: { type: 'string', minLength: 1, maxLength: 100, pattern: conversationModelPattern }
   } }
 }] : [];
 const routerOnlyTools = new Set(['weixin_read_events', 'weixin_ack_events', 'weixin_send_message']);
@@ -86,13 +90,13 @@ const tools = [...(useDefaultProfile ? [connectTool] : []),
   ...(forms?.tools ?? (autoWorkspace ? listFormTools(language) : []))];
 const instructions = localize(language, [
   '微信桥把微信接到宿主。扫码只授权微信收发。当前 IDE 对话通过 MCP 按需收发，自动回复需要另行登记支持续聊的会话。',
-  '用户要求回复微信时，先用 weixin_channel_status 确认账号，再用 weixin_read_events 读取目标消息。用原消息的账号、会话和 event_id 作为 reply_to 调用 weixin_send_message。普通文字回复可加 current_chat 获取宿主署名，用户要求原样回复时省略。',
+  '回复微信时，用原消息的账号、会话和 event_id 作为 reply_to。微信桥自动给文字回复加宿主署名。只有用户要求原样回复时，才传 verbatim: true。新安装扫码后，请用户在手机发「你好」。默认当前窗口模式下，微信桥处理欢迎语、帮助、线路、工作台、我的文件和称呼口令。',
   '如果投递仍在排队，可用 weixin_delivery_status 查回执。只有消息已处理后，才用 weixin_ack_events 确认连续处理完成的游标。单纯查收时，不要确认未处理的消息。accepted 表示微信平台受理，手机实收需要核对。',
   '用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。若宿主允许挂起后台任务，用 weixin_read_events 的 wait_ms 等待新消息，最长 20000 毫秒。传 window_title 可在工作台显示窗口的等待状态。空结果继续等待，不发空报告。收到消息则处理、回复原微信、确认游标，再继续等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
   '用户发「工作台」时调用 weixin_open_workbench。若转发不可用，明确告知链接尚未发出。'
 ].join('\n'), [
   'Weixin Bridge connects WeChat to the host. Pairing authorizes messaging. The current IDE chat uses MCP on demand. Automatic replies require a separately registered session that supports resumption.',
-  'To reply in WeChat, use weixin_channel_status to identify the account and weixin_read_events to find the message. Call weixin_send_message with the original account and conversation and use the original event_id as reply_to. Add current_chat to sign a normal text reply, or omit it for a verbatim reply.',
+  'Reply using the original account, conversation and event_id as reply_to. Text replies are signed automatically. Set verbatim: true only when asked for an exact reply. After first-time pairing, ask the user to send “Hello” in WeChat. In the default current-chat setup, Weixin Bridge handles welcome, help, sessions, workspace, My files and preferred-name commands.',
   'If a delivery is queued, use weixin_delivery_status to check it. Use weixin_ack_events only after processing all messages through that cursor. When only checking messages, do not acknowledge unprocessed events. Accepted means WeChat accepted delivery. Confirm device receipt separately.',
   'When the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. If the host can keep a background task running, use wait_ms on weixin_read_events to wait up to 20000 milliseconds. Provide window_title to show that window in the workspace. On an empty result, wait again silently. When a message arrives, handle it, reply in the original WeChat conversation, acknowledge the event, then wait again. If the host cannot keep a task running, report that messaging is on demand.',
   'For a workspace request, call weixin_open_workbench. If the relay is unavailable, say that no link was sent.'
@@ -117,12 +121,19 @@ function displayHost() {
 }
 
 function signedReply(args) {
-  const { current_chat: chat, ...message } = args;
-  if (!chat || typeof chat !== 'object' || Array.isArray(chat) || !message.reply_to || message.content?.type !== 'text' ||
-      Object.keys(chat).some(key => !['title', 'model'].includes(key)) ||
-      !validArguments('weixin_send_message', message) ||
-      (chat.title !== undefined && !validConversationName(chat.title)) ||
-      (chat.model !== undefined && !confirmedConversationModel(chat.model))) throw new RequestError('invalid_arguments');
+  const { current_chat: chat = {}, verbatim = false, ...message } = args;
+  if (!validArguments('weixin_send_message', message) || typeof verbatim !== 'boolean') throw new RequestError('invalid_arguments');
+  const textReply = message.reply_to && message.content.type === 'text';
+  if (!textReply || verbatim) return message;
+  if (!chat || typeof chat !== 'object' || Array.isArray(chat) ||
+      Object.keys(chat).some(key => !['title', 'model'].includes(key))) throw new RequestError('invalid_arguments');
+  for (const [field, validate] of [['title', validConversationName], ['model', confirmedConversationModel]]) {
+    if (chat[field] !== undefined && !validate(chat[field])) {
+      const error = new RequestError('invalid_arguments');
+      error.field = 'current_chat.' + field;
+      throw error;
+    }
+  }
   const header = conversationLabel({ hostName: displayHost(), name: chat.title }, {
     assistantName: '小桥', showHost: true, model: chat.model, language
   });
@@ -249,7 +260,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
       }
     } else {
       if (windowTools.length && routerOnlyTools.has(name)) throw new RequestError('window_route_required');
-      let request = name === 'weixin_send_message' && Object.hasOwn(args, 'current_chat') ? signedReply(args) : args;
+      let request = name === 'weixin_send_message' ? signedReply(args) : args;
       if (!validArguments(name, request)) throw new RequestError('invalid_arguments');
       if (name === 'weixin_read_events' && request.window_title !== undefined) {
         const title = request.window_title.trim();
@@ -262,6 +273,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   } catch (error) {
     isError = true;
     output = { code: error instanceof RequestError ? error.message : 'channel_unavailable' };
+    if (error instanceof RequestError && error.field) output.field = error.field;
     if (output.code === 'cli_conversation_not_configured') {
       output.message = localize(language,
         '请先选择已登录的独立 CLI 会话。用管理员工具 weixin_admin_list_preset_sessions 查会话，再用 weixin_admin_set_host_preset 登记。',

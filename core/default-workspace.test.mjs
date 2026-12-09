@@ -44,16 +44,16 @@ test('首次微信来信自动开通工作台，后续口令复用同一发布�
     async checkPublic(target) { assert.equal(target, origin); },
     async call(port, _secret, path, args) {
       assert.equal(port, publisherConfig.apiPort);
-      assert.equal(path, '/v1/workbench/open');
-      sent.push(args);
+      sent.push({ path, args });
       return { data: { state: 'accepted' } };
     }
   });
   await delay(100);
   assert.equal(starts, 0);
   queue.push({ seq: 1, id: 'hello', text: '你好' }, { seq: 2, id: 'ordinary', text: '普通聊天' },
-    { seq: 3, id: 'workspace', text: '我的工作台！' });
-  for (let n = 0; n < 20 && sent.length < 2; n++) await delay(75);
+    { seq: 3, id: 'workspace', text: '我的工作台！', command: 'workbench' },
+    { seq: 4, id: 'files', text: '我的文件', command: 'files' });
+  for (let n = 0; n < 20 && sent.length < 3; n++) await delay(75);
   stop.abort();
   await service;
   assert.equal(starts, 1);
@@ -67,11 +67,13 @@ test('首次微信来信自动开通工作台，后续口令复用同一发布�
   assert.equal(tunnelCloses, 1);
   assert.equal(publisherConfig.relayMode, 0);
   assert.deepEqual(grant.origins, [origin]);
-  assert.deepEqual(sent, ['hello', 'workspace'].map(id => ({
-    account_id: 'weixin', event: createHash('sha256').update(id).digest('hex').slice(0, 12)
+  assert.deepEqual(sent, [
+    ['hello', '/v1/workbench/open'], ['workspace', '/v1/workbench/open'], ['files', '/v1/files/open']
+  ].map(([id, path]) => ({
+    path, args: { account_id: 'weixin', event: createHash('sha256').update(id).digest('hex').slice(0, 12) }
   })));
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace-progress.json'), 'utf8')),
-    { epoch: 'binding-a', cursor: 3, welcomed: true });
+    { epoch: 'binding-a', cursor: 4, welcomed: true });
 });
 
 test('临时转发限流时保留可查询状态并停止立即重试', { timeout: 7000 }, async t => {

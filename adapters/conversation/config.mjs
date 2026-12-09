@@ -33,8 +33,10 @@ export const windowQueueKey = target => 'window:' + conversationTargetKey(target
 export const isCurrentWindowListening = (store, scope, target) =>
   (store?.get(scope, 'window_presence', windowQueueKey(target)) ?? 0) >= Date.now() - 45_000;
 
-export const confirmedConversationModel = value =>
-  typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/u.test(value) && !/\bwww\./i.test(value) ? value : undefined;
+export const conversationModelPattern = '^[A-Za-z0-9](?:[A-Za-z0-9._/ -]{0,98}[A-Za-z0-9._/-])?$';
+const conversationModel = new RegExp(conversationModelPattern, 'u');
+export const confirmedConversationModel = value => typeof value === 'string' && conversationModel.test(value) &&
+  !/[\r\n]|\bwww\./iu.test(value) ? value : undefined;
 
 export function conversationLabel(target, { assistantName, showHost, model, language = defaultLanguage } = {}) {
   const hostName = target.hostName ?? hostNames.get(target.kind);

@@ -10,8 +10,8 @@ import { serveFormPublisher } from '../adapters/conversation/forms-entry.mjs';
 import { defaultAccount, writeNewConfig } from './setup.mjs';
 import { openQuickTunnel } from './quick-tunnel.mjs';
 import { localize } from './language.mjs';
+import { workbenchCommand } from './chat-commands.mjs';
 
-const command = /^(?:(?:打开)?(?:微信桥|我的)?工作台|\/workbench|open workspace)[。！!]?$/iu;
 const stateFile = directory => join(directory, 'workspace-runtime.json');
 const read = path => {
   try { return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/u, '')); }
@@ -125,15 +125,33 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
       while (!lifetime.aborted) {
         const events = channel.workspaceEvents(defaultAccount, progress.cursor);
         for (const event of events) {
-          if (!progress.welcomed || (handleWorkbenchCommands && command.test(event.text.trim()))) {
+          const files = handleWorkbenchCommands && event.command === 'files';
+          if (files || !progress.welcomed || (handleWorkbenchCommands && workbenchCommand.test(event.text.trim()))) {
             const marker = createHash('sha256').update(event.id).digest('hex').slice(0, 12);
             try {
-              const result = await call(apiPort, secret, '/v1/workbench/open', { account_id: defaultAccount, event: marker });
+              const result = await call(apiPort, secret, files ? '/v1/files/open' : '/v1/workbench/open',
+                { account_id: defaultAccount, event: marker });
               if (result.isError || !['accepted', 'queued', 'sending'].includes(result.data?.state)) {
                 throw new Error(result.data?.code ?? 'workbench_delivery_failed');
               }
-              progress.welcomed = true;
-            } catch (error) { if (!lifetime.aborted) report(error.message); }
+              if (!files) progress.welcomed = true;
+            } catch (error) {
+              if (!lifetime.aborted) {
+                report(error.message);
+                if (event.command === 'workbench' || files) {
+                  try {
+                    channel.invoke(grant, 'weixin_send_message', {
+                      account_id: defaultAccount, conversation_id: account.conversation, reply_to: event.id,
+                      request_id: 'page-command-unavailable-' + marker,
+                      content: { type: 'text', text: localize(language,
+                        files ? '小桥暂时打不开「我的文件」。请稍后再发「我的文件」。' : '小桥暂时打不开工作台。请稍后再发「工作台」。',
+                        files ? 'My files is unavailable. Send “/files” to try again.' :
+                          'The workspace is unavailable. Send “/workbench” to try again.') }
+                    });
+                  } catch (noticeError) { report(noticeError.message); }
+                }
+              }
+            }
           }
           progress.cursor = event.seq;
         }

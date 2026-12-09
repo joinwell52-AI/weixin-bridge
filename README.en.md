@@ -18,7 +18,7 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.1.9](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.9/weixin-bridge-mcp-0.1.9.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.9).
+- **Offline package** — [Download 0.2.0](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.0/weixin-bridge-mcp-0.2.0.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.0).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -48,11 +48,11 @@ Send `/workbench` in WeChat to open your conversation list and personal files to
 
 Version 0.1.6 supports pairing from an MCP host. For a fresh installation, register `weixin-bridge-mcp` without `WX_MCP_PORT` or `WX_MCP_TOKEN` and call `weixin_connect` from the host. Weixin Bridge opens a local scan page and starts messaging in the background after phone confirmation. Enter any required pairing code on that page. Windows in the same local installation share the saved WeChat binding and background channel.
 
-With a new default profile, send “Hello” in WeChat after authorizing the connection. Weixin Bridge uses its bundled Instant Page dependency to set up the workspace in temporary relay mode (`0`) and sends the link to the same conversation. On Windows x64 it downloads and verifies the official Cloudflare client if `cloudflared` is missing. If the relay is unavailable, regular messaging can continue. Send “Open workspace” in WeChat to try again. Existing manual profiles keep using their own publisher and relay settings.
+With a new default profile, send “Hello” in WeChat after authorizing the connection. Xiaoqiao will welcome you and ask what to call you. Weixin Bridge uses its bundled Instant Page dependency to set up the workspace in temporary relay mode (`0`) and sends the link to the same conversation. On Windows x64 it downloads and verifies the official Cloudflare client if `cloudflared` is missing. If the relay is unavailable, regular messaging can continue. Send “Open workspace” in WeChat to try again. Existing manual profiles keep using their own publisher and relay settings.
 
 The `weixin-bridge-service setup` command also creates a default local profile, assigns a loopback port and generates an importable `mcp_config.json`. If authorization expires, call `weixin_connect` again or run `weixin-bridge-service setup --repair` and scan using the same WeChat account. See the host and Instant Page sections below for AI chat routing and mobile forms.
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.9), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.0), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -60,7 +60,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.9'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.0'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

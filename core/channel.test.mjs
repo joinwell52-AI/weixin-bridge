@@ -125,7 +125,7 @@ test('A1 独立培训应用进程通过标准 MCP 收信、回复、发送自备
   ]);
   assert.equal(new Set(receipts.map(receipt => receipt.delivery_id)).size, 2);
   assert.deepEqual(sent.map(({ peer, token, body }) => [peer, token, body]), [
-    ['person-a', 'opaque-1', '你的培训安排在周二上午。'],
+    ['person-a', 'opaque-1', '【training-schedule-app·小桥】\n你的培训安排在周二上午。'],
     ['person-a', 'opaque-1', '查看培训示例页\nhttps://example.org/']
   ]);
   const call = createChannelClient({ port, secret: training.secret });
@@ -410,7 +410,9 @@ test('扫码确认后自动启用收发和对话，补授权沿用原会话', { 
         await setTimeout(70, undefined, { signal: options.signal });
         return Response.json({ ret: 0, get_updates_buf: 'next', msgs: JSON.parse(options.body).get_updates_buf ? [] : [{
           message_type: 1, from_user_id: 'person', message_id: '123', context_token: 'original',
-          item_list: [{ type: 1, text_item: { text: '对话列表' } }]
+          item_list: [{ type: 1, text_item: {
+            text: process.env.WX_TEST_BOT === 'fresh-bot' ? '你好' : '对话列表'
+          } }]
         }] });
       }
       if (path.endsWith('/sendmessage')) appendFileSync(${JSON.stringify(trace)}, JSON.stringify(JSON.parse(options.body).msg) + '\\n');

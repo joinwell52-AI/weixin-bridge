@@ -2,6 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { exportMedia, fetchMedia, snapshotMedia, validFileName } from './media.mjs';
+import { chatCommand, namePrompt, preferredNameCommand, remarkTip } from './chat-commands.mjs';
+import { defaultLanguage, localize } from './language.mjs';
 
 export class RequestError extends Error {
   constructor(code, options) { super(code, options); }
@@ -12,10 +14,12 @@ const nonempty = (value, max) => typeof value === 'string' && value.trim() && va
 const number = value => Number.isSafeInteger(value) && value >= 0;
 const bindingHost = '$binding';
 const welcomeRequest = 'welcome';
+const contextualWelcomeRequest = 'welcome-on-first-message';
 const publicDelivery = ({ delivery_id, account_id, conversation_id, request_id, state, reconciliation }) =>
   ({ delivery_id, account_id, conversation_id, request_id, state, ...(reconciliation && { reconciliation }) });
 
-export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
+export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = false,
+  workspaceEnabled = false, language = defaultLanguage } = {}) {
   const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA journal_mode=WAL;
@@ -31,6 +35,9 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
       UNIQUE(epoch, upstream_id)
     );
     CREATE INDEX IF NOT EXISTS events_epoch ON events(epoch,seq);
+    CREATE TABLE IF NOT EXISTS chat_preferences (
+      epoch TEXT PRIMARY KEY, preferred_name TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS subscriptions (
       host TEXT NOT NULL, epoch TEXT NOT NULL, ack INTEGER NOT NULL, issued INTEGER NOT NULL,
       PRIMARY KEY(host,epoch)
@@ -59,8 +66,10 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
   const changes = new EventEmitter().setMaxListeners(0);
   const waiting = new Set();
   const account = id => get('SELECT * FROM accounts WHERE id=?', id);
-  const bindingWelcomeState = epoch => get('SELECT state FROM deliveries WHERE epoch=? AND host=? AND request_id=?',
-    epoch, bindingHost, welcomeRequest)?.state;
+  const t = (zh, en) => localize(language, zh, en);
+  const preferredName = epoch => get('SELECT preferred_name FROM chat_preferences WHERE epoch=?', epoch)?.preferred_name;
+  const bindingWelcomeState = epoch => get('SELECT state FROM deliveries WHERE epoch=? AND host=? AND request_id IN (?,?)',
+    epoch, bindingHost, welcomeRequest, contextualWelcomeRequest)?.state;
   function active(id) {
     const row = account(id);
     if (!row?.active) fail('not_bound');
@@ -82,7 +91,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
     const cursor = args.cursor ?? sub.ack;
     const limit = args.limit ?? 20;
     if (!number(cursor) || cursor > sub.issued || !number(limit) || limit < 1 || limit > 100) fail('invalid_cursor');
-    const rows = list(`SELECT * FROM events WHERE epoch=? AND seq>?
+    const rows = list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
       AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
       row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit);
     const next_cursor = rows.at(-1)?.seq ?? cursor;
@@ -90,9 +99,9 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
       run('UPDATE subscriptions SET issued=? WHERE host=? AND epoch=?', next_cursor, host.id, row.epoch);
     }
     return { next_cursor, events: rows.map(item => {
-      const { time_ms, attachments, ...content } = JSON.parse(item.content);
+      const { time_ms, attachments, preferred_name, ...content } = JSON.parse(item.content);
       return { event_id: item.id, account_id: row.id, conversation_id: row.conversation,
-        message_id: item.upstream_id, time_ms, content, can_reply: Boolean(item.token),
+        message_id: item.upstream_id, time_ms, content, can_reply: Boolean(item.token), ...(preferred_name && { preferred_name }),
         ...(host.mediaDirectory && attachments?.length && {
           attachments: attachments.map(({ id, type, name }) => ({ attachment_id: id, type, name }))
         })
@@ -120,6 +129,42 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
     return { type: 'link', url: url.href, ...(content.title !== undefined && { title: content.title }) };
   }
 
+  function answerCommand(row, eventId, command, text) {
+    let answer;
+    const name = preferredName(row.epoch);
+    switch (command) {
+      case 'preferred_name': {
+        const next = preferredNameCommand(text.trim());
+        run('INSERT INTO chat_preferences VALUES (?,?) ON CONFLICT(epoch) DO UPDATE SET preferred_name=excluded.preferred_name', row.epoch, next);
+        answer = t('好的，以后就叫你「' + next + '」。', 'Got it. I’ll call you ' + next + '.');
+        break;
+      }
+      case 'welcome':
+        answer = [name ? t(name + '，你好！我是小桥。', 'Hi ' + name + ', I’m Xiaoqiao.')
+          : t('你好，我是小桥。微信已经连上啦！', 'Hi, I’m Xiaoqiao. Your WeChat is connected!'),
+        ...(!name ? [namePrompt(language)] : []), remarkTip(language)].join('\n');
+        break;
+      case 'sessions': {
+        const windows = list('SELECT DISTINCT label FROM waiting_windows WHERE epoch=? AND expires_at>? ORDER BY label LIMIT 20',
+          row.epoch, Date.now()).map(({ label }) => label).filter(label => !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(label));
+        answer = windows.length
+          ? [t('正在等待微信消息的窗口', 'Windows waiting for WeChat'), ...windows.map((label, index) => (index + 1) + '. ' + label)].join('\n')
+          : t('当前没有正在等待微信消息的窗口。请在想接续聊天的窗口启动微信等待。',
+            'No window is waiting for WeChat. Start waiting in the chat you want to use.');
+        break;
+      }
+      case 'help':
+        answer = t('微信桥使用说明\n「线路」查看正在等待微信消息的窗口。\n「工作台」或「我的文件」打开对应入口。\n「欢迎语」重看欢迎语。\n发「叫我小林」可以设置或更改称呼。',
+          'Weixin Bridge guide\n“/sessions” lists waiting windows.\n“/workbench” and “/files” open your pages.\n“/welcome” shows the greeting.\nReply “Call me Alex” to set or change your name.');
+        break;
+      default:
+        if (workspaceEnabled) return;
+        answer = t('当前未启用微信桥的工作台和文件发布服务。', 'The workspace and file publisher is unavailable.');
+    }
+    run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', randomUUID(), row.id, row.conversation, row.epoch,
+      bindingHost, 'command-' + eventId, JSON.stringify({ type: 'text', text: answer }), eventId, 'queued');
+  }
+
   return {
     close: () => db.close(),
     account,
@@ -127,7 +172,10 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
       const row = account(id);
       if (!row?.active) return [];
       return list("SELECT seq,id,content FROM events WHERE epoch=? AND seq>? AND token<>'' ORDER BY seq LIMIT 100",
-        row.epoch, after).map(event => ({ seq: event.seq, id: event.id, text: JSON.parse(event.content).text ?? '' }));
+        row.epoch, after).map(event => {
+        const { text = '', bridge_command } = JSON.parse(event.content);
+        return { seq: event.seq, id: event.id, text, ...(bridge_command && { command: bridge_command }) };
+      });
     },
     setStatus(id, state) {
       if (status.get(id) === state) return;
@@ -135,7 +183,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
       changes.emit('account:' + id);
     },
     bindingWelcomeState(id) { return bindingWelcomeState(active(id).epoch); },
-    bind(id, bot, peer, welcome, { resume = false, epoch = randomUUID() } = {}) {
+    bind(id, bot, peer, welcome, { resume = false, epoch = randomUUID(), welcomeOnFirstMessage = false } = {}) {
       if (!identifier(id) || !nonempty(bot, 512) || !nonempty(peer, 512)) fail('invalid_binding');
       const previous = account(id);
       if (resume && (!previous?.active || previous.peer !== peer)) fail('binding_account_mismatch');
@@ -149,8 +197,10 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
           conversation=excluded.conversation,active=1,cursor=''`, id, epoch, bot, peer, conversation);
         if (content) {
           run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,NULL,?,NULL)',
-            randomUUID(), id, conversation, epoch, bindingHost, welcomeRequest, JSON.stringify(content), 'queued');
+            randomUUID(), id, conversation, epoch, bindingHost,
+            welcomeOnFirstMessage ? contextualWelcomeRequest : welcomeRequest, JSON.stringify(content), 'queued');
         }
+        if (resume) run('INSERT INTO chat_preferences SELECT ?,preferred_name FROM chat_preferences WHERE epoch=?', epoch, previous.epoch);
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');
@@ -179,11 +229,18 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
               typeof message.token !== 'string' || message.token.length > 4096 ||
               !number(message.time)) fail('invalid_upstream_message');
           const body = text ? { type: 'text', text: message.text } : { type: 'attachments' };
+          const command = currentChat && message.token && !attachments.length && chatCommand(message.text);
+          const name = currentChat && preferredName(row.epoch);
+          const eventId = randomUUID();
           const result = run('INSERT OR IGNORE INTO events (id,epoch,upstream_id,content,token) VALUES (?,?,?,?,?)',
-            randomUUID(), row.epoch, message.id, JSON.stringify({
-              ...body, time_ms: message.time, ...(attachments.length && { attachments })
+            eventId, row.epoch, message.id, JSON.stringify({
+              ...body, time_ms: message.time, ...(attachments.length && { attachments }),
+              ...(command && { bridge_command: command }), ...(name && { preferred_name: name })
             }), message.token);
-          if (result.changes) inserted = true;
+          if (result.changes) {
+            if (command) answerCommand(row, eventId, command, message.text);
+            inserted = true;
+          }
         }
         if (nextCursor) run('UPDATE accounts SET cursor=? WHERE id=?', nextCursor, id);
         db.exec('COMMIT');
@@ -314,9 +371,13 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
         }
         const content = JSON.parse(item.body);
         try { checkContent(content, host ?? {}); } catch { save('failed'); continue; }
-        const target = isBindingWelcome ? undefined : item.reply ? event(item.reply, row.epoch) : get(
-          "SELECT * FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1", row.epoch);
-        if (!isBindingWelcome && !target?.token) { save('expired'); continue; }
+        const waitsForFirstMessage = isBindingWelcome && item.request_id === contextualWelcomeRequest;
+        const target = waitsForFirstMessage
+          ? get("SELECT token FROM events WHERE epoch=? AND token<>'' ORDER BY seq LIMIT 1", row.epoch)
+          : item.reply ? event(item.reply, row.epoch) : isBindingWelcome ? undefined : get(
+            "SELECT * FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1", row.epoch);
+        if (waitsForFirstMessage && !target) continue;
+        if ((!isBindingWelcome || item.reply) && !target?.token) { save('expired'); continue; }
         const body = content.type === 'text' ? content.text : [content.title, content.url].filter(Boolean).join('\n');
         let attachment;
         if (content.name) {

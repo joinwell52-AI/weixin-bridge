@@ -23,6 +23,7 @@ const chineseLabels = {
   welcome_sending: '微信绑定成功，正在主动发送欢迎语…',
   connecting: '微信已确认授权，正在启动收发服务…',
   connecting_welcome: '微信桥已上线，正在主动发送欢迎语…',
+  connected_waiting_for_message: '微信已连接。请在手机微信里发「你好」，小桥会回复欢迎语并询问怎么称呼你。',
   connected_welcome_accepted: channelVerification.zh,
   connected_welcome_unconfirmed: channelVerification.zh,
   bound_connection_unavailable: '微信已确认授权，微信桥暂未上线。请返回宿主查看微信桥状态。',
@@ -47,6 +48,7 @@ const englishLabels = {
   welcome_sending: 'WeChat is connected. Sending the welcome message…',
   connecting: 'WeChat confirmed authorization. Starting Weixin Bridge…',
   connecting_welcome: 'Weixin Bridge is online. Sending the welcome message…',
+  connected_waiting_for_message: 'WeChat is connected. Send “Hello” from your phone. Xiaoqiao will welcome you and ask what to call you.',
   connected_welcome_accepted: channelVerification.en,
   connected_welcome_unconfirmed: channelVerification.en,
   bound_connection_unavailable: 'WeChat confirmed authorization. Check the Weixin Bridge status in your host.',
@@ -59,7 +61,8 @@ const englishLabels = {
   qr_binding_failed: 'WeChat did not confirm the connection. Return to your host to retry.'
 };
 
-const pairedStatuses = ['connected_welcome_accepted', 'connected_welcome_unconfirmed', 'bound_welcome_accepted', 'bound_welcome_unconfirmed'];
+const pairedStatuses = ['connected_waiting_for_message', 'connected_welcome_accepted', 'connected_welcome_unconfirmed',
+  'bound_welcome_accepted', 'bound_welcome_unconfirmed'];
 
 function qrCells(value) {
   const qr = new QRCode(-1, errorLevels.M);

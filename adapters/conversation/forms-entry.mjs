@@ -120,11 +120,14 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           if (row?.epoch !== epoch) return { conversations: [] };
           const linked = boundConversationConfig(item, row.conversation, conversationEnv);
           const profile = linked ? readConversationProfile(linked.config, linked.env, language) : { conversations: [] };
+          const hasPreferences = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_preferences'").get();
+          const preferredName = profile.preferredName ?? (hasPreferences
+            ? db.prepare('SELECT preferred_name FROM chat_preferences WHERE epoch=?').get(epoch)?.preferred_name : undefined);
           const hasWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='waiting_windows'").get();
           const waitingWindows = hasWindows
             ? db.prepare('SELECT label FROM waiting_windows WHERE epoch=? AND expires_at>? ORDER BY label LIMIT 20').all(epoch, Date.now())
             : [];
-          return { ...profile, waitingWindows,
+          return { ...profile, ...(preferredName && { preferredName }), waitingWindows,
             canSelect: Boolean(linked && existsSync(conversationState(linked.config, linked.env).stateFile)) };
         },
         selectConversation(epoch, name) {

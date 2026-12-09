@@ -70,7 +70,9 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 
 同一条任务只会交给一个读取者。路由器重启后，原窗口仍可用原 `claim` 提交回复。已领取的任务超时后保留待核对状态，避免在窗口可能已经处理的情况下再次派发。使用同一个 `claim` 重交同一答复会复用处理结果。
 
-Cursor、Antigravity 等宿主从当前窗口通过 MCP 回复普通聊天时，可给 `weixin_send_message` 加 `current_chat: {}`。微信桥根据 MCP 宿主名称添加署名，例如「【Cursor·小桥】」。如宿主确知当前对话名和模型，可在 `current_chat` 中传 `title` 和 `model`。用户要求原样回包时省略 `current_chat`。重试时沿用原始参数和 `request_id`。
+通过 MCP 用 `weixin_send_message` 回复文字时，传原消息的 `reply_to`，微信桥默认根据 MCP 宿主名称添加署名，例如「【Cursor·小桥】」。已知对话名或模型时，可在 `current_chat` 中传 `title` 和 `model`，例如 `Gemini 4 Neon`。字段校验失败时，`invalid_arguments` 会附上对应的 `field`。用户要求原样回包时传 `verbatim: true`。重试时沿用原始参数和 `request_id`。
+
+默认安装的当前窗口模式由微信桥直接处理「线路」「帮助」「欢迎语」「叫我小林」「工作台」和「我的文件」。线路列出正在等待微信消息的窗口。工作台和文件由页面发布服务投递。已处理的固定口令不会进入 AI 的消息队列。设定称呼后，后续普通消息带 `preferred_name`。
 
 入站内容与平台游标在同一事务提交。平台消息以稳定编号去重，原文相同但编号不同的消息各自保留。宿主应先持久保存处理结果或完成幂等投递，再确认游标。断线时省略游标可从最后确认点续读。撤销后，原会话、事件和投递编号失效。
 
@@ -78,7 +80,7 @@ Cursor、Antigravity 等宿主从当前窗口通过 MCP 回复普通聊天时，
 
 主动通知须由管理员给宿主启用 `allowProactive`，且原会话至少收到一条带微信上下文的消息。此时省略 `reply_to` 使用该会话最新可用的上下文，平台仍可拒绝。当前启用扫码主体的一对一机器人会话、文本和 HTTPS 链接。为宿主配置附件目录后，可收发图片与文件。[腾讯公开协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)
 
-扫码确认后的欢迎语由桥接服务发给刚绑定的账号。它在绑定事务中入队，每次绑定只创建一条，独立于 MCP 宿主的普通主动通知权限。扫码确认响应未提供聊天上下文，欢迎语请求省略 `context_token`。只有返回有效消息编号才记作 `accepted`；仅成功码、回执缺失或网络结果不明时记作 `unknown`。可通过 `welcome_state` 核对平台结果，真机收到仍需单独核验。[腾讯发送协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md#sendmessage) · [无上下文场景讨论](https://github.com/Tencent/openclaw-weixin/pull/247)
+使用 `weixin_connect` 或 `setup` 的默认安装流程时，扫码页提示在原微信会话发「你好」。欢迎语在绑定事务中入队，每次绑定只创建一条。收到首条带回复上下文的消息后，通道自动使用该上下文发送欢迎语。手工 `bind` 或 `connect <account_id>` 保留原有的主动欢迎语流程。可通过 `welcome_state` 核对平台结果，`accepted` 表示平台受理，真机实收需另行确认。 [腾讯发送协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md#sendmessage)
 
 ## 多个机器人与附件
 

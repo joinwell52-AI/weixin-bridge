@@ -20,7 +20,7 @@ const deliveryState = choices('queued', 'sending', 'accepted', 'failed', 'unknow
 const event = object({
   ...scope, event_id: id, message_id: text(512), time_ms: cursor,
   content: { oneOf: [object({ type: literal('text'), text: text(16384) }), object({ type: literal('attachments') })] },
-  can_reply: { type: 'boolean' }, attachments: array(attachment)
+  can_reply: { type: 'boolean' }, attachments: array(attachment), preferred_name: text(24)
 }, ['account_id', 'conversation_id', 'event_id', 'message_id', 'time_ms', 'content', 'can_reply']);
 const result = object({
   ...scope, delivery_id: id, request_id: id,

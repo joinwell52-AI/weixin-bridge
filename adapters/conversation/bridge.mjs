@@ -4,19 +4,15 @@ import { defaultLanguage, localize } from '../../core/language.mjs';
 import { confirmedConversationModel, conversationLabel, conversationScope, isCurrentWindowListening,
   conversationTargetKey as targetKey } from './config.mjs';
 import { hostConnectionCode, hostConnectionMessage } from './connection-errors.mjs';
+import { helpCommand, myFilesCommand, preferredNameCommand, sessionsCommand, welcomeCommand, workbenchCommand } from '../../core/chat-commands.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const hashEvent = id => createHash('sha256').update(id).digest('hex').slice(0, 12);
 const codexQueueNoticeDelay = 5000;
 const sessionChoiceWindow = 5 * 60_000;
 const archiveCommand = /^(?:(?:(?:把)?(?:刚才的|这个|这份)?(?:文件|附件|图片))?(?:保存|存)到我的文件(?:夹)?|save to my files|\/save-file)[。！.!]?$/iu;
-const workbenchCommand = /^(?:(?:打开)?(?:微信桥|我的)?工作台(?:呢|在哪(?:里)?)?|\/workbench|open workspace)[？?。！.!]?$/iu;
 const cfmWorkbenchCommand = /^(?:(?:打开\s*)?(?:(?:CFM|CodeFlowMu|我的)\s*)?工作台(?:呢|在哪(?:里)?)?|\/workbench|open workspace)[？?。！.!]?$/iu;
 const cfmLineCommand = /^(?:(?:查看|切换)?(?:我的)?(?:线路|路线)(?:列表|呢|在哪(?:里)?)?|(?:我的)?对话列表|会话列表|任务列表|\/sessions|普通聊天|(?:我选|选择|选|切到)\s*[1-9]\d*)[？?。！.!]?$/iu;
-const welcomeCommand = /^(?:发(?:一下|一次)?\s*)?欢迎语(?:呢)?[？?。！.!]?$/u;
-const myFilesCommand = /^(?:(?:打开)?我的文件|\/files|my files)[。！.!]?$/iu;
-const helpCommand = /^(?:帮助|使用说明|微信桥(?:帮助|(?:使用)?说明)|\/help)[。！.!]?$/iu;
-const sessionsCommand = /^(?:会话列表|(?:我的)?对话列表|(?:我的)?线路(?:列表)?|\/sessions)[。！.!]?$/iu;
 const permanentDeliveryErrors = ['not_found', 'not_bound', 'no_reply_context', 'invalid_content', 'invalid_arguments', 'origin_denied', 'conflict'];
 const pendingDelivery = state => state === 'queued' || state === 'sending';
 
@@ -410,8 +406,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
         }
         let suppliedName;
         if (askPreferredName && !attachments.length) {
-          suppliedName = (/^(?:请?叫我|我叫)\s*(.+)$/u.exec(text) ?? /^(?:please )?call me\s+(.+)$/iu.exec(text))?.[1]
-            ?.trim().replace(/[！!。？?]+$/u, '').trim();
+          suppliedName = preferredNameCommand(text);
           const promptEvent = get('context', 'name_prompt_event');
           if (promptEvent && get('wait_notice', promptEvent) === true && !get('context', 'preferred_name') &&
               !get('context', 'name_prompt_answered') && !named && !numbered && !listsSessions && !forms.has(text)) {

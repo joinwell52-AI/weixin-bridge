@@ -18,6 +18,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-no-terminal-'));
   const fixture = join(directory, 'mock.mjs');
   const sentFile = join(directory, 'sent.jsonl');
+  const firstMessage = join(directory, 'first-message');
   const profile = join(directory, 'profile');
   const clients = [];
   t.after(async () => {
@@ -34,7 +35,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   });
   await writeFile(fixture, `
     import { setTimeout } from 'node:timers/promises';
-    import { appendFileSync } from 'node:fs';
+    import { appendFileSync, existsSync } from 'node:fs';
     const original = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
       const endpoint = new URL(url);
@@ -49,14 +50,17 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
       }
       if (endpoint.pathname.endsWith('/getupdates')) {
         await setTimeout(80, undefined, { signal: options.signal });
-        return Response.json({ ret: 0, get_updates_buf: 'next', msgs: JSON.parse(options.body).get_updates_buf ? [] : [{
-          message_type: 1, from_user_id: 'person', message_id: '203', context_token: 'local',
-          item_list: [{ type: 1, text_item: { text: '你好' } }]
-        }] });
+        if (!existsSync(${JSON.stringify(firstMessage)})) return Response.json({ ret: 0, get_updates_buf: '', msgs: [] });
+        const messages = ['叫我小林', '欢迎语呢？', '帮助', '线路？', '我的工作台', '我的文件', '你好'];
+        return Response.json({ ret: 0, get_updates_buf: 'next', msgs: JSON.parse(options.body).get_updates_buf ? [] :
+          messages.map((text, index) => ({
+            message_type: 1, from_user_id: 'person', message_id: String(203 + index), context_token: index === 0 ? 'first' : 'local',
+            item_list: [{ type: 1, text_item: { text } }]
+          })) });
       }
       if (endpoint.pathname.endsWith('/sendmessage')) {
-        const items = JSON.parse(options.body).msg.item_list;
-        appendFileSync(${JSON.stringify(sentFile)}, JSON.stringify(items[0].text_item.text) + '\\n');
+        const { context_token, item_list } = JSON.parse(options.body).msg;
+        appendFileSync(${JSON.stringify(sentFile)}, JSON.stringify({ context_token, text: item_list[0].text_item.text }) + '\\n');
       }
       return Response.json({ ret: 0, message_id: '1234' });
     };
@@ -114,14 +118,18 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   let online;
   for (let tries = 0; tries < 35; tries++) {
     online = await fetch(scan + '/state').then(reply => reply.json());
-    if (online.status === 'connected_welcome_accepted') break;
+    if (online.status === 'connected_waiting_for_message') break;
     await delay(100);
   }
-  assert.equal(online.status, 'connected_welcome_accepted');
+  assert.equal(online.status, 'connected_waiting_for_message');
   assert.equal(online.code, null);
   const onlineAttempt = await readFile(join(profile, 'setup-state.json'), 'utf8').then(JSON.parse);
   assert.equal(onlineAttempt.pid, initialAttempt.pid);
-  assert.equal((await tool(a, 'weixin_channel_status')).accounts[0].state, 'online');
+  const { accounts: [account] } = await tool(a, 'weixin_channel_status');
+  assert.equal(account.state, 'online');
+  assert.equal(account.welcome_state, 'queued');
+  await assert.rejects(readFile(sentFile), { code: 'ENOENT' });
+  await writeFile(firstMessage, '');
   const reconnected = await tool(a, 'weixin_connect', current);
   assert.equal(reconnected.state, 'online');
   assert.equal(reconnected.next_action, 'wait_in_current_chat');
@@ -148,27 +156,47 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   assert.equal((await readFile(join(profile, 'setup-state.json'), 'utf8').then(JSON.parse)).pid, initialAttempt.pid);
   await a.close();
   const { events, next_cursor: nextCursor } = await tool(b, 'weixin_read_events', { account_id: 'weixin' });
+  assert.equal(events.length, 1);
   assert.equal(events[0].content.text, '你好');
+  assert.equal(events[0].preferred_name, '小林');
   assert.ok(events[0].can_reply);
   const cursorClient = await openClient('', 'cursor-vscode');
   assert.match(cursorClient.getInstructions(), /单纯查收时，不要确认未处理的消息/u);
-  assert.match(cursorClient.getInstructions(), /普通文字回复可加 current_chat 获取宿主署名/u);
+  assert.match(cursorClient.getInstructions(), /自动给文字回复加宿主署名/u);
   assert.match(cursorClient.getInstructions(), /wait_ms/u);
   const event = events[0];
   const addressed = { account_id: event.account_id, conversation_id: event.conversation_id, reply_to: event.event_id };
   const signed = { ...addressed, request_id: 'signed-reply', content: { type: 'text', text: '已收到。' },
-    current_chat: { title: '登记测试', model: 'gpt-6.2-sol' } };
+    current_chat: { title: '登记测试', model: 'Gemini 4 Neon' } };
+  const invalid = await cursorClient.callTool({ name: 'weixin_send_message',
+    arguments: { ...signed, current_chat: { model: 'Gemini\nNeon' } } });
+  assert.equal(invalid.isError, true);
+  assert.deepEqual(invalid.structuredContent, { code: 'invalid_arguments', field: 'current_chat.model' });
   const firstReply = await tool(cursorClient, 'weixin_send_message', signed);
   assert.equal((await tool(cursorClient, 'weixin_send_message', signed)).delivery_id, firstReply.delivery_id);
-  await tool(cursorClient, 'weixin_send_message', { ...addressed, request_id: 'plain-reply', content: { type: 'text', text: '7777' } });
+  await tool(cursorClient, 'weixin_send_message', { ...addressed, request_id: 'default-signature', content: { type: 'text', text: '默认署名' } });
+  await tool(cursorClient, 'weixin_send_message', { ...addressed, request_id: 'plain-reply', verbatim: true,
+    content: { type: 'text', text: '7777' } });
   let sent;
   for (let tries = 0; tries < 35; tries++) {
-    sent = (await readFile(sentFile, 'utf8')).trim().split('\n').map(JSON.parse);
-    if (sent.includes('7777')) break;
+    sent = (await readFile(sentFile, 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    })).trim().split('\n').filter(Boolean).map(JSON.parse);
+    if (sent.some(item => item.text === '7777')) break;
     await delay(80);
   }
-  assert.equal(sent.filter(text => text === '【Cursor·小桥 · 对话 登记测试 · gpt-6.2-sol】\n已收到。').length, 1);
-  assert.ok(sent.includes('7777'));
+  const welcome = sent.filter(item => item.text.includes('我该怎么称呼你？'));
+  assert.equal(welcome.length, 1);
+  assert.equal(welcome[0].context_token, 'first');
+  assert.ok(sent.some(item => item.text === '好的，以后就叫你「小林」。' && item.context_token === 'first'));
+  assert.ok(sent.some(item => item.text.startsWith('小林，你好！我是小桥。')));
+  assert.ok(sent.some(item => item.text.startsWith('微信桥使用说明')));
+  assert.ok(sent.some(item => item.text.startsWith('当前没有正在等待微信消息的窗口')));
+  assert.equal(sent.filter(item => item.text === '当前未启用微信桥的工作台和文件发布服务。').length, 2);
+  assert.ok(sent.some(item => item.text === '【Cursor·小桥】\n默认署名'));
+  assert.equal(sent.filter(item => item.text === '【Cursor·小桥 · 对话 登记测试 · Gemini 4 Neon】\n已收到。').length, 1);
+  assert.ok(sent.some(item => item.text === '7777'));
   assert.deepEqual(await tool(cursorClient, 'weixin_read_events', {
     account_id: event.account_id, cursor: nextCursor, wait_ms: 30
   }), { events: [], next_cursor: nextCursor });

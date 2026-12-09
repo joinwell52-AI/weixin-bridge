@@ -18,18 +18,15 @@ import { openQrPage } from './qr-page.mjs';
 import { createBindingBot, bindingFailure } from './binding.mjs';
 import { defaultLanguage, localize, readLanguage } from './language.mjs';
 import { configureDefaultProfile, defaultAccount, showSetupQr, writeSetupState } from './setup.mjs';
+import { namePrompt, remarkTip } from './chat-commands.mjs';
 
 let language = defaultLanguage;
 const t = (chinese, english) => localize(language, chinese, english);
 const bindingWelcome = (setup = false) => t([
   setup ? '你好，我是小桥。微信已经连上啦！' : '你好，我是微信桥 · WXBR。微信已经连上啦！',
-  '我该怎么称呼你？可以回复「叫我小林」。',
-  '想给我换个备注名，可以点这条微信会话右上角的设置，再点「…」里的「备注名」。'
 ], [
   setup ? 'Hi, I’m Xiaoqiao. Your WeChat is connected!' : 'Hi, I’m Weixin Bridge (WXBR). Your WeChat is connected!',
-  'What should I call you? You can reply “Call me Alex”.',
-  'To give me a different display name, open this chat’s settings in WeChat and edit my remark name.'
-]).join('\n');
+]).concat(namePrompt(language), remarkTip(language)).join('\n');
 
 async function pin() {
   process.stdout.write(t('请输入手机显示的配对码（输入隐藏）：', 'Enter the pairing code from your phone (input hidden): '));
@@ -192,7 +189,9 @@ async function main() {
   }
   try {
     try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new RequestError('data_directory_in_use'); }
-    channel = openChannel(join(directory, 'channel.sqlite'));
+    const workspace = setup && configuration.autoWorkspace ? await import('./default-workspace.mjs') : undefined;
+    const workspaceEnabled = workspace?.defaultWorkspaceEnabled(process.env.WX_MCP_CONFIG) ?? false;
+    channel = openChannel(join(directory, 'channel.sqlite'), { currentChat: setup && !adapter, workspaceEnabled, language });
     if (mode === 'revoke') {
       const credentials = storage(id);
       channel.revoke(id);
@@ -245,7 +244,10 @@ async function main() {
           const nextStorage = new FileStorage(join(storagePath(id), epoch));
           const previousStorage = repair ? storage(id) : undefined;
           await nextStorage.set('credentials', credentials);
-          try { channel.bind(id, credentials.accountId, credentials.userId, bindingWelcome(setup), { resume: repair, epoch }); }
+          try {
+            channel.bind(id, credentials.accountId, credentials.userId, bindingWelcome(setup),
+              { resume: repair, epoch, welcomeOnFirstMessage: setup });
+          }
           catch (error) { await nextStorage.clear().catch(() => {}); throw error; }
           // The current epoch selects the credential revision after the binding commits.
           await previousStorage?.delete('credentials').catch(() => {});
@@ -295,18 +297,16 @@ async function main() {
       } : undefined)
       .catch(() => { channel.setStatus(alias, 'degraded'); console.error(t('通道初始化失败：', 'Could not initialize channel: ') + alias); }));
     let automaticWorkspace;
-    if (setup && configuration.autoWorkspace) {
-      const { defaultWorkspaceEnabled, readWorkspaceRuntime, runDefaultWorkspace } = await import('./default-workspace.mjs');
-      if (defaultWorkspaceEnabled(process.env.WX_MCP_CONFIG)) {
-        automaticWorkspace = () => readWorkspaceRuntime(directory);
-        jobs.push(runDefaultWorkspace({ channel, grant: grants.get('local'), directory,
-          channelConfig: process.env.WX_MCP_CONFIG, signal: shutdown.signal, language,
-          conversationEnv: profile ? process.env : undefined, handleWorkbenchCommands: !adapter,
-          report: code => console.error(code === 'relay_rate_limited'
-            ? t('免费转发限制创建新隧道，至少等待 5 分钟后重试。', 'The free relay is limiting new tunnels. Waiting at least 5 minutes before retrying.')
-            : t('工作台临时转发尚未就绪，将自动重试。', 'Temporary workspace relay is unavailable. Retrying.'))
-        }).catch(() => console.error(t('微信桥工作台无法启动。', 'Weixin Bridge workspace could not start.'))));
-      }
+    if (workspaceEnabled) {
+      const { readWorkspaceRuntime, runDefaultWorkspace } = workspace;
+      automaticWorkspace = () => readWorkspaceRuntime(directory);
+      jobs.push(runDefaultWorkspace({ channel, grant: grants.get('local'), directory,
+        channelConfig: process.env.WX_MCP_CONFIG, signal: shutdown.signal, language,
+        conversationEnv: profile ? process.env : undefined, handleWorkbenchCommands: !adapter,
+        report: code => console.error(code === 'relay_rate_limited'
+          ? t('免费转发限制创建新隧道，至少等待 5 分钟后重试。', 'The free relay is limiting new tunnels. Waiting at least 5 minutes before retrying.')
+          : t('工作台临时转发尚未就绪，将自动重试。', 'Temporary workspace relay is unavailable. Retrying.'))
+      }).catch(() => console.error(t('微信桥工作台无法启动。', 'Weixin Bridge workspace could not start.'))));
     }
     let adapterReady = !adapter, adapterFailed = false;
     if (adapter) {
@@ -327,6 +327,11 @@ async function main() {
           }
           if (adapterReady && account.state === 'online') {
             const welcome = account.welcome_state;
+            if (setup && welcome === 'queued') {
+              setupState('online', qrPage.url);
+              qrPage.setStatus('connected_waiting_for_message');
+              return;
+            }
             if (welcome !== 'queued' && welcome !== 'sending') {
               setupState('online', qrPage.url);
               qrPage.setStatus(welcome === 'accepted' ? 'connected_welcome_accepted' : 'connected_welcome_unconfirmed');
