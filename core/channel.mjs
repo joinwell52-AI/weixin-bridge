@@ -162,9 +162,14 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         AND (json_extract(content, '$.route_key') IS NULL OR json_extract(content, '$.route_key')=?)
         AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
         row.epoch, cursor, routeKey, Number(Boolean(host.mediaDirectory)), limit)
-      : list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
-        AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
-        row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit);
+      : currentChat
+        ? list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
+          AND json_extract(content, '$.route_key') IS NULL
+          AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
+          row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit)
+        : list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
+          AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
+          row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit);
     const next_cursor = rows.at(-1)?.seq ?? cursor;
     if (next_cursor > sub.issued) {
       if (routeKey) {

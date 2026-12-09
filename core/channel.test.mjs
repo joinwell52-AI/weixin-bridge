@@ -878,6 +878,9 @@ test('同一宿主多聊天窗口按聊天分线路，互不撞锁，微信侧�
   const deliveredA = await waitA;
   assert.equal(deliveredA.events.length, 1);
   assert.equal(deliveredA.events[0].content.text, '给微信桥联调的消息');
+  // Bare poll without window_title must not steal routed messages in currentChat mode.
+  const bareRead = await call('weixin_read_events', { account_id: 'training' });
+  assert.deepEqual(bareRead.events, []);
   await call('weixin_ack_events', { account_id: 'training', cursor: deliveredA.next_cursor });
   // Switch by index to chat B (sorted alphabetically: 1 = 前端修复, 2 = 微信桥联调).
   channel.commitBatch('training', 'c-2', 'c-3', [{ ...message('3'), text: '选 1' }]);
