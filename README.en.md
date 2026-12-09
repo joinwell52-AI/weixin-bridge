@@ -10,14 +10,14 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
 </p>
 
-[简体中文](README.md) · **English** · [Where to find Weixin Bridge](#where-to-find-weixin-bridge) · [Windows installation](#install-on-windows) · [User guide and tools](docs/user-manual.en.md) · [Verification](#verification)
+[简体中文](README.md) · **English** · [Where to find Weixin Bridge](#where-to-find-weixin-bridge) · [Quick start](#quick-start--installation) · [User guide and tools](docs/user-manual.en.md) · [Verification](#verification)
 
 ![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
 
 ## Where to find Weixin Bridge
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
-- **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow the [Windows setup](#install-on-windows) to start the channel and pair WeChat.
+- **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
 - **Offline package** — [Download 0.2.1](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.1/weixin-bridge-mcp-0.2.1.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.1).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
@@ -26,7 +26,7 @@
 
 | Integration | What it does | Setup |
 | --- | --- | --- |
-| **Per-chat direct binding (default)** | Bind any chat window in Antigravity IDE, Cursor, Codex, or other MCP hosts directly to WeChat. **Each chat is its own route** with an isolated wait lock and cursor. Send `/sessions` and `select 1` / `switch <name>` in WeChat or click in the mobile workspace to switch active chats. | [Windows setup](#install-on-windows) · [Tools guide](docs/tools.md) |
+| **Per-chat direct binding (default)** | Bind any chat window in Antigravity IDE, Cursor, Codex, or other MCP hosts directly to WeChat. **Each chat is its own route** with an isolated wait lock and cursor. Send `/sessions` and `select 1` / `switch <name>` in WeChat or click in the mobile workspace to switch active chats. | [Quick start](#quick-start--installation) · [Tools guide](docs/tools.md) |
 | **Standalone CLI / background sessions** | Continue an existing Codex chat, connect Cursor through its CLI, or use another compatible ACP or HTTP session host. Independent apps can call the messaging tools through MCP. | [Connect an application](#connect-an-application) · [Admin tools](docs/user-manual.en.md#mcp-tools) |
 | **CodeFlowMu task integration** | Continue an authorized task chat in WeChat. CodeFlowMu handles progress, approvals, and business receipts, with Instant Page available for forms and confirmations. | [CodeFlowMu setup in Chinese](docs/codeflowmu-host.md) |
 
@@ -45,13 +45,17 @@ Send `/workbench` in WeChat to open your switchable chat routes and personal fil
 
 </details>
 
-## Install on Windows
+## Quick Start & Installation
+
+### One-step pairing in an MCP host (recommended)
 
 You can pair WeChat directly from an MCP host (Antigravity IDE, Cursor, Codex, etc.). For a fresh installation, register `weixin-bridge-mcp` without `WX_MCP_PORT` or `WX_MCP_TOKEN` and call `weixin_connect` from the host. Weixin Bridge opens a local scan page and starts messaging in the background after phone confirmation. Enter any required pairing code on that page. Multiple chat windows in the same host share the saved WeChat binding and background channel while each chat registers as its own switchable route without lock conflicts.
 
 With a new default profile, send “Hello” in WeChat after authorizing the connection. Xiaoqiao will welcome you and ask what to call you. Weixin Bridge uses its bundled Instant Page dependency to set up the workspace in temporary relay mode (`0`) and sends the link to the same conversation. On Windows x64 it downloads and verifies the official Cloudflare client if `cloudflared` is missing. If the relay is unavailable, regular messaging can continue. Send “Open workspace” in WeChat to try again. Existing manual profiles keep using their own publisher and relay settings.
 
 The `weixin-bridge-service setup` command also creates a default local profile, assigns a loopback port and generates an importable `mcp_config.json`. If authorization expires, call `weixin_connect` again or run `weixin-bridge-service setup --repair` and scan using the same WeChat account. See the host and Instant Page sections below for AI chat routing and mobile forms.
+
+### Manual CLI installation (PowerShell example)
 
 Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.1), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 

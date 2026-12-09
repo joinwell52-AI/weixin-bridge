@@ -10,14 +10,14 @@
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
 </p>
 
-**简体中文** · [English](README.en.md) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [Windows 安装](#windows-安装) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
+**简体中文** · [English](README.en.md) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [快速安装](#快速安装与连接) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
 
 ![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
 
 ## 哪里可以找到微信桥
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
-- **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [Windows 安装说明](#windows-安装) 启动微信通道并扫码。
+- **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
 - **离线安装包** — [下载 0.2.1 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.1/weixin-bridge-mcp-0.2.1.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.1)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
@@ -26,7 +26,7 @@
 
 | 接入方式 | 可以做什么 | 配置入口 |
 | --- | --- | --- |
-| **按聊天直接接入（默认推荐）** | 在 Antigravity IDE、Cursor、Codex 等宿主的任意聊天窗口直接绑定微信。**一个聊天对应一条独立线路**，多聊天同时在线不撞锁；在微信发「线路」「选 1 / 切到 名称」或在手机工作台点选即可切换当前对话。 | [Windows 安装](#windows-安装) · [工具说明](docs/tools.md) |
+| **按聊天直接接入（默认推荐）** | 在 Antigravity IDE、Cursor、Codex 等宿主的任意聊天窗口直接绑定微信。**一个聊天对应一条独立线路**，多聊天同时在线不撞锁；在微信发「线路」「选 1 / 切到 名称」或在手机工作台点选即可切换当前对话。 | [快速安装](#快速安装与连接) · [工具说明](docs/tools.md) |
 | **独立会话 / 后台自动续聊** | 续聊 Codex 指定会话、通过 Cursor CLI 接入 Cursor，或连接支持 ACP、HTTP 会话事件的其他宿主；独立应用也可用 MCP 调用微信收发工具。 | [宿主接入](#通用宿主接入) · [内置宿主](docs/product-design.md#内置宿主接入) |
 | **CodeFlowMu 任务接入** | 从微信进入已授权的任务聊天。进度、审批和业务结果由 CodeFlowMu 处理，需要填写或确认时可用即页。 | [CodeFlowMu 配置](docs/codeflowmu-host.md) |
 
@@ -64,13 +64,17 @@
 
 普通微信真机已验证扫码、文字收发、打开链接、在已有会话中主动通知和接收入站图片。两个微信账号已接入同一本机 Codex 对话。Windows 安装回归验证了即页预填、修改保存及按原账号回读。CodeFlowMu 接入由项目方确认跑通。[分项验收记录](docs/acceptance.md)
 
-## Windows 安装
+## 快速安装与连接
+
+### 在 MCP 宿主内一键连接（推荐，跨平台）
 
 在 MCP 宿主（Antigravity IDE、Cursor、Codex 等）内可直接连接微信。登记 `weixin-bridge-mcp` 时，首次安装可省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`。在宿主聊天里调用 `weixin_connect`，微信桥会打开本机扫码页；手机确认后，微信收发在后台运行。微信要求配对码时，直接在扫码页输入。已经绑定的账号会继续使用原配置，多开聊天窗口共享同一个后台通道，并各自以独立聊天线路在线等待、互不冲突。
 
 新建默认配置时，手机确认扫码授权后，在原微信会话发一条「你好」。小桥会回复欢迎语并询问怎么称呼你。微信桥会用随 npm 包安装的即页开通工作台，通过模式 `0` 把入口发回同一会话。Windows x64 找不到 `cloudflared` 时会下载并校验官方客户端。临时转发不可用时，可继续收发微信文字，稍后在微信里发「工作台」重试。已有手工配置继续使用自己的发布服务和转发模式。
 
 也可运行 `weixin-bridge-service setup` 创建默认本机配置并打开扫码页。微信桥会自动分配并保存端口，生成可导入宿主的 `mcp_config.json`。授权失效后，在宿主里重新调用 `weixin_connect`，或运行 `weixin-bridge-service setup --repair` 用同一个微信重新绑定。AI 会话接入和手机表单分别按下文配置。
+
+### 命令行手工安装与联调（PowerShell 示例）
 
 使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.1) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
