@@ -18,7 +18,7 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.2.2 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.2/weixin-bridge-mcp-0.2.2.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.2)。
+- **离线安装包** — [下载 0.2.3 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.3/weixin-bridge-mcp-0.2.3.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.3)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -76,7 +76,7 @@
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.2) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.3) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -84,7 +84,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.2'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.3'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
@@ -146,7 +146,7 @@ Set-Location (Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App')
 | 方式 | 什么时候要设置 |
 | --- | --- |
 | **免费临时转发（模式 `0`）** | 默认安装自动配置。自行部署表单服务时，才需将 Cloudflare 分配的地址填入 `relayOrigins.free` 和宿主允许的 `origins`。使用链接期间保持微信桥和隧道在线。临时地址变化后，在原微信会话重新获取链接。 |
-| **自建转发（模式 `1`）** | 团队需要固定入口时，由管理员配置自有 HTTPS 域名、Nginx 或 Caddy 和 SSH 隧道，并将地址填入 `relayOrigins.official`。`ai.chedian.cc` 专供项目当前部署。 |
+| **自建转发（模式 `1`）** | 团队需要固定入口时，由管理员配置自有 HTTPS 域名、Nginx 或 Caddy 和 SSH 隧道。默认自动工作台只需在数据目录放置 `workspace-relay-config.json`（设置 `relayMode: 1`、`origin` 和 `tunnel`）即可直接切到自有服务器，也可在独立表单配置里填入 `relayOrigins.official`。`ai.chedian.cc` 专供项目当前部署。 |
 
 [表单配置示例](examples/forms.config.json) · [手机页部署说明](docs/mobile-pages.md) · [自建转发步骤](docs/mobile-pages.md#使用自有服务器转发)
 

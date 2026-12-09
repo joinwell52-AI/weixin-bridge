@@ -103,3 +103,65 @@ test('临时转发限流时保留可查询状态并停止立即重试', { timeou
     { state: 'relay_rate_limited' });
   assert.equal(starts, 1);
 });
+
+test('配置 workspace-relay-config.json 模式 1 时直接使用自建转发而不启动临时隧道', { timeout: 7000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-relay-mode1-'));
+  const configFile = join(directory, 'channel.json');
+  const origin = 'https://relay.example.com';
+  const tunnel = {
+    host: 'relay.example.com',
+    user: 'wxbr-relay',
+    sshPort: 22,
+    remotePort: 18790,
+    identityFile: join(directory, 'id_ed25519'),
+    knownHostsFile: join(directory, 'known_hosts')
+  };
+  await writeFile(configFile, JSON.stringify({
+    autoWorkspace: true,
+    hosts: [{ id: 'local', secretEnv: 'WX_MCP_TOKEN', accounts: ['weixin'], origins: [] }]
+  }));
+  await writeFile(join(directory, 'workspace-relay-config.json'), JSON.stringify({
+    relayMode: 1, origin, tunnel
+  }));
+  const stop = new AbortController();
+  const ready = Promise.withResolvers();
+  let tunnelCalled = false;
+  let publisherConfig;
+  const grant = { id: 'local', accounts: ['weixin'], origins: [] };
+  const channel = {
+    account: () => ({ epoch: 'binding-a', conversation: 'chat-a' }),
+    workspaceEvents: (_id, after = 0) => after ? [] : [{ seq: 1, id: 'hello', text: '你好' }],
+    invoke() {}
+  };
+  const service = runDefaultWorkspace({ channel, grant, directory, channelConfig: configFile, signal: stop.signal }, {
+    async openTunnel() {
+      tunnelCalled = true;
+      throw new Error('should_not_open_quick_tunnel');
+    },
+    async startPublisher(config, _secret, { signal, onReady }) {
+      publisherConfig = config;
+      onReady();
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    },
+    async checkPublic(checkedOrigin) {
+      assert.equal(checkedOrigin, origin);
+    },
+    async call() {
+      ready.resolve();
+      return { isError: false, data: { state: 'accepted' } };
+    }
+  });
+  t.after(async () => {
+    stop.abort();
+    await service;
+    await rm(directory, { force: true, recursive: true });
+  });
+  await ready.promise;
+  assert.equal(tunnelCalled, false);
+  assert.equal(publisherConfig.relayMode, 1);
+  assert.deepEqual(publisherConfig.relayOrigins, { official: origin });
+  assert.deepEqual(publisherConfig.officialRelayTunnel, tunnel);
+  assert.deepEqual(grant.origins, [origin]);
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace-relay.json'), 'utf8')),
+    { origin, relayMode: 1 });
+});

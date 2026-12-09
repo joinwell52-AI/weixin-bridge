@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { callFormApi } from '../adapters/conversation/forms-client.mjs';
 import { serveFormPublisher } from '../adapters/conversation/forms-entry.mjs';
+import { validOfficialRelayTunnel } from '../adapters/conversation/relay.mjs';
 import { defaultAccount, writeNewConfig } from './setup.mjs';
 import { openQuickTunnel } from './quick-tunnel.mjs';
 import { localize } from './language.mjs';
@@ -103,14 +104,27 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         } catch (error) { report(error.message); }
       }
       const [publicPort, apiPort] = await localPorts();
-      relay = await openTunnel(directory, publicPort, lifetime);
-      relay.closed.then(() => stop.abort());
-      const { origin } = relay;
+      const customRelay = read(join(directory, 'workspace-relay-config.json'));
+      const useOfficial = customRelay?.relayMode === 1 &&
+        typeof customRelay.origin === 'string' && /^https:\/\/[^/\s]+$/iu.test(customRelay.origin) &&
+        validOfficialRelayTunnel(customRelay.tunnel);
+      let origin;
+      if (useOfficial) {
+        origin = customRelay.origin;
+      } else {
+        relay = await openTunnel(directory, publicPort, lifetime);
+        relay.closed.then(() => stop.abort());
+        origin = relay.origin;
+      }
       authorizeOrigin(channelConfig, grant, origin, read(relayFile)?.origin);
-      save(relayFile, { origin });
+      save(relayFile, { origin, relayMode: useOfficial ? 1 : 0 });
       const secret = randomBytes(32).toString('base64url');
       const config = {
-        publicPort, apiPort, relayMode: 0, relayOrigins: { free: origin }, directory: join(directory, 'workspace'),
+        publicPort, apiPort,
+        relayMode: useOfficial ? 1 : 0,
+        relayOrigins: useOfficial ? { official: origin } : { free: origin },
+        ...(useOfficial && { officialRelayTunnel: customRelay.tunnel }),
+        directory: join(directory, 'workspace'),
         instantPageRoot: dirname(fileURLToPath(import.meta.resolve('instant-page-mcp/package.json'))),
         bindings: [{ account: defaultAccount, channelEnv: join(directory, 'channel.env') }]
       };
