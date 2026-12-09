@@ -93,7 +93,10 @@ export function listFormTools(language) {
     properties: { ...fieldProperties, ...properties } });
   const tableColumns = { type: 'array', minItems: 1, maxItems: 20, items: field({
     type: { enum: [...scalarTypes, 'image'] }, readonly: { type: 'boolean' }, highlight: { type: 'boolean' },
-    summary: { enum: ['sum', 'count'] }, accept: { enum: ['images', 'images_and_pdf'] },
+    summary: { enum: ['sum', 'count'] },
+    accept: { enum: ['images', 'images_and_pdf', 'images_and_documents'],
+      description: t('需要上传 Markdown、TXT、CSV 或 Office 文件时用 images_and_documents，同时接受图片和 PDF。',
+        'Use images_and_documents for Markdown, TXT, CSV, or Office files as well as images and PDFs.') },
     multiple: { type: 'boolean' }, max_files: { type: 'integer', minimum: 1, maximum: 10 },
     compute: { type: 'object', additionalProperties: false, required: ['op', 'refs'], properties: {
       op: { enum: ['mul', 'add'] }, refs: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 },
@@ -230,6 +233,8 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
     return language;
   };
   const active = share => share && share.expiresAt > Date.now() && byAccount.get(share.account)?.allows(share.epoch);
+  const formCookie = (token, share) => 'wxbr_form=' + token + '; Path=' + routeScope(share) +
+    '; Max-Age=' + Math.ceil((share.expiresAt - Date.now()) / 1000) + '; Secure; HttpOnly; SameSite=Lax';
   const shareToken = (binding, event, name) => createHmac('sha256', secret)
     .update(JSON.stringify(name === undefined ? [binding.id, event.id] : [binding.id, event.id, 'file', name])).digest('hex');
   const myFiles = createMyFiles({ root: filesRoot, byAccount, getShare, active, language, headers, fileLimits, secret,
@@ -272,16 +277,15 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
         : res.writeHead(404, headers).end();
       if (req.method !== 'GET') return res.writeHead(404, headers).end();
       if (share.libraryId) return myFiles.open(res, entry[1], share);
-      const seconds = Math.ceil((share.expiresAt - Date.now()) / 1000);
       return res.writeHead(303, { ...headers, location: share.formPath,
-        'set-cookie': 'wxbr_form=' + entry[1] + '; Path=' + routeScope(share) +
-          '; Max-Age=' + seconds + '; Secure; HttpOnly; SameSite=Lax' }).end();
+        'set-cookie': formCookie(entry[1], share) }).end();
     }
     const path = browserPath.exec(req.url ?? '');
     if (!path) return res.writeHead(404, headers).end();
     const pageRoute = '/' + path[1] + '/' + path[2];
     if (path[1] === 'w' && myFiles.handle(req, res, pageRoute)) return;
-    const share = getShare(cookie(req));
+    const token = cookie(req);
+    const share = getShare(token);
     if (!active(share) || share.pending || routeScope(share) !== pageRoute) {
       return res.writeHead(403, headers).end();
     }
@@ -290,6 +294,9 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
       res.once('close', () => clearTimeout(timer));
     }
     const binding = byAccount.get(share.account);
+    if (share.pageId && req.method === 'GET' && req.url === pageRoute + '/next') {
+      attachNextPageCookie(res, token, share);
+    }
     if (binding.resultDirectory && share.pageId && req.method === 'POST' && req.url === `/p/${share.pageId}/submit`) {
       res.once('finish', () => {
         if (res.statusCode !== 303 || pendingExports.has(share.pageId)) return;
@@ -299,6 +306,20 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
     }
     return browsers.get(share.account).emit('request', req, res);
   });
+
+  function attachNextPageCookie(res, token, parent) {
+    const writeHead = res.writeHead.bind(res);
+    res.writeHead = (status, responseHeaders) => {
+      if (status !== 303) return writeHead(status, responseHeaders);
+      const nextPath = responseHeaders?.location;
+      const pageId = typeof nextPath === 'string' && reviewPath.exec(nextPath)?.[1];
+      if (!pageId || pageId === parent.pageId || !active(parent)) return writeHead(403, headers);
+      const nextToken = createHmac('sha256', secret).update(JSON.stringify(['review-next', token, pageId])).digest('hex');
+      const next = { ...parent, pageId, formPath: nextPath, createdAt: Date.now() };
+      store.put(scope, 'share', nextToken, next);
+      return writeHead(303, { ...responseHeaders, 'set-cookie': formCookie(nextToken, next) });
+    };
+  }
 
   function serveFile(req, res, { name, sha256 }, directory) {
     let file;
@@ -399,8 +420,12 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
   async function openWorkbench(args) {
     const { binding, event } = fileEntryEvent(args);
     if (!filesRoot || !binding.libraryKey?.(event.epoch)) throw error('files_unavailable');
-    const token = createHmac('sha256', secret).update(JSON.stringify([binding.id, event.id, 'workbench'])).digest('hex');
-    let share = getShare(token);
+    const key = [binding.id, event.id, 'workbench'];
+    const originalToken = createHmac('sha256', secret).update(JSON.stringify(key)).digest('hex');
+    const originalShare = getShare(originalToken);
+    const token = originalShare && originalShare.origin !== origin
+      ? createHmac('sha256', secret).update(JSON.stringify([...key, origin])).digest('hex') : originalToken;
+    let share = token === originalToken ? originalShare : getShare(token);
     if (!share) {
       share = { account: binding.id, epoch: event.epoch, origin, libraryId: randomUUID(), workbenchEntry: true,
         title: localize(language, '打开我的工作台', 'Open my workspace'),

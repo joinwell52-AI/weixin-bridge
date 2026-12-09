@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
-const pageRoute = new RegExp(`^/p/(${uuid})(?:/(submit|export[.]csv|attachments/${uuid}))?$`, 'u');
+const pageRoute = new RegExp(`^/p/(${uuid})(?:/(submit|next|export[.]csv|attachments/${uuid}))?$`, 'u');
 const workPackageRoute = new RegExp(`^/w/(${uuid})/(form|records[.]csv|records(?:/${uuid}(?:/edit|/attachments/${uuid})?)?)$`, 'u');
 const privateHeaders = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
 

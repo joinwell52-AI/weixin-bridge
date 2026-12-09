@@ -24,17 +24,19 @@
 
 需要用户修改并确认识别结果时，改传 `initial_values`。即页用 `generate_interaction_page` 预填字段，用户编辑后主动提交，页面显示最终保存内容。微信桥按原事件分发独立链接并返回 `page_id`。公开网关也需转发 `/p/<页面ID>` 和 `/p/<页面ID>/submit`。
 
+微信表单需要逐行收集文档时，在 `weixin_create_form` 的 `table` 字段下把附件列设为 `type: "image"`、`accept: "images_and_documents"`，并使用即页 0.8.3 或更新版本。用户可以上传图片、PDF、Markdown、TXT、CSV、DOCX、XLSX 和 PPTX。需要每行上传多个文件时设置 `multiple: true` 和 `max_files`。已创建的表单沿用原来的附件规则，要放开格式时需生成新表。
+
 Codex 用 `weixin_get_form_result` 检查是否保存。传生成表单时的 `event`，或传同一微信绑定的后续消息 `event` 加创建时返回的 `page_id`。`open` 表示还未提交，`submitted` 返回实际提交的 `values` 和 `submitted_at`。结果回读只通过本机 MCP；手机入口到期后，原绑定仍可读回已保存的结果。
 
 安装微信桥和即页后，复制[配置示例](../examples/forms.config.json)。每个 `channelEnv` 指向已绑定通道的本机环境文件，内含 `WX_MCP_PORT`、`WX_MCP_TOKEN` 和 `WX_MCP_DATA_DIR`。公网代理将 `/open/<访问码>`、`/p/<页面ID>/…` 和 `/w/<登记册ID>/…` 转发到 `publicPort`。`apiPort` 只供本机 MCP 客户端调用。
 
-`relayMode` 是数字，决定新表单链接使用哪个入口。
+`relayMode` 是数字，决定新表单链接使用哪个入口。支持自动工作台的 Windows 安装在扫码并收到首条微信消息后自动启用模式 `0`。下面的配置适用于自行部署表单服务或接入自有转发服务器。
 
 日常设置通过本机管理员 MCP 的 `weixin_admin_set_relay` 和 `weixin_admin_allow_origin` 操作。保存目录用 `weixin_admin_set_page_directory` 设置，工具会复制已有页面和结果。[管理员工具](tools.md#本机管理员配置)
 
 | `relayMode` | HTTPS 来源 | 用法 |
 | --- | --- | --- |
-| `0` | `relayOrigins.free` | 免费临时转发。启动 Cloudflare Quick Tunnel 后填入分配的 HTTPS 地址。 |
+| `0` | `relayOrigins.free` | 免费临时转发。手动部署时运行 `cloudflared tunnel --url http://127.0.0.1:18790`，将 `18790` 换成实际 `publicPort`，然后填入分配的 HTTPS 地址。 |
 | `1` | `relayOrigins.official` | 使用自己的服务器和 HTTPS 域名。`https://ai.chedian.cc` 是项目部署实例。 |
 
 地址只填 HTTPS 来源，例如 `https://ai.chedian.cc`，结尾不加斜杠。将要用的地址加入对应微信桥宿主的 `origins`。从 0.1.6 起，通道服务可自动重新读取已获授权宿主的 HTTPS 来源清单，`0.1.5` 及更早版本需重启通道服务。切换 `relayMode` 后重启表单发布服务。模式 1 配好 SSH 参数后，由微信桥发布服务连接和重连。旧配置只有 `publicOrigin` 时继续使用已部署的转发。切换作用于新表单，同一原消息重试仍复用原投递。切换前先办完仍需使用的旧链接。

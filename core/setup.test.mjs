@@ -57,6 +57,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
     clients.push(client);
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'core/server.mjs')], env: {
       WX_MCP_DATA_DIR: profile, WX_MCP_CONFIG: '', WX_MCP_PORT: '', WX_MCP_TOKEN: '', WX_BRIDGE_NO_BROWSER: '1',
+      WX_BRIDGE_AUTO_WORKSPACE: '0',
       WX_CONVERSATION_CONFIG: '', WX_CONVERSATION_FORMS_ENV: '', WX_BRIDGE_LANGUAGE_FILE: join(directory, 'language.json'),
       NODE_OPTIONS: '--import=' + pathToFileURL(fixture).href
     } }));

@@ -14,7 +14,7 @@ export const defaultAccount = 'weixin';
 export const defaultProfileDirectory = (env = process.env) =>
   resolve(env.WX_MCP_DATA_DIR || join(env.LOCALAPPDATA || homedir(), 'Weixin-Bridge-Setup'));
 
-function writeNewConfig(file, body) {
+export function writeNewConfig(file, body) {
   const staging = file + '.' + randomUUID() + '.tmp';
   try {
     writeFileSync(staging, body, { flag: 'wx', mode: 0o600 });
@@ -44,7 +44,7 @@ export async function configureDefaultProfile(env = process.env) {
       await new Promise(done => server.close(done));
       const mediaDirectory = join(directory, 'media');
       mkdirSync(mediaDirectory, { recursive: true, mode: 0o700 });
-      if (!existsSync(configFile)) writeNewConfig(configFile, JSON.stringify({ hosts: [{ id: 'local',
+      if (!existsSync(configFile)) writeNewConfig(configFile, JSON.stringify({ autoWorkspace: true, hosts: [{ id: 'local',
         tokenEnv: 'WX_MCP_TOKEN', accounts: [defaultAccount], origins: [], mediaDirectory
       }] }, null, 2) + '\n');
       const settings = { WX_MCP_CONFIG: configFile, WX_MCP_DATA_DIR: directory, WX_MCP_PORT: port,
@@ -60,9 +60,15 @@ export async function configureDefaultProfile(env = process.env) {
     if (settings.WX_MCP_CONFIG !== configFile || settings.WX_MCP_DATA_DIR !== directory) {
       throw new RequestError('setup_existing_profile');
     }
-    if (!existsSync(hostFile)) writeNewConfig(hostFile, JSON.stringify({ mcpServers: { 'weixin-bridge-mcp': {
-      command: process.execPath, args: [`--env-file=${environmentFile}`, fileURLToPath(new URL('./server.mjs', import.meta.url))]
-    } } }, null, 2) + '\n');
+    if (!existsSync(hostFile)) {
+      const entry = fileURLToPath(new URL('./server.mjs', import.meta.url));
+      const autoWorkspace = env.WX_BRIDGE_AUTO_WORKSPACE !== '0' &&
+        JSON.parse(readFileSync(configFile, 'utf8').replace(/^\uFEFF/u, '')).autoWorkspace === true;
+      const host = autoWorkspace
+        ? { command: process.execPath, args: [entry], env: { WX_MCP_DATA_DIR: directory } }
+        : { command: process.execPath, args: [`--env-file=${environmentFile}`, entry] };
+      writeNewConfig(hostFile, JSON.stringify({ mcpServers: { 'weixin-bridge-mcp': host } }, null, 2) + '\n');
+    }
     return { settings, hostFile };
   } finally {
     lock.close();

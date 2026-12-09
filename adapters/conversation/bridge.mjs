@@ -392,8 +392,17 @@ export function createConversationBridge({ store, channel, ask, account, convers
           }
           return;
         }
-        const suppliedName = askPreferredName && !attachments.length &&
-          (/^(?:请?叫我|我叫)\s*(.+)$/u.exec(text) ?? /^(?:please )?call me\s+(.+)$/iu.exec(text))?.[1]?.trim();
+        let suppliedName;
+        if (askPreferredName && !attachments.length) {
+          suppliedName = (/^(?:请?叫我|我叫)\s*(.+)$/u.exec(text) ?? /^(?:please )?call me\s+(.+)$/iu.exec(text))?.[1]
+            ?.trim().replace(/[！!。？?]+$/u, '').trim();
+          const promptEvent = get('context', 'name_prompt_event');
+          if (promptEvent && get('wait_notice', promptEvent) === true && !get('context', 'preferred_name') &&
+              !get('context', 'name_prompt_answered') && !named && !numbered && !listsSessions && !forms.has(text)) {
+            put('context', 'name_prompt_answered', true);
+            if (/^(\p{Script=Han})\1$/u.test(text)) suppliedName ??= text;
+          }
+        }
         if (suppliedName && /^[\p{L}\p{M}\p{N} ·.'-]{1,24}$/u.test(suppliedName) && !/\bwww\./i.test(suppliedName)) {
           put('context', 'preferred_name', suppliedName);
           put('message', id, { state: 'reply', answer: t('好的，以后就叫你「' + suppliedName + '」。',

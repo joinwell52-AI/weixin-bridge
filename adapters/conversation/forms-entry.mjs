@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -43,7 +43,7 @@ const listen = async (server, port) => {
 };
 const close = server => server?.listening && new Promise(resolve => server.close(resolve));
 
-async function serve(config, secret) {
+export async function serveFormPublisher(config, secret, { signal, onReady } = {}) {
   if (!validPort(config.publicPort) || !isAbsolute(config.directory) || !isAbsolute(config.instantPageRoot) ||
       !Array.isArray(config.bindings) || !config.bindings.length || config.bindings.length > 20) {
     throw new Error('invalid_form_configuration');
@@ -145,7 +145,11 @@ async function serve(config, secret) {
       }).catch(() => console.error(t('微信桥无法管理官方转发。', 'Weixin Bridge could not manage the official relay.')));
     }
     console.log(t('微信桥表单发布服务已就绪。', 'The Weixin Bridge form service is ready.'));
-    await new Promise(resolve => {
+    onReady?.();
+    if (signal) {
+      try { await once(signal, 'abort', { signal }); }
+      catch (error) { if (!signal.aborted) throw error; }
+    } else await new Promise(resolve => {
       process.once('SIGINT', resolve);
       process.once('SIGTERM', resolve);
     });
@@ -176,12 +180,12 @@ async function stdio(config, secret) {
   await server.connect(new StdioServerTransport());
 }
 
-try {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(process.argv[1])) === fileURLToPath(import.meta.url)) try {
   language = readLanguage();
   const config = readConfig();
   const secret = process.env.WX_FORM_CAPABILITY;
   if (!validPort(config.apiPort) || !validSecret(secret)) throw new Error('invalid_form_configuration');
-  if (process.argv[2] === 'serve') await serve(config, secret);
+  if (process.argv[2] === 'serve') await serveFormPublisher(config, secret);
   else await stdio(config, secret);
 } catch (err) {
   const code = /^(?:invalid_form_[a-z_]+|EADDRINUSE)$/u.test(err?.message ?? '') ? err.message : 'startup_failed';

@@ -93,6 +93,12 @@ export function openChannel(file, { fetchAttachment = fetchMedia } = {}) {
   return {
     close: () => db.close(),
     account,
+    workspaceEvents(id, after = 0) {
+      const row = account(id);
+      if (!row?.active) return [];
+      return list("SELECT seq,id,content FROM events WHERE epoch=? AND seq>? AND token<>'' ORDER BY seq LIMIT 100",
+        row.epoch, after).map(event => ({ seq: event.seq, id: event.id, text: JSON.parse(event.content).text ?? '' }));
+    },
     setStatus: (id, state) => status.set(id, state),
     bindingWelcomeState(id) { return bindingWelcomeState(active(id).epoch); },
     bind(id, bot, peer, welcome, { resume = false, epoch = randomUUID() } = {}) {

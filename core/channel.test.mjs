@@ -287,6 +287,7 @@ test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 H
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(html, /<canvas id="qr"/);
+  assert.match(html, /<section id="pages" aria-labelledby="pages-title" hidden>/u);
   assert.equal(html.includes('local-qr-check'), false);
   const readState = () => fetch(page.url + '/state').then(response => response.json());
   const ready = await readState();
@@ -301,8 +302,20 @@ test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 H
   page.setStatus('welcome_sending');
   assert.deepEqual(await readState(), { ...ready, status: 'welcome_sending', code: null });
   page.setStatus('bound_welcome_unconfirmed');
-  assert.match(await fetch(url).then(response => response.text()), /欢迎语的发送结果未确认/u);
-  assert.doesNotMatch(await fetch(url).then(response => response.text()), /http-equiv="refresh"/i);
+  const connected = await fetch(url).then(response => response.text());
+  assert.match(connected, /微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接/u);
+  assert.match(connected, /<section id="pages" aria-labelledby="pages-title">/u);
+  assert.match(connected, /手机打开工作台、表单或文件链接时才需要公网转发/u);
+  assert.match(connected, /查看转发设置/u);
+  assert.doesNotMatch(connected, /http-equiv="refresh"/i);
+  const automatic = await openQrPage('zh-CN', { autoWorkspace: true });
+  t.after(() => automatic.close());
+  automatic.setStatus('connected_welcome_accepted');
+  const automaticHtml = await fetch(automatic.url).then(response => response.text());
+  assert.match(automaticHtml, /微信桥会自动启用模式 0（免费临时公网转发）/u);
+  assert.match(automaticHtml, /首次可能要下载转发组件并等待连接/u);
+  assert.match(automaticHtml, /默认使用免费的临时转发，首次开通和打开链接可能较慢。有服务器和域名时，可自建转发/u);
+  assert.match(automaticHtml, /普通微信聊天无需转发/u);
   assert.equal((await fetch(new URL('/scan/other', url))).status, 404);
   assert.equal((await fetch(url, { method: 'POST' })).status, 404);
   const english = await openQrPage('en');
@@ -379,7 +392,7 @@ test('扫码确认后自动启用收发和对话，补授权沿用原会话', { 
         const out = await sent();
         if (state?.status === 'connected_welcome_accepted' && out.filter(item => item.context_token === 'original').length === expected) {
           assert.equal(state.code, null);
-          assert.match(await fetch(url).then(reply => reply.text()), /微信已绑定，微信桥已上线/u);
+          assert.match(await fetch(url).then(reply => reply.text()), /微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接/u);
           assert.match(out.at(-1).item_list[0].text_item.text, /已登记对话/u);
           assert.equal(out.filter(item => !item.context_token).length, expected);
           const { accounts: [account] } = await channel('weixin_channel_status', {});
@@ -405,7 +418,8 @@ test('扫码确认后自动启用收发和对话，补授权沿用原会话', { 
 
   const freshDirectory = join(directory, 'fresh');
   const freshEnv = { ...env, WX_TEST_BOT: 'fresh-bot', WX_TEST_PEER: 'person',
-    WX_MCP_CONFIG: '', WX_MCP_TOKEN: '', WX_MCP_PORT: '', WX_CONVERSATION_CONFIG: '', WX_MCP_DATA_DIR: freshDirectory };
+    WX_MCP_CONFIG: '', WX_MCP_TOKEN: '', WX_MCP_PORT: '', WX_CONVERSATION_CONFIG: '', WX_MCP_DATA_DIR: freshDirectory,
+    WX_BRIDGE_AUTO_WORKSPACE: '0' };
   const entry = childArgs.slice(0, -2);
   const envPath = join(freshDirectory, 'channel.env');
   async function verifySetup(firstRun) {

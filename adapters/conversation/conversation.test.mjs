@@ -599,7 +599,7 @@ test('欢迎询问称呼，按微信绑定保存并在重启后继续转发', as
   assert.equal(sent[1].content.text, firstLabel + '收到。');
   assert.equal(profile('first').conversations[0].label, firstLabel);
   assert.equal(profile('second').conversations[0].label, '【codex·小桥 · 对话 当前对话 · 模型未确认】');
-  await deliver(a, 'first', 'name', '叫我小林');
+  await deliver(a, 'first', 'name', '叫我小林！');
   assert.match(sent.find(item => item.reply_to === 'name').content.text, /小林/u);
   assert.deepEqual(prompted, [['first', '你好', null]]);
   store.close();
@@ -610,6 +610,8 @@ test('欢迎询问称呼，按微信绑定保存并在重启后继续转发', as
   assert.deepEqual(prompted.slice(1), [['first', '继续聊', '小林'], ['second', '你好', null]]);
   assert.equal(sent.filter(item => item.account_id === 'first' && /怎么称呼/u.test(item.content.text)).length, 1);
   assert.ok(sent.some(item => item.account_id === 'second' && /怎么称呼/u.test(item.content.text)));
+  await deliver(start('second'), 'second', 'bare-name', '朱朱');
+  assert.equal(profile('second').preferredName, '朱朱');
   for (const account of ['first', 'second']) {
     assert.equal(sent.filter(item => item.account_id === account && /备注名/u.test(item.content.text)).length, 1);
   }

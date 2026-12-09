@@ -152,12 +152,14 @@ test('统一入口启用表单扩展后列出 12 个工具、跟随语言配置�
     { ref: 'price', label: 'Price', type: 'number' },
     { ref: 'quantity', label: 'Quantity', type: 'number', integer: true },
     { ref: 'amount', label: 'Total', type: 'number', readonly: true, summary: 'sum',
-      compute: { op: 'mul', refs: ['price', 'quantity'], precision: 2 } }
+      compute: { op: 'mul', refs: ['price', 'quantity'], precision: 2 } },
+    { ref: 'attachment', label: 'Attachment', type: 'image', accept: 'images_and_documents', max_files: 1 }
   ] };
   const formSchema = tools.find(tool => tool.name === 'weixin_create_form').inputSchema;
   const tableSchema = formSchema.properties.fields.items.oneOf.find(field => field.properties.type.const === 'table');
   assert.ok(tableSchema.required.includes('columns'));
   assert.deepEqual(tableSchema.properties.columns.items.properties.compute.properties.op.enum, ['mul', 'add']);
+  assert.deepEqual(tableSchema.properties.columns.items.properties.accept.enum, ['images', 'images_and_pdf', 'images_and_documents']);
   const calculated = await client.callTool({ name: 'weixin_create_form',
     arguments: { event: '0123456789ab', title: 'Products', fields: [table] } });
   assert.equal(calculated.isError, false);

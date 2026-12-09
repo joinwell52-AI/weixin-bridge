@@ -14,15 +14,15 @@ const chineseLabels = {
   browser_verification: '请输入手机微信显示的配对码。',
   verification_submitted: '配对码已提交，等待微信确认。',
   refreshing: '二维码已过期，正在获取新码…',
-  bound: '微信绑定成功。启动微信桥后，发一条消息即可验证。',
+  bound: '微信扫码授权成功。启动微信桥后，请在手机微信里发送「你好」，完成聊天连接。',
   welcome_sending: '微信绑定成功，正在主动发送欢迎语…',
   connecting: '微信已确认授权，正在启动收发服务…',
   connecting_welcome: '微信桥已上线，正在主动发送欢迎语…',
-  connected_welcome_accepted: '微信已绑定，微信桥已上线。欢迎语已由微信平台受理，请在手机会话中查看。',
-  connected_welcome_unconfirmed: '微信已绑定，微信桥已上线。欢迎语的发送结果未确认。',
+  connected_welcome_accepted: '微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接。',
+  connected_welcome_unconfirmed: '微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接。',
   bound_connection_unavailable: '微信已确认授权，微信桥暂未上线。请返回宿主查看微信桥状态。',
-  bound_welcome_accepted: '微信平台已受理欢迎语，请在手机会话中查看。',
-  bound_welcome_unconfirmed: '微信绑定成功，欢迎语的发送结果未确认。',
+  bound_welcome_accepted: '微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接。',
+  bound_welcome_unconfirmed: '微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接。',
   qr_expired: '二维码已过期，请重新启动扫码绑定。',
   qr_binding_exists: '微信提示已有绑定。请先核对现有连接，再决定是否更换。',
   binding_account_mismatch: '请用原先绑定的微信扫码。现有绑定仍保留。',
@@ -38,21 +38,23 @@ const englishLabels = {
   browser_verification: 'Enter the pairing code displayed in WeChat on your phone.',
   verification_submitted: 'Pairing code submitted. Waiting for WeChat confirmation.',
   refreshing: 'QR code expired. Getting a new code…',
-  bound: 'WeChat is connected. Start Weixin Bridge and send a test message.',
+  bound: 'WeChat authorization succeeded. Start Weixin Bridge, then send “Hello” from WeChat on your phone to finish connecting the chat.',
   welcome_sending: 'WeChat is connected. Sending the welcome message…',
   connecting: 'WeChat confirmed authorization. Starting Weixin Bridge…',
   connecting_welcome: 'Weixin Bridge is online. Sending the welcome message…',
-  connected_welcome_accepted: 'WeChat is bound and Weixin Bridge is online. WeChat accepted the welcome message. Check the conversation on your phone.',
-  connected_welcome_unconfirmed: 'WeChat is bound and Weixin Bridge is online. Delivery of the welcome message is unconfirmed.',
+  connected_welcome_accepted: 'WeChat authorization succeeded. Send “Hello” from WeChat on your phone to finish connecting the chat.',
+  connected_welcome_unconfirmed: 'WeChat authorization succeeded. Send “Hello” from WeChat on your phone to finish connecting the chat.',
   bound_connection_unavailable: 'WeChat confirmed authorization. Check the Weixin Bridge status in your host.',
-  bound_welcome_accepted: 'WeChat accepted the welcome message. Check the conversation on your phone.',
-  bound_welcome_unconfirmed: 'WeChat is connected. Delivery of the welcome message is unconfirmed.',
+  bound_welcome_accepted: 'WeChat authorization succeeded. Send “Hello” from WeChat on your phone to finish connecting the chat.',
+  bound_welcome_unconfirmed: 'WeChat authorization succeeded. Send “Hello” from WeChat on your phone to finish connecting the chat.',
   qr_expired: 'The QR code expired. Start a new connection attempt.',
   qr_binding_exists: 'WeChat reports an existing connection. Check that connection before replacing it.',
   binding_account_mismatch: 'Scan using the previously connected WeChat account. The existing binding is preserved.',
   qr_network_unavailable: 'WeChat confirmation is unavailable. Check your network and try again.',
   qr_binding_failed: 'WeChat did not confirm the connection. Return to your host to retry.'
 };
+
+const pairedStatuses = ['connected_welcome_accepted', 'connected_welcome_unconfirmed', 'bound_welcome_accepted', 'bound_welcome_unconfirmed'];
 
 function qrCells(value) {
   const qr = new QRCode(-1, errorLevels.M);
@@ -61,7 +63,7 @@ function qrCells(value) {
   return qr.modules.map(row => row.map(Number));
 }
 
-function render(current, language) {
+function render(current, language, autoWorkspace) {
   const labels = localize(language, chineseLabels, englishLabels);
   const title = localize(language, '微信桥 · 手机扫码', 'Weixin Bridge · Scan with WeChat');
   const qrLabel = localize(language, '微信绑定二维码', 'WeChat connection QR code');
@@ -69,6 +71,17 @@ function render(current, language) {
   const pinLabel = localize(language, '微信配对码', 'WeChat pairing code');
   const confirmLabel = localize(language, '确认配对', 'Confirm pairing');
   const pinError = localize(language, '配对码未提交，请检查后重试。', 'The code was not submitted. Check it and try again.');
+  const pagesTitle = localize(language, '在手机打开工作台', 'Open your workspace on your phone');
+  const pagesHint = autoWorkspace ? localize(language,
+    '发来第一条微信消息后，微信桥会自动启用模式 0（免费临时公网转发），并把工作台链接发回这个微信会话。首次可能要下载转发组件并等待连接，请稍等。',
+    'After your first WeChat message, Weixin Bridge starts the free temporary relay (mode 0) and sends the workspace link to the same chat. On first use, downloading the relay component and connecting may take a while.') : localize(language,
+    '手机打开工作台、表单或文件链接时才需要公网转发。请先按说明配置转发，开通后在原微信会话发「工作台」。',
+    'Set up a public relay when you want to open workspace, form, or file links on your phone. After setup, send “Open workspace” in the same WeChat chat.');
+  const pagesNote = localize(language,
+    '手机打开工作台、表单、图片预览或文件下载链接需要转发。默认使用免费的临时转发，首次开通和打开链接可能较慢。有服务器和域名时，可自建转发。普通微信聊天无需转发。',
+    'Opening workspace, form, image preview, or file download links on your phone requires a relay. The default temporary relay is free and may be slow to start or load. You can host your own relay if you have a server and domain. Regular WeChat chat works without a relay.');
+  const pagesLink = localize(language, '查看转发设置', 'View relay setup');
+  const pagesGuide = localize(language, 'README.md#即页与手机访问', 'README.en.md#connect-instant-page');
   return `<!doctype html><html lang="${language}"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
@@ -81,6 +94,8 @@ canvas{display:block;width:min(100%,410px);height:auto;margin:0 auto;image-rende
 canvas[hidden]{display:none}
 form{margin-top:18px} label{display:block;margin-bottom:8px} input,button{font:inherit;padding:10px}
 input{width:8em;border:1px solid #9ab4a5;border-radius:6px} button{margin-left:8px;color:white;background:#176641;border:0;border-radius:6px}
+#pages{margin-top:20px;padding:16px 18px;border:1px solid #d4e4d9;border-radius:12px;background:#f5faf7;text-align:left}
+#pages h2{margin:0;font-size:16px}#pages p{margin:6px 0;font-size:14px}#pages a{color:#176641;font-weight:650}
 </style>
 <main><h1>${title}</h1>
 <p id="status" role="status">${labels[current.status]}</p>
@@ -90,13 +105,21 @@ input{width:8em;border:1px solid #9ab4a5;border-radius:6px} button{margin-left:8
   <input id="pin" type="text" inputmode="numeric" pattern="[0-9]{1,12}" maxlength="12" required>
   <button type="submit">${confirmLabel}</button>
 </form>
+<section id="pages" aria-labelledby="pages-title"${pairedStatuses.includes(current.status) ? '' : ' hidden'}>
+  <h2 id="pages-title">${pagesTitle}</h2>
+  <p>${pagesHint}</p>
+  <p>${pagesNote}</p>
+  <a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/${pagesGuide}" target="_blank" rel="noopener noreferrer">${pagesLink}</a>
+</section>
 </main>
 <script>
 const labels = ${JSON.stringify(labels)};
+const pairedStatuses = ${JSON.stringify(pairedStatuses)};
 const canvas = document.getElementById('qr');
 const status = document.getElementById('status');
 const form = document.getElementById('pair');
 const pin = document.getElementById('pin');
+const pages = document.getElementById('pages');
 form.addEventListener('submit', async event => {
   event.preventDefault();
   const button = form.querySelector('button');
@@ -119,6 +142,7 @@ function show(value) {
   status.textContent = labels[value.status];
   form.hidden = value.status !== 'browser_verification';
   canvas.hidden = !value.code;
+  pages.hidden = !pairedStatuses.includes(value.status);
   if (value.code && painted !== value.generation) {
     const side = (value.code.length + 8) * 10;
     canvas.width = canvas.height = side;
@@ -149,7 +173,7 @@ show(${JSON.stringify(current)});
 </script></html>`;
 }
 
-export async function openQrPage(language = defaultLanguage) {
+export async function openQrPage(language = defaultLanguage, { autoWorkspace = false } = {}) {
   const path = '/scan/' + randomUUID();
   const statePath = path + '/state';
   const verifyPath = path + '/verify';
@@ -198,7 +222,7 @@ export async function openQrPage(language = defaultLanguage) {
       ...privateHeaders,
       'content-type': 'text/html; charset=utf-8',
       'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
-    }).end(render(current, localize(language, 'zh-CN', 'en')));
+    }).end(render(current, localize(language, 'zh-CN', 'en'), autoWorkspace));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

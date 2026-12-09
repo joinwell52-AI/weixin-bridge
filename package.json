@@ -1,6 +1,6 @@
 {
   "name": "weixin-bridge-mcp",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "mcpName": "io.github.joinwell52-AI/weixin-bridge",
   "description": "微信桥 · Weixin Bridge MCP",
   "license": "MIT",
@@ -50,6 +50,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
     "@wechatbot/wechatbot": "2.2.0",
+    "instant-page-mcp": "0.8.3",
     "qrcode-terminal": "0.12.0"
   }
 }

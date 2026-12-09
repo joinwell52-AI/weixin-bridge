@@ -18,7 +18,7 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [Windows 安装说明](#windows-安装) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.1.7 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.7/weixin-bridge-mcp-0.1.7.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.7)。
+- **离线安装包** — [下载 0.1.8 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.1.8/weixin-bridge-mcp-0.1.8.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.8)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -64,9 +64,11 @@
 
 0.1.6 支持在 MCP 宿主内直接连接微信。登记 `weixin-bridge-mcp` 时，首次安装可省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`。在宿主里调用 `weixin_connect`，微信桥会打开本机扫码页。手机确认后，微信收发在后台运行。微信要求配对码时，直接在扫码页输入。已经绑定的账号会继续使用原配置，多开宿主窗口共享同一个后台通道。
 
+新建默认配置时，手机确认扫码授权后，在原微信会话发一条「你好」。微信桥会用随 npm 包安装的即页开通工作台，通过模式 `0` 把入口发回同一会话。Windows x64 找不到 `cloudflared` 时会下载并校验官方客户端。临时转发不可用时，可继续收发微信文字，稍后在微信里发「工作台」重试。已有手工配置继续使用自己的发布服务和转发模式。
+
 也可运行 `weixin-bridge-service setup` 创建默认本机配置并打开扫码页。微信桥会自动分配并保存端口，生成可导入宿主的 `mcp_config.json`。授权失效后，在宿主里重新调用 `weixin_connect`，或运行 `weixin-bridge-service setup --repair` 用同一个微信重新绑定。AI 会话接入和手机表单分别按下文配置。
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.7) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.1.8) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -74,7 +76,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.1.7'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.1.8'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
@@ -129,12 +131,14 @@ Set-Location (Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App')
 
 ## 即页与手机访问
 
-**普通微信聊天无需配置公网转发。** 手机要打开本机生成的表单、预览图片或下载文件时，才需要 HTTPS 入口。表单记录和图片保存在运行微信桥的电脑上。
+**手机打开工作台、表单、图片预览或文件下载链接需要转发服务。** 默认使用免费的临时转发，首次开通和打开链接可能较慢。有服务器和域名时，可自建转发。普通微信聊天无需配置公网转发，表单记录和图片保存在运行微信桥的电脑上。
 
-| 方式 | 安装后的配置 |
+**支持自动工作台的 Windows 安装会默认启用模式 `0`。** 扫码后，在微信发一条「你好」。微信桥首次可能要下载转发组件并建立连接，工作台链接准备好后会发回原微信会话。手机用户直接点链接即可。
+
+| 方式 | 什么时候要设置 |
 | --- | --- |
-| **临时公网转发（模式 `0`）** | 无需购买域名或服务器。安装 `cloudflared` 后运行 `cloudflared tunnel --url http://127.0.0.1:18790`。`18790` 是示例里的表单发布端口 `publicPort`。把命令生成的 `https://…trycloudflare.com` 地址填入 `relayOrigins.free` 和宿主允许的 `origins`，设置 `relayMode: 0`，再启动或重启表单发布服务。使用手机链接期间保持隧道运行。重新创建隧道后，若地址变化，需要更新配置并重新获取链接。 |
-| **自建转发（模式 `1`）** | 使用自己的 HTTPS 域名、Nginx 或 Caddy 和 SSH 隧道。填入 `relayOrigins.official`，设置 `relayMode: 1`。`ai.chedian.cc` 专供项目当前部署。 |
+| **免费临时转发（模式 `0`）** | 默认安装自动配置。自行部署表单服务时，才需将 Cloudflare 分配的地址填入 `relayOrigins.free` 和宿主允许的 `origins`。使用链接期间保持微信桥和隧道在线。临时地址变化后，在原微信会话重新获取链接。 |
+| **自建转发（模式 `1`）** | 团队需要固定入口时，由管理员配置自有 HTTPS 域名、Nginx 或 Caddy 和 SSH 隧道，并将地址填入 `relayOrigins.official`。`ai.chedian.cc` 专供项目当前部署。 |
 
 [表单配置示例](examples/forms.config.json) · [手机页部署说明](docs/mobile-pages.md) · [自建转发步骤](docs/mobile-pages.md#使用自有服务器转发)
 

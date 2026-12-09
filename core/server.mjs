@@ -8,6 +8,7 @@ import { listTools, validArguments } from './tools.mjs';
 import { localize, readLanguage } from './language.mjs';
 import { defaultAccount, readDefaultProfile, readSetupState } from './setup.mjs';
 import { hasDefaultBinding, launchDefaultSetup } from './setup-launcher.mjs';
+import { defaultWorkspaceEnabled, readWorkspaceRuntime, workspaceRelayStarting } from './default-workspace.mjs';
 import {
   createFormsToolCaller,
   formatToolResult,
@@ -40,7 +41,13 @@ if (formsEnv !== undefined && formsEnv !== '') {
     console.error(`weixin-bridge-mcp: WX_CONVERSATION_FORMS_ENV disabled (${code})`);
   }
 }
-const tools = [...(useDefaultProfile ? [connectTool] : []), ...baseTools, ...(forms?.tools ?? [])];
+let autoWorkspace = false;
+if (useDefaultProfile && !forms) {
+  try { autoWorkspace = defaultWorkspaceEnabled(readDefaultProfile()?.WX_MCP_CONFIG); }
+  catch { /* Leave profile diagnostics to the existing connection tools. */ }
+}
+const tools = [...(useDefaultProfile ? [connectTool] : []), ...baseTools,
+  ...(forms?.tools ?? (autoWorkspace ? listFormTools(language) : []))];
 const server = new Server({ name: 'weixin-bridge-mcp', version: packageInfo.version }, { capabilities: { tools: {} } });
 const call = createChannelClient({ port: process.env.WX_MCP_PORT, secret: process.env.WX_MCP_TOKEN });
 async function callDefault(name, args) {
@@ -66,6 +73,26 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
   if (forms && formToolRoutes.has(name)) {
     const { result, isError } = await forms.call(name, args);
     return formatToolResult(result, isError);
+  }
+  if (autoWorkspace && formToolRoutes.has(name)) {
+    try {
+      const profile = readDefaultProfile();
+      const workspace = profile && readWorkspaceRuntime(profile.WX_MCP_DATA_DIR);
+      if (workspace?.state === 'ready') {
+        const callForm = createFormsToolCaller({ apiPort: workspace.apiPort, secret: workspace.secret, language });
+        const { result, isError } = await callForm(name, args);
+        return formatToolResult(result, isError);
+      }
+      if (workspace?.state === 'relay_unavailable') {
+        return formatToolResult({ code: 'relay_unavailable', message: localize(language,
+          '工作台的临时公网转发暂不可用，微信聊天可以继续。', 'The temporary workspace relay is unavailable. You can keep chatting.') }, true);
+      }
+      if (workspace?.state === 'starting') {
+        return formatToolResult({ code: 'relay_starting', message: workspaceRelayStarting(language) }, true);
+      }
+    } catch { /* Report the same safe diagnostic for an unreadable or unstarted service. */ }
+    return formatToolResult({ code: 'form_service_unavailable', message: localize(language,
+      '扫码授权后，请先在手机微信里发送「你好」。微信桥会自动配置工作台。', 'After scanning, send “Hello” from WeChat on your phone. The workspace is set up automatically.') }, true);
   }
   let output, isError = false;
   try {

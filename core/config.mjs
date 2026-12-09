@@ -53,7 +53,7 @@ export function loadServiceConfig(env = process.env) {
       allowProactive: entry.allowProactive === true, mediaDirectory, secret });
     secrets.add(secret);
   }
-  return { port: Number(env.WX_MCP_PORT), grants };
+  return { port: Number(env.WX_MCP_PORT), grants, autoWorkspace: config.autoWorkspace === true };
 }
 
 export function watchServiceOrigins({ port, grants }, env = process.env) {

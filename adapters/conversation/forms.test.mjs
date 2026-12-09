@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const packageRoot = process.env.WX_TEST_PACKAGE_ROOT ?? fileURLToPath(new URL('../../', import.meta.url));
 const load = path => import(pathToFileURL(join(packageRoot, path)));
 const { openStore } = await load('adapters/store.mjs');
-const { createFormApi, createFormPublisher, resolveFormRelay } = await load('adapters/conversation/forms.mjs');
+const { createFormApi, createFormPublisher, listFormTools, resolveFormRelay } = await load('adapters/conversation/forms.mjs');
 const { createPageClient } = await load('adapters/codeflowmu/page-client.mjs');
 const { fileFolderScope, fileUserKey } = await load('adapters/conversation/file-folder-grants.mjs');
 
@@ -19,6 +19,12 @@ const origin = 'https://forms.example.test';
 const relayOrigins = { free: origin, official: 'https://official.example.test' };
 const secret = 'test-form-gateway-capability-do-not-use';
 const form = (event, title) => ({ event, title, fields: [{ ref: 'item', label: '项目', type: 'text' }] });
+
+test('微信表单工具公开文档附件选项', () => {
+  const [create] = listFormTools('zh-CN');
+  const columns = create.inputSchema.properties.fields.items.oneOf.find(field => field.properties.columns).properties.columns;
+  assert.ok(columns.items.properties.accept.enum.includes('images_and_documents'));
+});
 
 test('我的文件按微信用户隔离，手机可上传下载，管理员授权即时生效且只读', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-my-files-'));
@@ -692,6 +698,25 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
   const receipt = (await visit(path, cookie)).html;
   assert.match(receipt, /role="status"/u);
   assert.match(receipt, /<output\b[^>]*>修改后的值<\/output>/u);
+  assert.match(receipt, /href="\/p\/[a-f0-9-]+\/next"/u);
+  assert.equal((await visit(path + '/next')).status, 403);
+  assert.equal((await visit(path + '/next', cookie, 'ignored=1')).status, 404);
+  const continuation = await visit(path + '/next', cookie);
+  assert.equal(continuation.status, 303);
+  const nextPath = continuation.headers.location;
+  assert.match(nextPath, /^\/p\/[a-f0-9-]{36}$/u);
+  assert.notEqual(nextPath, path);
+  const nextCookieHeader = continuation.headers['set-cookie'][0];
+  assert.ok(nextCookieHeader.includes('Path=' + nextPath + ';'));
+  const nextCookie = nextCookieHeader.split(';')[0];
+  assert.equal((await visit(nextPath, cookie)).status, 403);
+  assert.equal((await visit(path, nextCookie)).status, 403);
+  const next = await visit(nextPath, nextCookie);
+  assert.equal(next.status, 200);
+  const nextToken = /name="form_token" value="([^"]+)"/u.exec(next.html)[1];
+  const nextBody = new URLSearchParams({ form_token: nextToken, action: 'page-submit', 'field.item': '第二次核对' });
+  assert.equal((await visit(nextPath + '/submit', nextCookie, nextBody.toString())).status, 303);
+  assert.deepEqual((await readResult({ event: own, page_id: nextPath.slice(3) })).values, { item: '第二次核对' });
   const apiUrl = 'http://127.0.0.1:' + api.address().port + '/v1/forms/result';
   const response = await fetch(apiUrl, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
     body: JSON.stringify({ event: later, page_id }) });
@@ -713,7 +738,7 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
 
   await publish({ event: register, title: '车辆登记册', fields: [{ ref: 'cars', label: '车辆', type: 'table', columns: [
     { ref: 'plate', label: '车牌', type: 'text', required: true },
-    { ref: 'photo', label: '照片', type: 'image' }
+    { ref: 'photo', label: '车辆附件', type: 'image', accept: 'images_and_documents', multiple: true }
   ] }] });
   const registerEntry = await visit(new URL(link).pathname);
   const registerPath = registerEntry.headers.location;
@@ -729,7 +754,9 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
     row.set('field.cars[0].plate', plate);
     return row;
   };
-  const createToken = readToken((await visit(registerPath, registerCookie)).html);
+  const registerPage = await visit(registerPath, registerCookie);
+  assert.match(registerPage.html, /name="field\.cars\[0\]\.photo"[^>]*accept="[^"]*text\/markdown[^"]*\.docx[^"]*"/u);
+  const createToken = readToken(registerPage.html);
   assert.ok(createToken);
   const initial = await multipart(registerPath, makeRow(createToken, '苏A11111'));
   assert.equal((await visit(registerPath, registerCookie, initial.payload, { type: initial.type })).status, 303);
@@ -752,6 +779,8 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
   assert.ok(firstPhotoToken);
   const firstPhoto = makeRow(firstPhotoToken, '苏A44444');
   firstPhoto.set('field.cars[0].photo', photo, '首次车照.png');
+  const markdown = '# 交车说明\n保留 Markdown 原文';
+  firstPhoto.append('field.cars[0].photo', new Blob([markdown], { type: 'text/markdown' }), '交车说明.md');
   const firstUpload = await multipart(plainEditPath, firstPhoto);
   assert.equal((await visit(plainEditPath, registerCookie, firstUpload.payload, { type: firstUpload.type })).status, 303);
   const promoted = await visit(recordPath(createToken), registerCookie);
@@ -760,6 +789,13 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
   const promotedImage = /(?:href|src)="([^"]+\/attachments\/[a-f0-9-]{36})"/u.exec(promoted.html)?.[1];
   assert.ok(promotedImage);
   assert.equal((await visit(promotedImage, registerCookie)).status, 200);
+  const markdownPath = /<a\b[^>]*data-ipm-att-href="([^"]+)"[^>]*>交车说明\.md<\/a>/u.exec(promoted.html)?.[1];
+  assert.ok(markdownPath);
+  assert.equal((await visit(markdownPath, cookie)).status, 403);
+  const preview = await visit(markdownPath, registerCookie);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers['content-type'], 'text/plain; charset=utf-8');
+  assert.equal(preview.html, markdown);
 
   const row = makeRow(imageToken, '苏A11111');
   row.set('field.cars[0].photo', photo, '原车照.png');
@@ -792,6 +828,7 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
 
   binding.live = false;
   assert.equal((await visit(path, cookie)).status, 403);
+  assert.equal((await visit(nextPath, nextCookie)).status, 403);
   assert.equal((await visit(editPath, registerCookie)).status, 403);
   await assert.rejects(readResult({ event: later, page_id }), /review_not_found/);
 });
