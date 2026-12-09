@@ -26,7 +26,12 @@ const hostNames = new Map([['codex', 'codex'], ['codex-queue', 'codex'], ['curso
 export const conversationTargetKey = target => createHash('sha256')
   .update(JSON.stringify(target.kind === 'http-session-events'
     ? [target.kind, new URL(target.endpoint).href.replace(/\/$/u, ''), target.sessionId]
+    : target.kind === 'current-window' ? [target.kind, target.sessionId, target.tokenEnv]
     : [target.kind, target.command, target.args ?? [], target.workspace, target.sessionId])).digest('hex');
+
+export const windowQueueKey = target => 'window:' + conversationTargetKey(target);
+export const isCurrentWindowListening = (store, scope, target) =>
+  (store?.get(scope, 'window_presence', windowQueueKey(target)) ?? 0) >= Date.now() - 45_000;
 
 export const confirmedConversationModel = value =>
   typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/u.test(value) && !/\bwww\./i.test(value) ? value : undefined;
@@ -34,7 +39,8 @@ export const confirmedConversationModel = value =>
 export function conversationLabel(target, { assistantName, showHost, model, language = defaultLanguage } = {}) {
   const hostName = target.hostName ?? hostNames.get(target.kind);
   const host = showHost && assistantName && hostName ? hostName + '·' : '';
-  const title = assistantName ? assistantName + ' · ' + localize(language, '对话 ', 'Chat ') + target.name : target.name;
+  const name = target.name ? localize(language, '对话 ', 'Chat ') + target.name : '';
+  const title = assistantName ? [assistantName, name].filter(Boolean).join(' · ') : target.name;
   return '【' + host + title + (model ? ' · ' + model : '') + '】';
 }
 
@@ -52,7 +58,8 @@ export function readConversationProfile(config, env = process.env, language = de
           ? confirmedConversationModel(store?.get(scope, 'target_model', conversationTargetKey(target))) ??
             localize(language, '模型未确认', 'Model unconfirmed')
           : undefined;
-        return { name, kind, selected: name === selected, label: conversationLabel(target, { ...config, language, model }) };
+        return { name, kind, selected: name === selected, label: conversationLabel(target, { ...config, language, model }),
+          ...(kind === 'current-window' && { listening: isCurrentWindowListening(store, scope, target) }) };
       }) };
   } finally { store?.close(); }
 }
@@ -71,7 +78,17 @@ export function validConversationTarget(target) {
   if (!target || !validConversationName(target.name) || !session(target.sessionId) ||
       (target.hostName !== undefined && (!validConversationName(target.hostName) || /\bwww\./iu.test(target.hostName)))) return false;
   if (target.kind === 'http-session-events') return validHttpTarget(target);
+  if (target.kind === 'current-window') {
+    return /^[A-Za-z0-9_-]{1,128}$/u.test(target.sessionId) &&
+      typeof target.tokenEnv === 'string' && /^WX_CONVERSATION_WINDOW_[A-Z0-9_]+$/u.test(target.tokenEnv);
+  }
   return localKinds.has(target.kind) && absolute(target.command) && absolute(target.workspace) &&
     (target.args === undefined || (Array.isArray(target.args) && target.args.every(arg =>
       typeof arg === 'string' && !arg.includes('\0'))));
+}
+
+export function uniqueWindowTargets(targets) {
+  const windows = targets.filter(target => target.kind === 'current-window');
+  return new Set(windows.map(target => target.sessionId)).size === windows.length &&
+    new Set(windows.map(target => target.tokenEnv)).size === windows.length;
 }

@@ -180,7 +180,7 @@ async function main() {
   }
   async function listen() {
     const { port, grants } = configuration;
-    server = createChannelServer(channel, grants);
+    server = createChannelServer(channel, grants, shutdown.signal);
     server.listen(port, '127.0.0.1');
     try { await once(server, 'listening'); }
     catch (error) {
@@ -210,8 +210,9 @@ async function main() {
       if (mode === 'bind' && previous?.active) throw new RequestError('already_bound');
       if (!desktopPairing && (!process.stdin.isTTY || !process.stdout.isTTY)) throw new RequestError('interactive_terminal_required');
       if (connect || process.argv.includes('--qr-page')) {
-        qrPage = await openQrPage(language, { autoWorkspace: setup && configuration.autoWorkspace &&
-          process.env.WX_BRIDGE_AUTO_WORKSPACE !== '0' && !process.env.WX_CONVERSATION_FORMS_ENV && !profile });
+        qrPage = await openQrPage(language, { hostName: process.env.WX_BRIDGE_HOST_NAME,
+          mode: process.env.WX_BRIDGE_PAIRING_MODE, autoWorkspace: setup && configuration.autoWorkspace &&
+          process.env.WX_BRIDGE_AUTO_WORKSPACE !== '0' && !process.env.WX_CONVERSATION_FORMS_ENV });
         setupState('pairing', qrPage.url);
         console.log(t('请在电脑浏览器打开扫码页：', 'Open the scan page in your computer browser: ') + qrPage.url);
         if (setup && !process.argv.includes('--no-open') && process.env.WX_BRIDGE_NO_BROWSER !== '1') showSetupQr(qrPage.url);
@@ -293,19 +294,24 @@ async function main() {
         shutdown.abort();
       } : undefined)
       .catch(() => { channel.setStatus(alias, 'degraded'); console.error(t('通道初始化失败：', 'Could not initialize channel: ') + alias); }));
+    let automaticWorkspace;
     if (setup && configuration.autoWorkspace) {
-      const { defaultWorkspaceEnabled, runDefaultWorkspace } = await import('./default-workspace.mjs');
+      const { defaultWorkspaceEnabled, readWorkspaceRuntime, runDefaultWorkspace } = await import('./default-workspace.mjs');
       if (defaultWorkspaceEnabled(process.env.WX_MCP_CONFIG)) {
+        automaticWorkspace = () => readWorkspaceRuntime(directory);
         jobs.push(runDefaultWorkspace({ channel, grant: grants.get('local'), directory,
           channelConfig: process.env.WX_MCP_CONFIG, signal: shutdown.signal, language,
-          report: () => console.error(t('工作台临时转发尚未就绪，将自动重试。', 'Temporary workspace relay is unavailable. Retrying.'))
+          conversationEnv: profile ? process.env : undefined, handleWorkbenchCommands: !adapter,
+          report: code => console.error(code === 'relay_rate_limited'
+            ? t('免费转发限制创建新隧道，至少等待 5 分钟后重试。', 'The free relay is limiting new tunnels. Waiting at least 5 minutes before retrying.')
+            : t('工作台临时转发尚未就绪，将自动重试。', 'Temporary workspace relay is unavailable. Retrying.'))
         }).catch(() => console.error(t('微信桥工作台无法启动。', 'Weixin Bridge workspace could not start.'))));
       }
     }
     let adapterReady = !adapter, adapterFailed = false;
     if (adapter) {
       jobs.push(adapter.runConversationService({ config: { ...profile, conversation: channel.account(id).conversation },
-        signal: shutdown.signal, onReady: () => { adapterReady = true; } }).catch(() => {
+        signal: shutdown.signal, automaticWorkspace, onReady: () => { adapterReady = true; } }).catch(() => {
         adapterFailed = true;
         console.error(t('对话适配器启动失败。', 'The conversation adapter could not start.'));
       }));

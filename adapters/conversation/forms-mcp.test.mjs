@@ -125,7 +125,14 @@ test('统一入口启用表单扩展后列出 12 个工具、跟随语言配置�
   assert.equal(tools.length, 12);
   assert.equal(new Set(tools.map(tool => tool.name)).size, 12);
   assert.deepEqual(tools.map(tool => tool.name), expectedTools.map(tool => tool.name));
-  assert.deepEqual(tools.map(tool => tool.description), expectedTools.map(tool => tool.description));
+  for (const [index, tool] of tools.entries()) {
+    if (tool.name === 'weixin_send_message') {
+      assert.ok(tool.description.startsWith(expectedTools[index].description + ' '));
+      assert.ok(tool.inputSchema.properties.current_chat);
+    } else {
+      assert.equal(tool.description, expectedTools[index].description);
+    }
+  }
 
   const status = await client.callTool({ name: 'weixin_channel_status', arguments: {} });
   assert.equal(status.isError, false);

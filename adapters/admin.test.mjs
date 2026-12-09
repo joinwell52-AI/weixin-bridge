@@ -116,7 +116,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
       WX_CONVERSATION_HTTP_ARK: 'test-cloud-key' }, stderr: 'pipe' }));
   t.after(() => client.close());
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 19);
+  assert.equal(tools.length, 20);
   assert.equal(tools.find(tool => tool.name === 'weixin_admin_list_conversations').annotations.readOnlyHint, true);
   assert.equal(tools.find(tool => tool.name === 'weixin_admin_switch_conversation').annotations.readOnlyHint, false);
   const call = async (operation, args = {}, expected) => {
@@ -156,6 +156,13 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   await call('switch_conversation', { name: 'Codex' }, 'conversation_state_unavailable');
   await call('switch_conversation', { name: 'foreign' }, 'conversation_target_not_found');
   await call('switch_conversation', { name: 'Codex', account_id: 'beta' }, 'invalid_arguments');
+  const windowRoute = { name: 'Cursor 当前窗口', session_id: 'cursor-panel', host_name: 'Cursor', token_env: 'WX_CONVERSATION_WINDOW_CURSOR' };
+  const registeredWindow = await call('set_window_target', windowRoute);
+  assert.deepEqual(registeredWindow.restart_required, ['conversation']);
+  assert.equal(registeredWindow.credential_configured, false);
+  assert.deepEqual((await call('set_window_target', windowRoute)).restart_required, []);
+  await call('set_window_target', { ...windowRoute, name: '另一个 Cursor 窗口' }, 'window_target_in_use');
+  assert.equal((await call('list_conversations')).targets.find(target => target.name === windowRoute.name).kind, 'current-window');
   assert.equal((await call('get_settings')).language, 'zh-CN');
   const tunnel = { host: 'relay.example.test', user: 'wxbr-relay', identity_file: envFile, known_hosts_file: channelsFile };
   await call('set_official_relay_tunnel', { ...tunnel, host: '-command' }, 'invalid_form_relay_tunnel');
@@ -246,12 +253,13 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
   const conversation = (await read(conversationFile));
   assert.equal(conversation.initialTarget, 'Codex');
   assert.equal(conversation.targets[0].sessionId, 'codex-existing');
-  assert.equal(conversation.targets[1].kind, 'acp');
-  assert.deepEqual(conversation.targets[1].args, acp.args);
-  const choices = (await call('get_settings')).conversation.targets;
-  assert.equal(choices[1].session_id, acp.session_id);
-  assert.equal(choices[1].host_name, acp.host_name);
-  assert.equal(choices[1].args, undefined);
+  const acpTarget = conversation.targets.find(target => target.name === acp.name);
+  assert.equal(acpTarget.kind, 'acp');
+  assert.deepEqual(acpTarget.args, acp.args);
+  const acpChoice = (await call('get_settings')).conversation.targets.find(target => target.name === acp.name);
+  assert.equal(acpChoice.session_id, acp.session_id);
+  assert.equal(acpChoice.host_name, acp.host_name);
+  assert.equal(acpChoice.args, undefined);
   assert.deepEqual((await call('set_acp_target', acp)).restart_required, []);
   const cloud = { name: '云端项目', endpoint: 'http://127.0.0.1:' + host.address().port + '/api/v3/', session_id: 'sesn-fixture',
     token_env: 'WX_CONVERSATION_HTTP_ARK', host_name: '云端宿主' };
@@ -281,7 +289,8 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     assert.equal(getSelection('alpha'), acp.name);
     assert.equal(getSelection('beta'), 'Other account');
     assert.deepEqual(await call('list_conversations'), { account_id: 'alpha', current_target: acp.name, state_available: true,
-      targets: [{ name: 'Codex', kind: 'codex-queue', selected: false }, { name: acp.name, kind: 'acp', selected: true },
+      targets: [{ name: 'Codex', kind: 'codex-queue', selected: false },
+        { name: windowRoute.name, kind: 'current-window', selected: false }, { name: acp.name, kind: 'acp', selected: true },
         { name: cloud.name, kind: 'http-session-events', selected: false }] });
     state.prepare("UPDATE records SET data=? WHERE scope=? AND category='context' AND id='active'").run('{"name":"Codex"}', scopeOf('alpha'));
     assert.equal((await call('list_conversations')).current_target, 'Codex');

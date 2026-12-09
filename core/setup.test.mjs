@@ -7,6 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { openStore } from '../adapters/store.mjs';
+import { conversationScope, windowQueueKey } from '../adapters/conversation/config.mjs';
+import { registerWindowTargets } from '../adapters/conversation/window-queue.mjs';
 
 const root = process.env.WX_TEST_PACKAGE_ROOT ? resolve(process.env.WX_TEST_PACKAGE_ROOT) :
   fileURLToPath(new URL('../', import.meta.url));
@@ -14,6 +17,7 @@ const root = process.env.WX_TEST_PACKAGE_ROOT ? resolve(process.env.WX_TEST_PACK
 test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台进程', { timeout: 25000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-no-terminal-'));
   const fixture = join(directory, 'mock.mjs');
+  const sentFile = join(directory, 'sent.jsonl');
   const profile = join(directory, 'profile');
   const clients = [];
   t.after(async () => {
@@ -30,6 +34,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   });
   await writeFile(fixture, `
     import { setTimeout } from 'node:timers/promises';
+    import { appendFileSync } from 'node:fs';
     const original = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
       const endpoint = new URL(url);
@@ -49,17 +54,21 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
           item_list: [{ type: 1, text_item: { text: '你好' } }]
         }] });
       }
+      if (endpoint.pathname.endsWith('/sendmessage')) {
+        const items = JSON.parse(options.body).msg.item_list;
+        appendFileSync(${JSON.stringify(sentFile)}, JSON.stringify(items[0].text_item.text) + '\\n');
+      }
       return Response.json({ ret: 0, message_id: '1234' });
     };
   `);
-  async function openClient() {
-    const client = new Client({ name: 'desktop-setup-test', version: '1.0.0' });
+  async function openClient(conversationConfig = '', name = 'antigravity-mcp-client', extraEnv = {}) {
+    const client = new Client({ name, version: '1.0.0' });
     clients.push(client);
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(root, 'core/server.mjs')], env: {
       WX_MCP_DATA_DIR: profile, WX_MCP_CONFIG: '', WX_MCP_PORT: '', WX_MCP_TOKEN: '', WX_BRIDGE_NO_BROWSER: '1',
       WX_BRIDGE_AUTO_WORKSPACE: '0',
-      WX_CONVERSATION_CONFIG: '', WX_CONVERSATION_FORMS_ENV: '', WX_BRIDGE_LANGUAGE_FILE: join(directory, 'language.json'),
-      NODE_OPTIONS: '--import=' + pathToFileURL(fixture).href
+      WX_CONVERSATION_CONFIG: conversationConfig, WX_CONVERSATION_FORMS_ENV: '', WX_BRIDGE_LANGUAGE_FILE: join(directory, 'language.json'),
+      NODE_OPTIONS: '--import=' + pathToFileURL(fixture).href, ...extraEnv
     } }));
     return client;
   }
@@ -68,12 +77,24 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
     assert.equal(result.isError, false, JSON.stringify(result.structuredContent));
     return result.structuredContent;
   });
-  assert.ok((await a.listTools()).tools.some(value => value.name === 'weixin_connect'));
+  const connect = (await a.listTools()).tools.find(value => value.name === 'weixin_connect');
+  assert.deepEqual(connect.inputSchema.properties.mode.enum, ['current_chat', 'cli_session']);
   assert.equal((await tool(a, 'weixin_channel_status')).accounts[0].state, 'unbound');
-  const [one, two] = await Promise.all([tool(a, 'weixin_connect'), tool(b, 'weixin_connect')]);
+  const missingCli = await a.callTool({ name: 'weixin_connect', arguments: { mode: 'cli_session' } });
+  assert.equal(missingCli.isError, true);
+  assert.equal(missingCli.structuredContent.code, 'cli_conversation_not_configured');
+  await assert.rejects(readFile(join(profile, 'setup-state.json')), { code: 'ENOENT' });
+  const current = { mode: 'current_chat' };
+  const [one, two] = await Promise.all([tool(a, 'weixin_connect', current), tool(b, 'weixin_connect', current)]);
   assert.equal(one.state, 'pairing');
+  assert.equal(one.mode, 'current_chat');
+  assert.equal(one.route_status, 'not_registered');
+  assert.equal(one.next_action, 'finish_wechat_pairing');
   assert.deepEqual(two, one);
   const { scan_url: scan } = one;
+  const html = await fetch(scan).then(reply => reply.text());
+  assert.match(html, /发起宿主 · <strong>Antigravity IDE<\/strong>/u);
+  assert.match(html, /当前窗口按需收发/u);
   const origin = new URL(scan).origin;
   const initialAttempt = await readFile(join(profile, 'setup-state.json'), 'utf8').then(JSON.parse);
   let state;
@@ -101,9 +122,80 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   const onlineAttempt = await readFile(join(profile, 'setup-state.json'), 'utf8').then(JSON.parse);
   assert.equal(onlineAttempt.pid, initialAttempt.pid);
   assert.equal((await tool(a, 'weixin_channel_status')).accounts[0].state, 'online');
+  const reconnected = await tool(a, 'weixin_connect', current);
+  assert.equal(reconnected.state, 'online');
+  assert.equal(reconnected.next_action, 'wait_in_current_chat');
+  const cli = join(directory, 'acp.mjs');
+  const conversationConfig = join(directory, 'conversation.json');
+  await writeFile(cli, `
+    import { createInterface } from 'node:readline';
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method, params } = JSON.parse(line);
+      if (id === undefined) continue;
+      const result = method === 'initialize' ? { protocolVersion: 1, agentCapabilities: { loadSession: true } } :
+        method === 'session/load' && params.sessionId === 'cli-test' ? {} : undefined;
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...(result ? { result } : { error: { code: -32601 } }) }) + '\\n');
+    }
+  `);
+  await writeFile(conversationConfig, JSON.stringify({ account: 'weixin', initialTarget: 'CLI test', targets: [
+    { kind: 'acp', name: 'CLI test', command: process.execPath, args: [cli], workspace: directory, sessionId: 'cli-test' }
+  ] }));
+  const cliConnection = await tool(await openClient(conversationConfig), 'weixin_connect', { mode: 'cli_session' });
+  assert.equal(cliConnection.state, 'online');
+  assert.equal(cliConnection.mode, 'cli_session');
+  assert.equal(cliConnection.route_status, 'session_verified');
+  assert.match(cliConnection.message, /启动或重启已登记的对话适配器/u);
+  assert.equal((await readFile(join(profile, 'setup-state.json'), 'utf8').then(JSON.parse)).pid, initialAttempt.pid);
   await a.close();
-  const { events } = await tool(b, 'weixin_read_events', { account_id: 'weixin' });
+  const { events, next_cursor: nextCursor } = await tool(b, 'weixin_read_events', { account_id: 'weixin' });
   assert.equal(events[0].content.text, '你好');
   assert.ok(events[0].can_reply);
+  const cursorClient = await openClient('', 'cursor-vscode');
+  assert.match(cursorClient.getInstructions(), /单纯查收时，不要确认未处理的消息/u);
+  assert.match(cursorClient.getInstructions(), /普通文字回复可加 current_chat 获取宿主署名/u);
+  assert.match(cursorClient.getInstructions(), /wait_ms/u);
+  const event = events[0];
+  const addressed = { account_id: event.account_id, conversation_id: event.conversation_id, reply_to: event.event_id };
+  const signed = { ...addressed, request_id: 'signed-reply', content: { type: 'text', text: '已收到。' },
+    current_chat: { title: '登记测试', model: 'gpt-6.2-sol' } };
+  const firstReply = await tool(cursorClient, 'weixin_send_message', signed);
+  assert.equal((await tool(cursorClient, 'weixin_send_message', signed)).delivery_id, firstReply.delivery_id);
+  await tool(cursorClient, 'weixin_send_message', { ...addressed, request_id: 'plain-reply', content: { type: 'text', text: '7777' } });
+  let sent;
+  for (let tries = 0; tries < 35; tries++) {
+    sent = (await readFile(sentFile, 'utf8')).trim().split('\n').map(JSON.parse);
+    if (sent.includes('7777')) break;
+    await delay(80);
+  }
+  assert.equal(sent.filter(text => text === '【Cursor·小桥 · 对话 登记测试 · gpt-6.2-sol】\n已收到。').length, 1);
+  assert.ok(sent.includes('7777'));
+  assert.deepEqual(await tool(cursorClient, 'weixin_read_events', {
+    account_id: event.account_id, cursor: nextCursor, wait_ms: 30
+  }), { events: [], next_cursor: nextCursor });
+  const panel = { name: 'Cursor 面板', hostName: 'Cursor', kind: 'current-window', sessionId: 'cursor-panel',
+    tokenEnv: 'WX_CONVERSATION_WINDOW_TEST' };
+  const panelEnv = { WX_CONVERSATION_DATA_DIR: directory, WX_CONVERSATION_WINDOW_ID: panel.sessionId,
+    WX_CONVERSATION_WINDOW_TEST: 'c'.repeat(43) };
+  const sharedConfig = join(directory, 'shared-conversation.json');
+  await writeFile(sharedConfig, JSON.stringify({ account: 'weixin', conversation: event.conversation_id,
+    targets: [panel], initialTarget: panel.name }));
+  const queue = openStore(join(directory, 'conversation.sqlite'));
+  try {
+    const scope = conversationScope(event.account_id, event.conversation_id);
+    registerWindowTargets(queue, scope, [panel], panelEnv);
+    queue.put(scope, windowQueueKey(panel), event.event_id, { state: 'queued', input: 'panel job', deadline: Date.now() + 15_000 });
+    const panelClient = await openClient(sharedConfig, 'cursor-vscode', panelEnv);
+    const panelTools = (await panelClient.listTools()).tools.map(value => value.name);
+    assert.ok(panelTools.includes('weixin_window_receive') && panelTools.includes('weixin_window_reply'));
+    assert.ok(!panelTools.includes('weixin_read_events'));
+    assert.equal((await panelClient.callTool({ name: 'weixin_read_events', arguments: { account_id: 'weixin' } }))
+      .structuredContent.code, 'window_route_required');
+    const task = await tool(panelClient, 'weixin_window_receive', { wait_ms: 0 });
+    assert.equal(task.text, 'panel job');
+    assert.equal((await tool(panelClient, 'weixin_window_reply', {
+      event_id: task.event_id, claim: task.claim, text: 'panel reply'
+    })).state, 'accepted');
+    assert.equal(queue.get(scope, windowQueueKey(panel), task.event_id).reply, 'panel reply');
+  } finally { queue.close(); }
   assert.doesNotMatch(await readFile(join(profile, 'service.log'), 'utf8'), /817294/u);
 });

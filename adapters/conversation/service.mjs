@@ -10,11 +10,12 @@ import { validAlias, validPort, validSecret } from '../../core/config.mjs';
 import { defaultLanguage, localize, readLanguage } from '../../core/language.mjs';
 import { openStore } from '../store.mjs';
 import { createConversationBridge } from './bridge.mjs';
-import { conversationState, validConversationName as validName, validConversationTarget } from './config.mjs';
+import { conversationState, uniqueWindowTargets, validConversationName as validName, validConversationTarget } from './config.mjs';
 import { askHost } from './provider.mjs';
 import { openCfmWorkbench, openCfmLine } from './http-session.mjs';
 import { callFormApi } from './forms-client.mjs';
 import { readFormsConnection, readFormsConnectionFromSettings } from './forms-mcp.mjs';
+import { askCurrentWindow, registerWindowTargets } from './window-queue.mjs';
 
 let language = defaultLanguage;
 const t = (chinese, english) => localize(language, chinese, english);
@@ -49,16 +50,17 @@ export function loadConversationConfig({ allowUnassigned = false } = {}) {
       Object.keys(formShortcuts).length > 20 || !Object.entries(formShortcuts).every(validForm)) {
     throw new Error('invalid_form_shortcuts');
   }
-  if (!targets.every(validConversationTarget)) {
+  if (!targets.every(validConversationTarget) || !uniqueWindowTargets(targets)) {
     throw new Error('invalid_conversation_target');
   }
   const names = new Set(targets.map(target => target.name));
   if (names.size !== targets.length || !names.has(initialTarget)) throw new Error('invalid_conversation_target');
   return { account, conversation, initialTarget, assistantName, welcomeMessage, askPreferredName, showHost, showModel, formShortcuts,
-    targets: targets.map(target => target.kind === 'http-session-events' ? target : { ...target, args: target.args ?? [] }) };
+    targets: targets.map(target => target.kind === 'http-session-events' || target.kind === 'current-window'
+      ? target : { ...target, args: target.args ?? [] }) };
 }
 
-function formsActions() {
+function formsActions(automaticWorkspace) {
   const envFile = process.env.WX_CONVERSATION_FORMS_ENV;
   let connection;
   try {
@@ -66,9 +68,11 @@ function formsActions() {
   } catch {
     throw new Error('invalid_forms_connection');
   }
-  if (!connection) return {};
-  const { apiPort, secret } = connection;
+  if (!connection && !automaticWorkspace) return {};
   const action = path => async args => {
+    const active = connection ?? automaticWorkspace();
+    if (!active || (!connection && active.state !== 'ready')) throw new Error(active?.state ?? 'form_service_unavailable');
+    const { apiPort, secret } = active;
     const { data, isError } = await callFormApi(apiPort, secret, path, args);
     if (isError) throw new Error(data?.code ?? 'form_service_unavailable');
     return data;
@@ -78,7 +82,7 @@ function formsActions() {
   };
 }
 
-export async function runConversationService({ config, signal, onReady, statusOnly = false } = {}) {
+export async function runConversationService({ config, signal, onReady, statusOnly = false, automaticWorkspace } = {}) {
   language = readLanguage();
   config ??= loadConversationConfig();
   const { WX_MCP_PORT, WX_MCP_TOKEN } = process.env;
@@ -138,7 +142,10 @@ export async function runConversationService({ config, signal, onReady, statusOn
   try {
     try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new Error('data_directory_in_use'); }
     store = openStore(stateFile);
-    bridge = createConversationBridge({ ...config, store, channel, ask: askHost, language, openHostWorkbench: openCfmWorkbench, openHostLine: openCfmLine, ...formsActions() });
+    registerWindowTargets(store, scope, config.targets);
+    const ask = (target, input, options) => target.kind === 'current-window'
+      ? askCurrentWindow(store, scope, target, input, options, stopped) : askHost(target, input, options);
+    bridge = createConversationBridge({ ...config, store, channel, ask, language, openHostWorkbench: openCfmWorkbench, openHostLine: openCfmLine, ...formsActions(automaticWorkspace) });
     console.log(t('微信桥通用对话适配器已启动。', 'The Weixin Bridge conversation adapter is running.'));
     let previousError;
     while (!stopped.aborted) {

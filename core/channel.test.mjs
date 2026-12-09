@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseEnv } from 'node:util';
+import { DatabaseSync } from 'node:sqlite';
 
 const root = process.env.WX_TEST_PACKAGE_ROOT ? resolve(process.env.WX_TEST_PACKAGE_ROOT) :
   fileURLToPath(new URL('../', import.meta.url));
@@ -24,6 +25,66 @@ const training = { id: 'training-app', secret: secrets[0], accounts: ['training'
 const second = { id: 'other-app', secret: secrets[1], accounts: ['other'], origins: [], allowProactive: false };
 const grants = new Map([[training.id, training], [second.id, second]]);
 const message = (id, peer = 'person-a') => ({ id, peer, text: '我周几上课？', token: 'opaque-' + id, time: 1 });
+
+test('通用消息等待在原游标上及时返回新消息，守住账号授权且不自动确认', { timeout: 6000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-window-wait-'));
+  const dbPath = join(directory, 'channel.sqlite');
+  const channel = openChannel(dbPath);
+  const reader = new DatabaseSync(dbPath, { readOnly: true });
+  channel.bind('training', 'bot-a', 'person-a');
+  const shutdown = new AbortController();
+  let waitStarted = Promise.withResolvers();
+  let waitFinished = Promise.withResolvers();
+  const server = createChannelServer({
+    ...channel,
+    waitForEvents(host, args, signal) {
+      const pending = channel.waitForEvents(host, args, signal);
+      const finished = waitFinished;
+      waitStarted.resolve();
+      return pending.finally(finished.resolve);
+    }
+  }, grants, shutdown.signal);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    shutdown.abort();
+    await new Promise(done => server.close(done));
+    reader.close();
+    channel.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const read = createChannelClient({ port: server.address().port, secret: training.secret });
+  const wrongAccount = createChannelClient({ port: server.address().port, secret: second.secret });
+  const options = { account_id: 'training', wait_ms: 3000, window_title: 'Antigravity IDE · 即页项目' };
+  const windows = reader.prepare('SELECT label FROM waiting_windows WHERE epoch=? AND expires_at>?');
+  const visible = () => windows.all(channel.account('training').epoch, Date.now()).map(row => row.label);
+  const pending = read('weixin_read_events', options);
+  await waitStarted.promise;
+  assert.deepEqual(visible(), ['Antigravity IDE · 即页项目']);
+  await assert.rejects(wrongAccount('weixin_read_events', options), /not_found/u);
+  await assert.rejects(read('weixin_read_events', options), /event_wait_in_progress/u);
+  channel.commitBatch('training', '', 'cursor-1', [message('1')]);
+  const delivered = await pending;
+  assert.deepEqual(visible(), []);
+  assert.equal(delivered.events[0].message_id, '1');
+  assert.deepEqual(await read('weixin_read_events', { account_id: 'training' }), delivered);
+  await read('weixin_ack_events', { account_id: 'training', cursor: delivered.next_cursor });
+  assert.deepEqual(await read('weixin_read_events', { ...options, wait_ms: 30 }), {
+    events: [], next_cursor: delivered.next_cursor
+  });
+  waitStarted = Promise.withResolvers();
+  waitFinished = Promise.withResolvers();
+  const abort = new AbortController();
+  const cancelled = read('weixin_read_events', options, abort.signal);
+  await waitStarted.promise;
+  assert.deepEqual(visible(), ['Antigravity IDE · 即页项目']);
+  abort.abort();
+  await assert.rejects(cancelled, /event_wait_cancelled/u);
+  await waitFinished.promise;
+  assert.deepEqual(visible(), []);
+  const openAgain = read('weixin_read_events', { ...options, wait_ms: 30 });
+  assert.equal((await openAgain).events.length, 0);
+});
 
 test('A1 独立培训应用进程通过标准 MCP 收信、回复、发送自备链接并查询两份回执', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-training-'));
@@ -303,7 +364,8 @@ test('扫码页只在绑定期间提供本地二维码并阻止错误路径与 H
   assert.deepEqual(await readState(), { ...ready, status: 'welcome_sending', code: null });
   page.setStatus('bound_welcome_unconfirmed');
   const connected = await fetch(url).then(response => response.text());
-  assert.match(connected, /微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接/u);
+  assert.match(connected, /微信扫码授权成功。请在手机微信里发送「你好」，验证消息收发/u);
+  assert.match(connected, /要自动回复，请在宿主中连接一条支持续聊的对话线路/u);
   assert.match(connected, /<section id="pages" aria-labelledby="pages-title">/u);
   assert.match(connected, /手机打开工作台、表单或文件链接时才需要公网转发/u);
   assert.match(connected, /查看转发设置/u);
@@ -392,7 +454,7 @@ test('扫码确认后自动启用收发和对话，补授权沿用原会话', { 
         const out = await sent();
         if (state?.status === 'connected_welcome_accepted' && out.filter(item => item.context_token === 'original').length === expected) {
           assert.equal(state.code, null);
-          assert.match(await fetch(url).then(reply => reply.text()), /微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接/u);
+          assert.match(await fetch(url).then(reply => reply.text()), /微信扫码授权成功。请在手机微信里发送「你好」，验证消息收发/u);
           assert.match(out.at(-1).item_list[0].text_item.text, /已登记对话/u);
           assert.equal(out.filter(item => !item.context_token).length, expected);
           const { accounts: [account] } = await channel('weixin_channel_status', {});

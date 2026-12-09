@@ -69,6 +69,10 @@ export async function openQuickTunnel(directory, port, signal) {
       const timer = setTimeout(() => reject(new Error('relay_unavailable')), 30_000);
       const receive = chunk => {
         log = (log + chunk).slice(-4096);
+        if (/quick tunnel provisioning failed with status 429\b/iu.test(log)) {
+          reject(new Error('relay_rate_limited'));
+          return;
+        }
         const match = quickOrigin.exec(log);
         if (match) resolve(match[0]);
       };

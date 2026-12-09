@@ -1,15 +1,16 @@
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { RequestError } from './channel.mjs';
-import { validArguments, validError, validSuccess } from './tools.mjs';
+import { maxEventWaitMs, validArguments, validError, validSuccess } from './tools.mjs';
 import { validPort, validSecret } from './config.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 
-export function createChannelServer(channel, grants) {
+export function createChannelServer(channel, grants, shutdownSignal) {
   const credentials = new Map([...grants.values()].map(grant => [digest(grant.secret), grant]));
   return http.createServer({ requestTimeout: 10000 }, async (request, response) => {
     const send = (status, data) => {
+      if (response.destroyed) return;
       response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       response.end(JSON.stringify(data));
     };
@@ -28,6 +29,14 @@ export function createChannelServer(channel, grants) {
       }
       const { name, args } = JSON.parse(Buffer.concat(chunks).toString('utf8')) ?? {};
       if (!validArguments(name, args)) return send(400, { code: 'invalid_arguments' });
+      if (name === 'weixin_read_events' && args.window_title !== undefined &&
+          (!args.window_title.trim() || !(args.wait_ms > 0))) return send(400, { code: 'invalid_arguments' });
+      if (name === 'weixin_read_events' && args.wait_ms > 0) {
+        const disconnect = new AbortController();
+        response.once('close', () => disconnect.abort());
+        const signal = shutdownSignal ? AbortSignal.any([shutdownSignal, disconnect.signal]) : disconnect.signal;
+        return send(200, await channel.waitForEvents(host, args, signal));
+      }
       send(200, await channel.invoke(host, name, args));
     } catch (error) {
       if (error instanceof RequestError) return send(400, { code: error.message });
@@ -41,12 +50,17 @@ export function createChannelClient({ port, secret }) {
   if (!validPort(port) || !validSecret(secret)) {
     return async () => { throw new RequestError('connector_unavailable'); };
   }
-  return async (name, args) => {
+  return async (name, args, callerSignal) => {
+    const timeoutMs = name === 'weixin_download_attachment' ? 18_000 :
+      name === 'weixin_read_events' && Number.isSafeInteger(args?.wait_ms) && args.wait_ms > 0
+        ? Math.min(args.wait_ms, maxEventWaitMs) + 5_000 : 5_000;
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = callerSignal ? AbortSignal.any([timeout, callerSignal]) : timeout;
     const response = await fetch('http://127.0.0.1:' + Number(port) + '/v1/tools', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(name === 'weixin_download_attachment' ? 18000 : 5000),
+      method: 'POST', redirect: 'error', signal,
       headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
       body: JSON.stringify({ name, args })
-    }).catch(() => { throw new RequestError('channel_unavailable'); });
+    }).catch(() => { throw new RequestError(callerSignal?.aborted ? 'event_wait_cancelled' : 'channel_unavailable'); });
     const result = await response.json().catch(() => { throw new RequestError('channel_unavailable'); });
     if (!response.ok) throw new RequestError(validError(result) ? result.code : 'channel_unavailable');
     if (!validSuccess(name, result)) throw new RequestError('invalid_channel_response');

@@ -37,6 +37,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   const source = join(directory, 'inbound.txt');
   await writeFile(source, '微信附件');
   const downloads = [];
+  const routeSelections = [];
   const attachment = { id: 'attachment-a', type: 'file' };
   const binding = (id, marker) => ({
     id, epoch: 'first-' + id, userKey: fileUserKey(id),
@@ -47,7 +48,12 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
       assert.equal(epoch, this.epoch);
       return { preferredName: '用户-' + id, conversations: [
         { name: id + '已登记对话', kind: 'codex-queue', selected: true }
-      ] };
+      ], waitingWindows: id === 'a' ? [{ label: 'Cursor · 当前窗口' }] : [] };
+    },
+    selectConversation(epoch, name) {
+      if (epoch !== this.epoch || name !== id + '已登记对话') return false;
+      routeSelections.push([id, name]);
+      return true;
     },
     find(code) {
       if (code === marker) return [{ id: this.epoch, epoch: this.epoch, conversation: 'chat-' + id }];
@@ -87,13 +93,14 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
     body: JSON.stringify({ event: marker })
   });
-  const visit = (path, { method = 'GET', cookie, body, type, source = origin, filename, record, range, ifRange, csrf, connect } = {}) => new Promise((resolve, reject) => {
+  const visit = (path, { method = 'GET', cookie, body, type, source = origin, filename, record, range, ifRange, csrf, connect, route } = {}) => new Promise((resolve, reject) => {
     const req = request({ hostname: '127.0.0.1', port: publisher.browser.address().port, path, method, headers: {
       host: new URL(origin).host, ...(cookie && { cookie }),
       ...(method === 'POST' && { ...(source !== null && { origin: source }), ...(type && { 'content-type': type }) }),
       ...(filename && { 'x-wxbr-file': encodeURIComponent(filename) }), ...(body && { 'content-length': Buffer.byteLength(body) }),
       ...(record && { 'x-wxbr-record': record }),
       ...(csrf && { 'x-wxbr-csrf': csrf }), ...(connect && { 'x-wxbr-connect': '1' }),
+      ...(route && { 'x-wxbr-select-route': encodeURIComponent(route) }),
       ...(range && { range }), ...(ifRange && { 'if-range': ifRange })
     } }, async res => {
       const chunks = [];
@@ -284,6 +291,14 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   const own = JSON.parse((await visit('/workbench/profile', { cookie: aDevice })).body);
   assert.deepEqual(own.conversations, [{ name: 'a已登记对话', kind: 'codex-queue', selected: true }]);
   assert.equal(own.preferredName, '用户-a');
+  assert.deepEqual(own.waitingWindows, [{ label: 'Cursor · 当前窗口' }]);
+  const chooseRoute = (cookie, csrf, name, source = origin) => visit('/workbench/profile', {
+    method: 'POST', cookie, csrf, source, route: name
+  });
+  assert.equal((await chooseRoute(aDevice, own.csrf, 'a已登记对话', 'https://other.example')).status, 403);
+  assert.equal((await chooseRoute(aDevice, own.csrf, 'b已登记对话')).status, 409);
+  assert.equal((await chooseRoute(aDevice, own.csrf, 'a已登记对话')).status, 204);
+  assert.deepEqual(routeSelections, [['a', 'a已登记对话']]);
   const entryFromWorkbench = await visit('/workbench/files', { cookie: aDevice });
   assert.equal(entryFromWorkbench.headers.location, link);
   assert.match((await visit(link, { cookie: codeCookie(entryFromWorkbench) })).body, /资料.txt/u);
@@ -301,6 +316,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   const other = JSON.parse((await visit('/workbench/profile', { cookie: bDevice })).body);
   assert.equal(other.preferredName, '用户-b');
   assert.deepEqual(other.conversations.map(target => target.name), ['b已登记对话']);
+  assert.deepEqual(other.waitingWindows, []);
   assert.doesNotMatch((await visit(bEntry.headers.location, { cookie: bSession })).body, /资料.txt|资料-[a-f0-9]|指南.txt/u);
   assert.equal((await visit(grantedLink, { cookie: bSession })).status, 403);
   store.put(fileFolderScope, a.userKey, '指导资料', null);

@@ -359,6 +359,19 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     if (req.method !== 'POST') return res.writeHead(405, { ...safeHeaders, allow: 'GET, POST' }).end();
     if (!connected || req.headers.origin !== share.origin ||
         !validCsrf(req.headers['x-wxbr-csrf'], csrf(auth[1], auth[2]))) return denied(res);
+    const encodedRoute = req.headers['x-wxbr-select-route'];
+    if (encodedRoute !== undefined) {
+      if (typeof encodedRoute !== 'string' || !encodedRoute || encodedRoute.length > 720) {
+        return json(400, { code: 'invalid_conversation' });
+      }
+      let name;
+      try { name = decodeURIComponent(encodedRoute); }
+      catch { return json(400, { code: 'invalid_conversation' }); }
+      try {
+        if (!binding.selectConversation?.(share.epoch, name)) return json(409, { code: 'conversation_unavailable' });
+        return res.writeHead(204, safeHeaders).end();
+      } catch { return json(503, { code: 'profile_unavailable' }); }
+    }
     putShare(auth[1], { ...share, expiresAt: 0, workbenchUntil: 0, sessionHash: null });
     return res.writeHead(204, { ...safeHeaders, 'set-cookie': [deviceCookie('', 0), cookie({ ...share, workbenchUntil: 0 }, '')] }).end();
   }

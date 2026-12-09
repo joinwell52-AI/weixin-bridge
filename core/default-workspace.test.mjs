@@ -73,3 +73,31 @@ test('首次微信来信自动开通工作台，后续口令复用同一发布�
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace-progress.json'), 'utf8')),
     { epoch: 'binding-a', cursor: 3, welcomed: true });
 });
+
+test('临时转发限流时保留可查询状态并停止立即重试', { timeout: 7000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-relay-rate-limit-'));
+  const stop = new AbortController();
+  const attempted = Promise.withResolvers();
+  const channel = {
+    account: () => ({ epoch: 'binding-a', conversation: 'chat-a' }),
+    workspaceEvents: () => [{ seq: 1, id: 'hello', text: '你好' }],
+    invoke() {}
+  };
+  const grant = { id: 'local', accounts: ['weixin'], origins: [] };
+  let starts = 0;
+  const service = runDefaultWorkspace({ channel, grant, directory, signal: stop.signal, report: attempted.resolve }, {
+    async openTunnel() {
+      starts++;
+      throw new Error('relay_rate_limited');
+    }
+  });
+  t.after(async () => {
+    stop.abort();
+    await service;
+    await rm(directory, { force: true, recursive: true });
+  });
+  assert.equal(await attempted.promise, 'relay_rate_limited');
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace-runtime.json'), 'utf8')),
+    { state: 'relay_rate_limited' });
+  assert.equal(starts, 1);
+});

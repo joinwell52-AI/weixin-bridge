@@ -64,6 +64,14 @@ function toolDefinitions(language = readLanguage()) {
           'Local credential environment variable name starting with WX_CONVERSATION_HTTP_.')),
         host_name: string(t('可选的宿主显示名称。', 'Optional host display name.')), ...verification
       }, ['name', 'endpoint', 'session_id', 'token_env']],
+    ['weixin_admin_set_window_target', t('登记可主动等待微信任务的桌面聊天窗口。窗口与路由器各自读取同一线路的本机凭据。',
+      'Register a desktop chat that waits for WeChat tasks. The window and router read the same local route capability.'),
+      'setWindowTarget', {
+        name: string(t('工作台中的线路名称。', 'Route name in the workspace.')),
+        session_id: string(t('该窗口在线路中的稳定 ID。', 'Stable ID of the window route.')),
+        host_name: string(t('宿主名称，例如 Cursor。', 'Host name, such as Cursor.')),
+        token_env: string(t('独立的本机凭据环境变量名。', 'Unique local environment variable name for this route capability.'))
+      }, ['name', 'session_id', 'host_name', 'token_env']],
     ['weixin_admin_set_relay', t('保存转发模式 0（免费）或 1（官方）。可选的源地址会覆盖此模式原有的地址。',
       'Save relay mode 0 (free) or 1 (official). An optional origin replaces that mode’s address.'),
       'setRelay', { mode: { type: 'integer', enum: [0, 1] }, origin }, ['mode']],

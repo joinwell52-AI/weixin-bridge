@@ -37,7 +37,7 @@ export function launchDefaultSetup(options = {}) {
   return starting;
 }
 
-async function launch({ repair = false, resumeOnly = false, noOpen = false }) {
+async function launch({ repair = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, mode } = {}) {
   const { settings } = await configureDefaultProfile();
   const dir = settings.WX_MCP_DATA_DIR;
   const lock = new DatabaseSync(join(dir, 'setup-launch.sqlite'));
@@ -64,9 +64,13 @@ async function launch({ repair = false, resumeOnly = false, noOpen = false }) {
     const log = openSync(join(dir, 'service.log'), 'a', 0o600);
     let child;
     try {
+      const pairingHost = typeof hostName === 'string' ? hostName.trim() : '';
       child = spawn(process.execPath, [entry, 'setup', '--desktop-pairing',
         ...(needsRepair ? ['--repair'] : []), ...(noOpen ? ['--no-open'] : [])], {
-        env: { ...process.env, ...settings }, detached: true, windowsHide: true, stdio: ['ignore', log, log]
+        env: { ...process.env, ...settings, ...(mode === 'current_chat' && { WX_CONVERSATION_CONFIG: '' }),
+          WX_BRIDGE_PAIRING_MODE: mode ?? '',
+          WX_BRIDGE_HOST_NAME: pairingHost.length <= 80 && !pairingHost.includes('\0') ? pairingHost : '' },
+        detached: true, windowsHide: true, stdio: ['ignore', log, log]
       });
       await once(child, 'spawn');
       child.unref();

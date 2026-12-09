@@ -25,7 +25,7 @@ export const workspaceRelayStarting = language => localize(language,
 
 export function defaultWorkspaceEnabled(config, env = process.env) {
   return env.WX_BRIDGE_AUTO_WORKSPACE !== '0' && !env.WX_CONVERSATION_FORMS_ENV &&
-    !env.WX_CONVERSATION_CONFIG && (!config || read(config)?.autoWorkspace === true);
+    (!config || read(config)?.autoWorkspace === true);
 }
 
 export function readWorkspaceRuntime(directory) {
@@ -68,7 +68,8 @@ function authorizeOrigin(file, grant, origin, previous) {
   grant.origins = host.origins;
 }
 
-export async function runDefaultWorkspace({ channel, grant, directory, channelConfig, signal, language, report = () => {} }, {
+export async function runDefaultWorkspace({ channel, grant, directory, channelConfig, signal, language, conversationEnv,
+  handleWorkbenchCommands = true, report = () => {} }, {
   openTunnel = openQuickTunnel, startPublisher = serveFormPublisher, checkPublic = publicReady, call = callFormApi
 } = {}) {
   if (!grant) throw new Error('workspace_grant_missing');
@@ -77,6 +78,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
   const relayFile = join(directory, 'workspace-relay.json');
   const previous = read(progressFile);
   let progress = previous ?? { cursor: 0, welcomed: false };
+  let retryMs = 10_000;
   save(runtimeFile, { state: 'waiting_for_message' });
   while (!signal.aborted) {
     const account = channel.account(defaultAccount);
@@ -88,7 +90,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
     }
     const stop = new AbortController();
     const lifetime = AbortSignal.any([signal, stop.signal]);
-    let relay, publisher;
+    let relay, publisher, failureState = 'relay_unavailable', failure;
     try {
       save(runtimeFile, { state: 'starting' });
       if (!progress.welcomed) {
@@ -113,16 +115,17 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         bindings: [{ account: defaultAccount, channelEnv: join(directory, 'channel.env') }]
       };
       const ready = Promise.withResolvers();
-      publisher = startPublisher(config, secret, { signal: lifetime, onReady: ready.resolve })
+      publisher = startPublisher(config, secret, { signal: lifetime, onReady: ready.resolve, conversationEnv })
         .then(() => { stop.abort(); ready.reject(new Error('form_service_unavailable')); },
           error => { stop.abort(); ready.reject(error); });
       await ready.promise;
       await checkPublic(origin, lifetime);
+      retryMs = 10_000;
       save(runtimeFile, { state: 'ready', apiPort, secret });
       while (!lifetime.aborted) {
         const events = channel.workspaceEvents(defaultAccount, progress.cursor);
         for (const event of events) {
-          if (!progress.welcomed || command.test(event.text.trim())) {
+          if (!progress.welcomed || (handleWorkbenchCommands && command.test(event.text.trim()))) {
             const marker = createHash('sha256').update(event.id).digest('hex').slice(0, 12);
             try {
               const result = await call(apiPort, secret, '/v1/workbench/open', { account_id: defaultAccount, event: marker });
@@ -138,13 +141,21 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         await delay(500, undefined, { signal: lifetime }).catch(() => {});
       }
     } catch (error) {
-      if (!signal.aborted) report(error.message);
+      failure = error.message;
+      if (failure === 'relay_rate_limited') {
+        failureState = 'relay_rate_limited';
+        retryMs = Math.max(retryMs, 300_000);
+      }
     } finally {
       stop.abort();
       relay?.close();
       await publisher;
-      save(runtimeFile, { state: signal.aborted ? 'stopped' : 'relay_unavailable' });
+      save(runtimeFile, { state: signal.aborted ? 'stopped' : failureState });
     }
-    if (!signal.aborted) await delay(10_000, undefined, { signal }).catch(() => {});
+    if (!signal.aborted) {
+      if (failure) report(failure);
+      await delay(retryMs, undefined, { signal }).catch(() => {});
+      retryMs = Math.min(retryMs * 2, 900_000);
+    }
   }
 }

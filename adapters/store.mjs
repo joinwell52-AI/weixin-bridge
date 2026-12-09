@@ -14,13 +14,16 @@ export function openStore(file, { readOnly = false } = {}) {
   `);
     const get = db.prepare('SELECT data FROM records WHERE scope=? AND category=? AND id=?');
     const all = db.prepare('SELECT id,data FROM records WHERE scope=? AND category=? ORDER BY rowid');
+    const queued = db.prepare(`SELECT id,data FROM records WHERE scope=? AND category=?
+      AND json_extract(data, '$.state')='queued' AND json_extract(data, '$.deadline')>? ORDER BY rowid LIMIT 1`);
     const put = readOnly ? undefined : db.prepare(`INSERT INTO records VALUES (?,?,?,?)
     ON CONFLICT(scope, category, id) DO UPDATE SET data=excluded.data`);
     function transaction(work) {
       db.exec('BEGIN IMMEDIATE');
       try {
-        work();
+        const result = work();
         db.exec('COMMIT');
+        return result;
       } catch (error) {
         db.exec('ROLLBACK');
         throw error;
@@ -29,6 +32,10 @@ export function openStore(file, { readOnly = false } = {}) {
     return {
       get: (scope, category, id) => JSON.parse(get.get(scope, category, id)?.data ?? 'null'),
       all: (scope, category) => all.all(scope, category).map(({ id, data }) => [id, JSON.parse(data)]),
+      nextQueued(scope, category, now) {
+        const entry = queued.get(scope, category, now);
+        return entry && [entry.id, JSON.parse(entry.data)];
+      },
       ...(!readOnly && { put: (scope, category, id, data) => put.run(scope, category, id, JSON.stringify(data)), transaction }),
       close: () => db.close()
     };

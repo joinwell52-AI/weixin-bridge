@@ -12,6 +12,7 @@ const { openStore } = await load('store.mjs');
 const { createConversationBridge } = await load('conversation/bridge.mjs');
 const { conversationScope, conversationTargetKey, readConversationProfile } = await load('conversation/config.mjs');
 const { askHost, resolveManagedCodexCommand } = await load('conversation/provider.mjs');
+const { askCurrentWindow, registerWindowTargets, runWindowTool } = await load('conversation/window-queue.mjs');
 
 test('Windows Codex 更新移除旧版程序后仍使用原会话的宿主配置', { skip: process.platform !== 'win32' }, async t => {
   const profile = await mkdtemp(join(tmpdir(), 'wx-codex-upgrade-'));
@@ -735,6 +736,106 @@ test('同一微信可在 Codex 和 CodeFlowMu 间切换，任务编号由宿主�
   assert.match(sent.find(row => row.reply_to === 'global-from-cfm')?.content.text, /1\. Codex[\s\S]+2\. CodeFlowMu/u);
   assert.match(sent.findLast(row => row.reply_to === 'cfm')?.content.text, /CodeFlowMu reply/u);
   assert.match(sent.findLast(row => row.reply_to === 'codex')?.content.text, /Codex reply/u);
+});
+
+test('三个窗口共用微信绑定，窗口各取自己的消息，切换时迟到回复归属不变', { timeout: 8000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-window-routes-'));
+  const config = { account: 'training', conversation: 'origin', initialTarget: 'Codex', assistantName: '小桥', showHost: true };
+  const env = { WX_CONVERSATION_DATA_DIR: directory,
+    WX_CONVERSATION_WINDOW_CURSOR: 'x'.repeat(40), WX_CONVERSATION_WINDOW_AGY: 'y'.repeat(40) };
+  const targets = [
+    { kind: 'codex-queue', name: 'Codex', command: process.execPath, workspace: directory, sessionId: 'desktop' },
+    { kind: 'current-window', name: 'Cursor 项目', hostName: 'Cursor', sessionId: 'cursor', tokenEnv: 'WX_CONVERSATION_WINDOW_CURSOR' },
+    { kind: 'current-window', name: 'Antigravity 项目', hostName: 'Antigravity IDE', sessionId: 'agy', tokenEnv: 'WX_CONVERSATION_WINDOW_AGY' }
+  ];
+  const scope = conversationScope(config.account, config.conversation);
+  const stop = new AbortController();
+  const store = openStore(join(directory, 'conversation.sqlite'));
+  t.after(async () => {
+    stop.abort();
+    await bridge.idle();
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  registerWindowTargets(store, scope, targets, env);
+  const calls = [], outgoing = [];
+  const bridge = createConversationBridge({ ...config, store, targets,
+    async ask(target, text, options) {
+      if (target.kind === 'current-window') return askCurrentWindow(store, scope, target, text, options, stop.signal);
+      calls.push([target.name, text]);
+      return 'Codex ok';
+    },
+    async channel(_name, args) { outgoing.push(args); return { state: 'accepted' }; }
+  });
+  const windowTool = (target, name, args, secret = env[target.tokenEnv]) =>
+    runWindowTool({ config, target, secret, name, args, signal: stop.signal, env });
+  const receive = async (event_id, text) => {
+    bridge.receive({ ...config, account_id: config.account, conversation_id: config.conversation,
+      event_id, can_reply: true, content: { type: 'text', text } });
+    await bridge.tick();
+  };
+  const [, cursor, agy] = targets;
+  assert.equal((await windowTool(cursor, 'weixin_window_receive', { wait_ms: 0 })).state, 'waiting');
+  assert.equal((await windowTool(agy, 'weixin_window_receive', { wait_ms: 0 })).state, 'waiting');
+  await assert.rejects(windowTool(cursor, 'weixin_window_receive', { wait_ms: 0 }, env[agy.tokenEnv]), /window_access_denied/u);
+  await receive('codex-input', 'code ping');
+  await bridge.idle(); await bridge.tick();
+  await receive('list', '线路');
+  await receive('pick-cursor', '我选2');
+  await receive('cursor-input', 'cursor ping');
+  const cursorTurn = await windowTool(cursor, 'weixin_window_receive', { wait_ms: 900 });
+  assert.equal(cursorTurn.text, 'cursor ping');
+  assert.equal((await windowTool(agy, 'weixin_window_receive', { wait_ms: 0 })).state, 'waiting');
+  await receive('pick-agy', '切到 Antigravity 项目');
+  await receive('agy-input', 'agy ping');
+  const agyTurn = await windowTool(agy, 'weixin_window_receive', { wait_ms: 900 });
+  assert.equal(agyTurn.text, 'agy ping');
+  const reply = (target, re, text) => windowTool(target, 'weixin_window_reply', { event_id: re.event_id, claim: re.claim, text });
+  await assert.rejects(reply(cursor, agyTurn, 'wrong window'), /window_claim_invalid/u);
+  assert.deepEqual(await reply(agy, agyTurn, 'AGY ok'), { state: 'accepted' });
+  assert.deepEqual(await reply(cursor, cursorTurn, 'Cursor ok'), { state: 'accepted' });
+  assert.deepEqual(await reply(cursor, cursorTurn, 'Cursor ok'), { state: 'accepted' });
+  await bridge.idle(); await bridge.tick();
+  assert.deepEqual(calls, [['Codex', 'code ping']]);
+  assert.ok(outgoing.every(value => value.conversation_id === 'origin'));
+  assert.match(outgoing.find(value => value.reply_to === 'list').content.text, /2\. Cursor 项目 · 已就绪[\s\S]+3\. Antigravity 项目 · 已就绪/u);
+  assert.ok(outgoing.some(value => value.reply_to === 'cursor-input' && /【Cursor·小桥.*Cursor ok/u.test(value.content.text)));
+  assert.ok(outgoing.some(value => value.reply_to === 'agy-input' && /【Antigravity IDE·小桥.*AGY ok/u.test(value.content.text)));
+  assert.equal(readConversationProfile({ ...config, targets }, env).conversations.find(target => target.selected).name, agy.name);
+});
+
+test('窗口正在回复时路由器重启，沿原领取回执恢复且不重新派发', { timeout: 6000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-window-recovery-'));
+  const env = { WX_CONVERSATION_DATA_DIR: directory, WX_CONVERSATION_WINDOW_CURSOR: 'v'.repeat(43) };
+  const config = { account: 'weixin', conversation: 'same-chat' };
+  const target = { kind: 'current-window', name: 'Cursor', sessionId: 'cursor-panel', tokenEnv: 'WX_CONVERSATION_WINDOW_CURSOR' };
+  const path = join(directory, 'conversation.sqlite');
+  const scope = conversationScope(config.account, config.conversation);
+  const initial = new AbortController();
+  const next = new AbortController();
+  const tool = (name, args) => runWindowTool({
+    config, target, name, args, secret: env[target.tokenEnv], env, signal: next.signal
+  });
+  let store = openStore(path);
+  t.after(async () => { initial.abort(); next.abort(); store.close(); await rm(directory, { recursive: true, force: true }); });
+  registerWindowTargets(store, scope, [target], env);
+  await tool('weixin_window_receive', { wait_ms: 0 });
+  const eventId = 'first';
+  const original = askCurrentWindow(store, scope, target, 'test message', { eventId }, initial.signal);
+  const task = await tool('weixin_window_receive', { wait_ms: 0 });
+  assert.equal(task.event_id, eventId);
+  initial.abort();
+  await assert.rejects(original, /window_router_stopped/u);
+  store.close();
+  store = openStore(path);
+  registerWindowTargets(store, scope, [target], env);
+  assert.equal((await tool('weixin_window_receive', { wait_ms: 0 })).state, 'waiting');
+  const recovered = askCurrentWindow(store, scope, target, '', { eventId, recover: true }, next.signal);
+  const reply = { event_id: eventId, claim: task.claim, text: 'same-window answer' };
+  assert.deepEqual(await tool('weixin_window_reply', reply), { state: 'accepted' });
+  assert.equal(await recovered, reply.text);
+  assert.deepEqual(await tool('weixin_window_reply', reply), { state: 'accepted' });
+  await assert.rejects(tool('weixin_window_reply', { ...reply, text: 'other answer' }), /window_claim_invalid/u);
 });
 
 

@@ -124,6 +124,10 @@
         <h2 id="routes" data-en="Conversations">对话列表</h2>
         <p class="status" id="route-status" role="status">授权后显示已登记的对话。</p>
         <ol id="conversation-list" role="list" hidden></ol>
+        <div id="waiting-windows" hidden>
+          <h3 data-en="Waiting windows">正在等待的窗口</h3>
+          <ul id="waiting-list"></ul>
+        </div>
       </section>
       <section class="panel files" aria-labelledby="files">
         <h2 id="files" data-en="My files">我的文件</h2>
@@ -138,7 +142,7 @@
       <dt data-en="Workspace">工作台</dt>
       <dd data-en="Send “/workbench” in the original WeChat chat and open the reply. This browser stays signed in for seven days.">在原微信会话发「工作台」，点微信桥回的链接。此浏览器可在接下来 7 天直接进入。</dd>
       <dt data-en="Conversations">对话列表</dt>
-      <dd data-en="The workbench marks your current chat. To switch, send “/sessions” in WeChat, then reply “I choose 2” to select the second chat.">页面标出当前对话。想切换时，在微信发「对话列表」，然后回复「我选2」切到第 2 条。</dd>
+      <dd data-en="The workbench marks your current chat. Select another available conversation here to switch.">页面标出当前对话。可以直接点选另一条已登记线路。</dd>
       <dt data-en="My files">我的文件</dt>
       <dd data-en="Open My files here or send “/files” in WeChat. To save a chat attachment, send it, then reply “/save-file”.">在工作台直接打开，也可以在微信发「我的文件」。想归档聊天附件，发文件后再说「保存到我的文件」。</dd>
       <dt data-en="Desktop links">电脑打开链接</dt>
@@ -159,11 +163,15 @@
     const title = document.getElementById('workspace-title');
     const list = document.getElementById('conversation-list');
     const routeStatus = document.getElementById('route-status');
+    const waitingWindows = document.getElementById('waiting-windows');
+    const waitingList = document.getElementById('waiting-list');
     const fileHelp = document.getElementById('file-help');
     const openFiles = document.getElementById('open-files');
     let english = false;
     let profile;
     let unavailable = false;
+    let selecting = false;
+    let selectionError = false;
     const text = (chinese, translated) => english ? translated : chinese;
     function render() {
       const nickname = profile?.preferredName;
@@ -172,16 +180,28 @@
         : text('我的工作台', 'My workspace');
       const conversations = profile?.conversations ?? [];
       list.replaceChildren();
-      conversations.forEach(({ name, selected, label: signature }, index) => {
+      conversations.forEach(({ name, selected, label: signature, listening }, index) => {
         const item = document.createElement('li');
         const number = document.createElement('span');
         number.className = 'route-number';
         number.setAttribute('aria-hidden', 'true');
         number.textContent = String(index + 1);
-        const label = document.createElement('span');
+        const label = document.createElement(profile.canSelect && !selected ? 'button' : 'span');
         label.className = 'line-title';
         label.textContent = signature ?? name;
+        if (label.tagName === 'BUTTON') {
+          label.classList.add('locale');
+          label.type = 'button';
+          label.disabled = selecting || listening === false;
+          label.addEventListener('click', () => { void selectConversation(name); });
+        }
         item.append(number, label);
+        if (typeof listening === 'boolean') {
+          const presence = document.createElement('span');
+          presence.className = 'status';
+          presence.textContent = listening ? text('已就绪', 'Ready') : text('未启动等待', 'Waiting task inactive');
+          item.append(presence);
+        }
         if (selected) {
           const badge = document.createElement('span');
           badge.className = 'selected';
@@ -191,9 +211,19 @@
         list.append(item);
       });
       list.hidden = conversations.length === 0;
-      routeStatus.hidden = conversations.length > 0;
-      routeStatus.textContent = unavailable ? text('暂时无法读取对话列表。', 'Conversations are temporarily unavailable.')
-        : profile ? text('这个微信账号还没有登记对话。', 'This WeChat account has no registered conversations.')
+      const windows = profile?.waitingWindows ?? [];
+      waitingList.replaceChildren();
+      windows.forEach(({ label }) => {
+        const row = document.createElement('li');
+        row.textContent = label;
+        waitingList.append(row);
+      });
+      waitingWindows.hidden = windows.length === 0;
+      routeStatus.hidden = conversations.length > 0 && !selectionError;
+      routeStatus.textContent = selectionError ? text('暂时无法切换对话，请稍后重试。', 'Could not switch conversations. Try again shortly.')
+        : unavailable ? text('暂时无法读取对话列表。', 'Conversations are temporarily unavailable.')
+        : profile ? text('这个微信账号还没有可切换的对话线路。当前窗口通过 MCP 收发时，可以继续聊天。',
+          'This WeChat account has no switchable conversation routes. You can still send and receive via MCP in the current chat.')
           : text('授权后显示已登记的对话。', 'Authorize this browser to see your registered conversations.');
       signOut.hidden = !profile;
       openFiles.hidden = !profile;
@@ -216,6 +246,20 @@
         unavailable = true;
       }
       render();
+    }
+    async function selectConversation(name) {
+      if (!profile?.canSelect || selecting) return;
+      selecting = true;
+      selectionError = false;
+      render();
+      try {
+        const response = await fetch('/workbench/profile', { method: 'POST', headers: {
+          'x-wxbr-csrf': profile.csrf, 'x-wxbr-select-route': encodeURIComponent(name)
+        }});
+        if (response.status !== 204) throw new Error('could not switch');
+        await loadProfile();
+      } catch { selectionError = true; }
+      finally { selecting = false; render(); }
     }
     language.addEventListener('click', () => {
       english = !english;
@@ -248,6 +292,13 @@
       await loadProfile();
     }
     window.addEventListener('pageshow', event => { if (event.persisted) void loadProfile(); });
+    let refreshing = false;
+    setInterval(async () => {
+      if (!profile || refreshing || selecting || signOut.disabled || document.visibilityState !== 'visible') return;
+      refreshing = true;
+      try { await loadProfile(); }
+      finally { refreshing = false; }
+    }, 5000);
     if (location.hash === '#wechat' && document.visibilityState === 'hidden') {
       document.addEventListener('visibilitychange', () => { void enterWorkspace(); }, { once: true });
     } else void enterWorkspace();

@@ -4,6 +4,8 @@
 
 在 0.1.6 的默认配置中，宿主登记 `weixin-bridge-mcp` 时可同时省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`，然后用 `weixin_connect` 打开本机扫码页。手机确认后由后台通道接收消息。有配对码时在扫码页输入。已配置端口和能力值的宿主继续使用原来的账号授权。
 
+连接前可选择 `weixin_connect` 的 `mode`。传 `current_chat` 时，当前聊天调用 MCP 按需收发，初次启动只启用微信通道和已配置的工作台。传 `cli_session` 时，先用管理员工具查询并登记独立 CLI 会话，并将其设为 `WX_CONVERSATION_CONFIG` 配置的默认目标。微信桥在进入扫码前验证该会话可以恢复。已有在线的微信绑定可直接复用，若对话适配器尚未加载该线路，按工具提示启动或重启该适配器。
+
 ## 本机管理员配置
 
 在本机管理宿主注册一个独立的 stdio MCP，命令使用安装后的 `weixin-bridge-admin`，参数为 `--local-admin`。进程从 `WX_FORM_CONFIG`、`CFM_WEIXIN_CONFIG` 和 `WX_CONVERSATION_CONFIG` 读取对应的配置路径，可按实际部署登记所需的服务。管理工具在这个本机 MCP 入口提供。
@@ -16,6 +18,7 @@
 | `weixin_admin_set_language` | 传 `language`，`zh-CN` 为简体中文（默认），`en` 为英文。设置保存到本机，适用于读取同一语言配置的全部连接。 |
 | `weixin_admin_list_host_presets` | 列出内置宿主、接入协议、本机入口检测结果和官方接入文档。 |
 | `weixin_admin_list_preset_sessions` | 传 ACP 宿主 `preset` 和工作目录 `workspace`，查询已有会话。可传 `command`、`args` 指定程序入口，传 `cursor` 翻页。 |
+| `weixin_admin_set_window_target` | 传显示名 `name`、窗口 ID `session_id`、宿主名 `host_name` 和本机凭据环境变量名 `token_env`，登记当前窗口线路。保存后按回执重新加载对话适配器。 |
 | `weixin_admin_set_host_preset` | 传 `preset`、显示名 `name`、已有会话 `session_id`。ACP 宿主还需 `workspace`。按回执重启对话适配器，微信对话列表即可选择新登记的会话。 |
 | `weixin_admin_set_http_target` | 登记会话事件 API 基址 `endpoint`、已有会话 `session_id`、凭据环境变量名 `token_env` 和显示名称 `name`。重启对话适配器后生效。 |
 | `weixin_admin_set_acp_target` | 登记名称 `name`、本机程序 `command`、工作目录 `workspace` 和已有会话 `session_id`，可带程序参数 `args` 及显示名 `host_name`。使用管理员认可的本机程序和参数。 |
@@ -47,13 +50,27 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
 | `weixin_channel_status` | `{}` | `accounts[]` 含获准的 `account_id`、`state`、绑定时的 `conversation_id` 和可选的 `welcome_state`。同时返回 `receive_types`、`send_types` 和 `link_format`。 |
-| `weixin_read_events` | `account_id`，可选整数 `cursor`、`limit` | `events[]`、`next_cursor`。默认从已确认位置读取 20 条，最多 100 条。 |
+| `weixin_read_events` | `account_id`，可选 `cursor`、`limit`、`wait_ms`、`window_title` | `events[]`、`next_cursor`。默认从已确认位置读取 20 条，最多 100 条。队列为空时可通过 `wait_ms` 等待，最长 20 秒。 |
 | `weixin_ack_events` | `account_id`、`cursor` | 已确认位置 `cursor`。确认到指定位置前的事件均已处理，重复确认安全。 |
 | `weixin_send_message` | `account_id`、`conversation_id`、`request_id`、`content`，可选 `reply_to` | `delivery_id`、`account_id`、`conversation_id`、`request_id`、`state`。 |
 | `weixin_delivery_status` | `account_id`、`delivery_id` | 同投递回执，可附 `reconciliation`。 |
 | `weixin_download_attachment` | `account_id`、`event_id`、`attachment_id` | 附件类型、文件名、已下载的本机路径和实际字节数。 |
 
 事件含 `event_id`、`message_id`、`account_id`、`conversation_id`、`time_ms`、`content`、`can_reply`。平台没有提供时间时 `time_ms` 为 0。回复用原事件的 `event_id` 作为 `reply_to`。内容格式为 `{"type":"text","text":"..."}` 或 `{"type":"link","url":"https://...","title":"..."}`，标题可省略。显式 URL 使用链接类型，链接来源与宿主清单精确匹配。桥接通道把标题和 URL 作为文字发送，点击行为由微信决定。
+
+宿主可在当前窗口挂起一个读取请求，例如 `{"account_id":"weixin","wait_ms":20000}`。已有消息立即返回，队列为空时在收到新事件或达到等待时间后返回。空结果可继续等待。微信桥保留原游标，处理完消息后再确认。每个宿主授权与账号最多挂起一个等待请求。等待任务由宿主启动，工作台可切换线路仍需登记。
+
+想在工作台显示当前窗口，等待时传 `window_title`，例如「即页项目」。微信桥结合宿主名称显示「Antigravity IDE · 即页项目」。这条状态只在该窗口确实挂起等待时显示，等待完成或取消后自动移除。它显示在「正在等待的窗口」，与可切换的对话线路分开。
+
+### 已登记的窗口线路
+
+[三宿主示例](../examples/conversation.windows.config.json)沿用同一个微信绑定。Codex 使用 `codex-queue`，Cursor 和 Antigravity 可通过 `weixin_admin_set_window_target` 登记为 `current-window`。三个宿主使用同一微信数据目录、`WX_CONVERSATION_CONFIG` 和 `WX_CONVERSATION_DATA_DIR`。中央对话适配器持有原微信游标。为每个窗口生成不同能力值，由中央适配器和对应窗口的 MCP 进程共享。窗口进程设置自己的 `WX_CONVERSATION_WINDOW_ID`，该值与线路的 `sessionId` 一致。
+
+窗口内的等待任务循环调用 `weixin_window_receive`，空结果继续等待。收到任务后，将答复和原 `event_id`、`claim` 交给 `weixin_window_reply`。微信桥按消息入队时的线路署名并回原微信。工作台可以在已登记线路之间切换，新消息使用新线路，正在等回复的旧消息沿用原线路。MCP 配置加载后仍需在 Cursor 或 Antigravity 当前窗口启动等待任务。
+
+同一条任务只会交给一个读取者。路由器重启后，原窗口仍可用原 `claim` 提交回复。已领取的任务超时后保留待核对状态，避免在窗口可能已经处理的情况下再次派发。使用同一个 `claim` 重交同一答复会复用处理结果。
+
+Cursor、Antigravity 等宿主从当前窗口通过 MCP 回复普通聊天时，可给 `weixin_send_message` 加 `current_chat: {}`。微信桥根据 MCP 宿主名称添加署名，例如「【Cursor·小桥】」。如宿主确知当前对话名和模型，可在 `current_chat` 中传 `title` 和 `model`。用户要求原样回包时省略 `current_chat`。重试时沿用原始参数和 `request_id`。
 
 入站内容与平台游标在同一事务提交。平台消息以稳定编号去重，原文相同但编号不同的消息各自保留。宿主应先持久保存处理结果或完成幂等投递，再确认游标。断线时省略游标可从最后确认点续读。撤销后，原会话、事件和投递编号失效。
 

@@ -6,6 +6,11 @@ import errorLevels from 'qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js';
 
 import { defaultLanguage, localize } from './language.mjs';
 
+const channelVerification = {
+  zh: '微信扫码授权成功。请在手机微信里发送「你好」，验证消息收发。',
+  en: 'WeChat authorization succeeded. Send “Hello” in WeChat to verify messaging.'
+};
+
 const chineseLabels = {
   pending: '等待微信生成二维码…',
   ready: '请用手机微信扫一扫，扫码后在手机确认。',
@@ -14,15 +19,15 @@ const chineseLabels = {
   browser_verification: '请输入手机微信显示的配对码。',
   verification_submitted: '配对码已提交，等待微信确认。',
   refreshing: '二维码已过期，正在获取新码…',
-  bound: '微信扫码授权成功。启动微信桥后，请在手机微信里发送「你好」，完成聊天连接。',
+  bound: '微信扫码授权成功。启动微信桥后，请在手机微信里发送「你好」，验证消息收发。',
   welcome_sending: '微信绑定成功，正在主动发送欢迎语…',
   connecting: '微信已确认授权，正在启动收发服务…',
   connecting_welcome: '微信桥已上线，正在主动发送欢迎语…',
-  connected_welcome_accepted: '微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接。',
-  connected_welcome_unconfirmed: '微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接。',
+  connected_welcome_accepted: channelVerification.zh,
+  connected_welcome_unconfirmed: channelVerification.zh,
   bound_connection_unavailable: '微信已确认授权，微信桥暂未上线。请返回宿主查看微信桥状态。',
-  bound_welcome_accepted: '微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接。',
-  bound_welcome_unconfirmed: '微信扫码授权成功。请在手机微信里发送「你好」，完成聊天连接。',
+  bound_welcome_accepted: channelVerification.zh,
+  bound_welcome_unconfirmed: channelVerification.zh,
   qr_expired: '二维码已过期，请重新启动扫码绑定。',
   qr_binding_exists: '微信提示已有绑定。请先核对现有连接，再决定是否更换。',
   binding_account_mismatch: '请用原先绑定的微信扫码。现有绑定仍保留。',
@@ -38,15 +43,15 @@ const englishLabels = {
   browser_verification: 'Enter the pairing code displayed in WeChat on your phone.',
   verification_submitted: 'Pairing code submitted. Waiting for WeChat confirmation.',
   refreshing: 'QR code expired. Getting a new code…',
-  bound: 'WeChat authorization succeeded. Start Weixin Bridge, then send “Hello” from WeChat on your phone to finish connecting the chat.',
+  bound: 'WeChat authorization succeeded. Start Weixin Bridge, then send “Hello” in WeChat to verify messaging.',
   welcome_sending: 'WeChat is connected. Sending the welcome message…',
   connecting: 'WeChat confirmed authorization. Starting Weixin Bridge…',
   connecting_welcome: 'Weixin Bridge is online. Sending the welcome message…',
-  connected_welcome_accepted: 'WeChat authorization succeeded. Send “Hello” from WeChat on your phone to finish connecting the chat.',
-  connected_welcome_unconfirmed: 'WeChat authorization succeeded. Send “Hello” from WeChat on your phone to finish connecting the chat.',
+  connected_welcome_accepted: channelVerification.en,
+  connected_welcome_unconfirmed: channelVerification.en,
   bound_connection_unavailable: 'WeChat confirmed authorization. Check the Weixin Bridge status in your host.',
-  bound_welcome_accepted: 'WeChat authorization succeeded. Send “Hello” from WeChat on your phone to finish connecting the chat.',
-  bound_welcome_unconfirmed: 'WeChat authorization succeeded. Send “Hello” from WeChat on your phone to finish connecting the chat.',
+  bound_welcome_accepted: channelVerification.en,
+  bound_welcome_unconfirmed: channelVerification.en,
   qr_expired: 'The QR code expired. Start a new connection attempt.',
   qr_binding_exists: 'WeChat reports an existing connection. Check that connection before replacing it.',
   binding_account_mismatch: 'Scan using the previously connected WeChat account. The existing binding is preserved.',
@@ -63,9 +68,16 @@ function qrCells(value) {
   return qr.modules.map(row => row.map(Number));
 }
 
-function render(current, language, autoWorkspace) {
+function render(current, language, autoWorkspace, hostName, mode) {
   const labels = localize(language, chineseLabels, englishLabels);
   const title = localize(language, '微信桥 · 手机扫码', 'Weixin Bridge · Scan with WeChat');
+  const hostLabel = localize(language, '发起宿主', 'Initiating host');
+  const routeHint = localize(language, '要自动回复，请在宿主中连接一条支持续聊的对话线路。',
+    'For automatic replies, connect a conversation route that supports session continuation.');
+  const pairingMode = mode === 'current_chat' ? localize(language, '当前窗口按需收发', 'On-demand messaging in this chat') :
+    mode === 'cli_session' ? localize(language, '独立 CLI 会话自动续聊', 'Automatic replies through a standalone CLI session') : '';
+  const host = typeof hostName === 'string' && /^[\p{L}\p{M}\p{N} ._·()+-]{1,80}$/u.test(hostName.trim())
+    ? hostName.trim() : localize(language, '本机启动', 'Started locally');
   const qrLabel = localize(language, '微信绑定二维码', 'WeChat connection QR code');
   const closed = localize(language, '扫码页已关闭。可在宿主里查看连接状态。', 'The scan page closed. Check the connection status in your host.');
   const pinLabel = localize(language, '微信配对码', 'WeChat pairing code');
@@ -98,7 +110,10 @@ input{width:8em;border:1px solid #9ab4a5;border-radius:6px} button{margin-left:8
 #pages h2{margin:0;font-size:16px}#pages p{margin:6px 0;font-size:14px}#pages a{color:#176641;font-weight:650}
 </style>
 <main><h1>${title}</h1>
+<p id="pairing-host">${hostLabel} · <strong>${host}</strong></p>
+${pairingMode ? `<p id="pairing-mode">${pairingMode}</p>` : ''}
 <p id="status" role="status">${labels[current.status]}</p>
+${mode !== 'cli_session' ? `<p>${routeHint}</p>` : ''}
 <canvas id="qr" role="img" aria-label="${qrLabel}" hidden></canvas>
 <form id="pair" hidden autocomplete="off">
   <label for="pin">${pinLabel}</label>
@@ -173,7 +188,7 @@ show(${JSON.stringify(current)});
 </script></html>`;
 }
 
-export async function openQrPage(language = defaultLanguage, { autoWorkspace = false } = {}) {
+export async function openQrPage(language = defaultLanguage, { autoWorkspace = false, hostName, mode } = {}) {
   const path = '/scan/' + randomUUID();
   const statePath = path + '/state';
   const verifyPath = path + '/verify';
@@ -222,7 +237,7 @@ export async function openQrPage(language = defaultLanguage, { autoWorkspace = f
       ...privateHeaders,
       'content-type': 'text/html; charset=utf-8',
       'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
-    }).end(render(current, localize(language, 'zh-CN', 'en'), autoWorkspace));
+    }).end(render(current, localize(language, 'zh-CN', 'en'), autoWorkspace, hostName, mode));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

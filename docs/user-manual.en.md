@@ -12,6 +12,20 @@ To set your own display name for the bot, edit its remark name in WeChat’s cha
 
 Replies show the chat that handled the message. A reply from an earlier turn keeps its original chat name even after you switch targets. You can use the title displayed in Codex when registering a chat.
 
+### Receive WeChat messages in the active Antigravity IDE chat
+
+Open the Antigravity chat where you want to receive messages and connect Weixin Bridge. You can reuse existing WeChat authorization. Ask in that chat:
+
+> Start a silent Weixin Bridge watcher in this Antigravity chat. Check for new messages every two seconds and stay quiet while waiting. When a message arrives, handle it in this chat, reply in the original WeChat conversation, acknowledge the cursor after handling it, and then keep waiting.
+
+When the chat shows `1 task running`, send a short test phrase from the original ClawBot conversation. Check for the incoming message in the IDE and the reply on your phone. Two seconds is the check interval. Reply time also includes AI processing and WeChat delivery.
+
+Antigravity runs the watcher in the current chat. If you stop the task or close that chat, start the watcher again in the IDE. You can reuse the WeChat pairing. Give one window responsibility for replies during the test so that another adapter does not consume the same messages. The workspace lists registered routes. This watcher is not currently listed as a switchable route. For a standalone background session, choose the CLI option at setup.
+
+### Send and receive in the active Cursor chat
+
+After connecting Weixin Bridge, ask in Cursor: “Read my latest WeChat message, reply in the original WeChat conversation, and acknowledge it after sending.” Use the bridge signature for normal replies. If the sender asks for an exact response such as “Reply 7777”, send it verbatim. When recovering an earlier request, check the original event and any existing delivery receipt before sending, so you do not replay a batch of old messages.
+
 ## Workspace and help
 
 Send /workbench in the original WeChat chat and open the private link. The workspace shows your registered nickname, numbered conversations, current chat, and personal files. Select **Help** on the workspace, or send /help in WeChat.

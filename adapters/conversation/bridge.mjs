@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { defaultLanguage, localize } from '../../core/language.mjs';
-import { confirmedConversationModel, conversationLabel, conversationScope, conversationTargetKey as targetKey } from './config.mjs';
+import { confirmedConversationModel, conversationLabel, conversationScope, isCurrentWindowListening,
+  conversationTargetKey as targetKey } from './config.mjs';
 import { hostConnectionCode, hostConnectionMessage } from './connection-errors.mjs';
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -121,7 +122,12 @@ export function createConversationBridge({ store, channel, ask, account, convers
 
   function showSessions(id) {
     const names = [...byName.keys()];
-    const choices = names.map((name, index) => (index + 1) + '. ' + name).join('\n');
+    const choices = names.map((name, index) => {
+      const target = byName.get(name);
+      const status = target.kind !== 'current-window' ? '' : isCurrentWindowListening(store, scope, target)
+        ? t(' · 已就绪', ' · Ready') : t(' · 未启动等待', ' · Waiting task inactive');
+      return (index + 1) + '. ' + name + status;
+    }).join('\n');
     put('context', 'session_choices', { names, expiresAt: Date.now() + sessionChoiceWindow });
     const taskHint = sharesHostRoutes
       ? t('\n进入 CodeFlowMu 后，发「任务列表」查看已授权任务。', '\nIn CodeFlowMu, send “任务列表” to list authorized tasks.')
@@ -138,7 +144,10 @@ export function createConversationBridge({ store, channel, ask, account, convers
       return;
     }
     put('context', 'active', { name: selection });
-    put('message', id, { state: 'reply', answer: t('已切到「' + selection + '」。', 'Switched to “' + selection + '”.') });
+    const target = byName.get(selection);
+    const hint = target.kind === 'current-window' && !isCurrentWindowListening(store, scope, target)
+      ? t('请先在该窗口启动微信等待。', 'Start waiting for WeChat in that window first.') : '';
+    put('message', id, { state: 'reply', answer: t('已切到「' + selection + '」。', 'Switched to “' + selection + '”.') + hint });
   }
   const signature = (name, model) => conversationLabel(byName.get(name) ?? { name }, { assistantName, showHost, language, model });
   const greetingText = assistantName ? t('你好，我是' + assistantName + '。', 'Hi, I’m ' + assistantName + '.')
@@ -298,7 +307,9 @@ export function createConversationBridge({ store, channel, ask, account, convers
     try {
       const cloud = target.kind === 'http-session-events';
       const hasCloudAttachment = cloud && item.attachments?.length;
-      const input = recover || cloud ? item.text || null : await prepareInput(id, item);
+      const input = recover && target.kind === 'current-window'
+        ? item.hostQueued ? item.text ?? '' : await prepareInput(id, item)
+        : recover || cloud ? item.text || null : await prepareInput(id, item);
       if (input === null) {
         answer = cloud ? t('这条云端对话支持文字消息，请补充文字后再发。',
           'This cloud chat accepts text messages. Send your request as text.')
@@ -323,10 +334,15 @@ export function createConversationBridge({ store, channel, ask, account, convers
         if (hasCloudAttachment) answer += '\n' + t('这条云端对话仅收到了文字。', 'The cloud chat received the text portion.');
       }
     } catch (error) {
+      if (error.message === 'window_router_stopped') return;
       const connectionError = (target.kind === 'acp' || target.kind === 'cursor' || target.kind === 'http-session-events' ||
         target.kind === 'codex-queue') &&
         !recover && !get('message', id)?.hostQueued ? hostConnectionMessage(hostConnectionCode(error), language) : undefined;
-      answer = error.message === 'host_session_busy'
+      answer = error.message === 'host_window_offline'
+        ? t('这个聊天窗口还没有开启微信等待，请在电脑上启动后再发。', 'This chat window is not waiting for WeChat. Start waiting in the window and try again.')
+        : error.message === 'host_window_timeout'
+        ? t('这个窗口未在本轮内返回答复，请在电脑上核对。', 'This window did not reply in time. Check the chat on your computer.')
+        : error.message === 'host_session_busy'
         ? t('该宿主的会话正在运行，请等本轮结束后再发。', 'The host session is busy. Send your request after the current turn ends.')
         : error.message === 'host_session_interleaved'
           ? t('此会话同时收到其他来源的消息，本轮答复无法核对。', 'Messages from another client overlapped this turn. The reply could not be confirmed.')
@@ -464,7 +480,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
         }
         const target = byName.get(item.name);
         const recover = item.state === 'running';
-        const canRecover = target?.kind === 'codex-queue' ||
+        const canRecover = target?.kind === 'codex-queue' || target?.kind === 'current-window' ||
           (target?.kind === 'http-session-events' && item.hostReceipt);
         if (recover && !canRecover) {
           put('message', id, { state: 'reply', answer: signature(item.name) + interrupted });

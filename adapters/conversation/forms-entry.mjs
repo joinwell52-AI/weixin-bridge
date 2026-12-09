@@ -20,7 +20,7 @@ import { fileUserKey } from './file-folder-grants.mjs';
 import { createRelayProbe, keepOfficialRelay, validOfficialRelayTunnel } from './relay.mjs';
 import { resolveFileLimits } from './my-files.mjs';
 import { createFormsToolCaller, formatToolResult, listFormTools } from './forms-mcp.mjs';
-import { readConversationProfile, validConversationTarget } from './config.mjs';
+import { conversationState, readConversationProfile, validConversationTarget } from './config.mjs';
 import packageInfo from '../../package.json' with { type: 'json' };
 
 let language = defaultLanguage;
@@ -28,14 +28,14 @@ const t = (chinese, english) => localize(language, chinese, english);
 
 const readLocal = path => readFileSync(path, 'utf8').replace(/^\uFEFF/u, '');
 const readConfig = () => JSON.parse(readLocal(process.env.WX_FORM_CONFIG));
-function boundConversationProfile(binding, activeConversation) {
-  if (!binding.conversationEnv || !activeConversation) return { conversations: [] };
-  const env = parseEnv(readLocal(binding.conversationEnv));
+function boundConversationConfig(binding, activeConversation, defaultEnv) {
+  const env = binding.conversationEnv ? parseEnv(readLocal(binding.conversationEnv)) : defaultEnv;
+  if (!env?.WX_CONVERSATION_CONFIG || !activeConversation) return;
   const config = JSON.parse(readLocal(env.WX_CONVERSATION_CONFIG));
-  if (config.account !== binding.account || config.conversation !== activeConversation ||
-      !Array.isArray(config.targets) || !config.targets.every(validConversationTarget)) return { conversations: [] };
-  const { conversations, preferredName } = readConversationProfile(config, env, language);
-  return { conversations, preferredName };
+  if (config.account !== binding.account ||
+      (config.conversation !== activeConversation && (binding.conversationEnv || config.conversation !== undefined)) ||
+      !Array.isArray(config.targets) || !config.targets.every(validConversationTarget)) return;
+  return { config: { ...config, conversation: activeConversation }, env };
 }
 const listen = async (server, port) => {
   server.listen(port, '127.0.0.1');
@@ -43,7 +43,7 @@ const listen = async (server, port) => {
 };
 const close = server => server?.listening && new Promise(resolve => server.close(resolve));
 
-export async function serveFormPublisher(config, secret, { signal, onReady } = {}) {
+export async function serveFormPublisher(config, secret, { signal, onReady, conversationEnv } = {}) {
   if (!validPort(config.publicPort) || !isAbsolute(config.directory) || !isAbsolute(config.instantPageRoot) ||
       !Array.isArray(config.bindings) || !config.bindings.length || config.bindings.length > 20) {
     throw new Error('invalid_form_configuration');
@@ -117,7 +117,26 @@ export async function serveFormPublisher(config, secret, { signal, onReady } = {
         },
         workbenchProfile(epoch) {
           const row = account.get(item.account);
-          return boundConversationProfile(item, row?.epoch === epoch ? row.conversation : undefined);
+          if (row?.epoch !== epoch) return { conversations: [] };
+          const linked = boundConversationConfig(item, row.conversation, conversationEnv);
+          const profile = linked ? readConversationProfile(linked.config, linked.env, language) : { conversations: [] };
+          const hasWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='waiting_windows'").get();
+          const waitingWindows = hasWindows
+            ? db.prepare('SELECT label FROM waiting_windows WHERE epoch=? AND expires_at>? ORDER BY label LIMIT 20').all(epoch, Date.now())
+            : [];
+          return { ...profile, waitingWindows,
+            canSelect: Boolean(linked && existsSync(conversationState(linked.config, linked.env).stateFile)) };
+        },
+        selectConversation(epoch, name) {
+          const row = account.get(item.account);
+          const linked = row?.epoch === epoch && boundConversationConfig(item, row.conversation, conversationEnv);
+          if (!linked || !linked.config.targets.some(target => target.name === name)) return false;
+          const { scope, stateFile } = conversationState(linked.config, linked.env);
+          if (!existsSync(stateFile)) return false;
+          const navigation = openStore(stateFile);
+          try { navigation.put(scope, 'context', 'active', { name }); }
+          finally { navigation.close(); }
+          return true;
         },
         find(marker) {
           const row = account.get(item.account);

@@ -1,0 +1,32 @@
+{
+  "account": "weixin",
+  "conversation": "REPLACE-WITH-EXISTING-WEIXIN-CONVERSATION-ID",
+  "initialTarget": "Codex",
+  "assistantName": "小桥",
+  "askPreferredName": true,
+  "showHost": true,
+  "showModel": true,
+  "targets": [
+    {
+      "name": "Codex",
+      "kind": "codex-queue",
+      "workspace": "E:/projects/website",
+      "command": "C:/Tools/Codex/codex.exe",
+      "sessionId": "REPLACE-WITH-LOCAL-CODEX-THREAD-ID"
+    },
+    {
+      "name": "Cursor 当前窗口",
+      "kind": "current-window",
+      "hostName": "Cursor",
+      "sessionId": "cursor-window",
+      "tokenEnv": "WX_CONVERSATION_WINDOW_CURSOR"
+    },
+    {
+      "name": "Antigravity IDE 当前窗口",
+      "kind": "current-window",
+      "hostName": "Antigravity IDE",
+      "sessionId": "antigravity-window",
+      "tokenEnv": "WX_CONVERSATION_WINDOW_ANTIGRAVITY"
+    }
+  ]
+}

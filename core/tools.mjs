@@ -3,6 +3,7 @@ const object = (properties, required = Object.keys(properties)) => ({
 });
 const id = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9_.-]+$' };
 const cursor = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+export const maxEventWaitMs = 20_000;
 const literal = value => ({ type: 'string', const: value });
 const text = maxLength => ({ type: 'string', minLength: 1, maxLength });
 const choices = (...values) => ({ type: 'string', enum: values });
@@ -37,8 +38,10 @@ const errorResult = object({ code: { type: 'string', pattern: '^[a-z_]{1,64}$' }
 
 export const tools = [
   ['weixin_channel_status', 'List your granted accounts and channel capabilities.', object({}), status],
-  ['weixin_read_events', 'Read events and authorized attachment references in cursor order. Omit cursor to resume from your acknowledged position.',
-    object({ ...account, cursor, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['account_id']),
+  ['weixin_read_events', 'Read events in cursor order. Omit cursor to resume from your acknowledged position. Set wait_ms to wait for a message when the queue is empty.',
+    object({ ...account, cursor, limit: { type: 'integer', minimum: 1, maximum: 100 },
+      wait_ms: { type: 'integer', minimum: 0, maximum: maxEventWaitMs },
+      window_title: { type: 'string', minLength: 1, maxLength: 140, pattern: '^[^<>\\x00-\\x1f\\x7f]+$' } }, ['account_id']),
     object({ next_cursor: cursor, events: array(event) })],
   ['weixin_ack_events', 'Acknowledge that all events through this returned cursor were processed.',
     object({ ...account, cursor }), object({ cursor })],
@@ -56,7 +59,7 @@ export const tools = [
 
 const chineseDescriptions = {
   weixin_channel_status: '列出已授权的微信账号和通道能力。',
-  weixin_read_events: '按游标读取消息和已授权的附件引用。省略 cursor 可从上次确认的位置继续。',
+  weixin_read_events: '按游标读取消息和已授权的附件引用。省略 cursor 可从上次确认的位置继续。设置 wait_ms 可静默等待。当前窗口等待时可传 window_title，在工作台显示等待状态。',
   weixin_ack_events: '确认已处理到指定游标的全部消息。',
   weixin_send_message: '向已授权的会话投递文字、已授权的 HTTPS 链接、图片或文件。重试沿用相同 request_id。',
   weixin_delivery_status: '按投递 ID 查询状态。accepted 表示微信平台已受理。',

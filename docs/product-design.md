@@ -77,6 +77,12 @@ Windows 上使用 Codex 桌面自带的 CLI 登记 `codex-queue` 时，微信桥
 
 Antigravity 预设用于独立 CLI 对话。接入已打开的 Antigravity IDE 聊天需要宿主提供向当前窗口投递消息的接口。本机实测 `agy acp --app-data-dir antigravity` 可以加载桌面对话，但微信来信未实时显示在已经打开的窗口中。桌面与 ACP 同时写入同一对话时，观察到会话记录分叉。请将后台 ACP 接入限制在独立 CLI 对话。
 
+要在 Antigravity 当前窗口查收并回复微信，可让该窗口运行静默等待任务。[当前窗口操作说明](user-manual.md#antigravity-ide-当前窗口收发)
+
+微信桥在后台统一收信和排队。没有桌面投递入口的宿主使用 `current-window` 线路，由当前聊天等待并领取发给它的任务。窗口关闭后，微信桥仍可收信，工作台根据窗口最近的等待状态显示是否就绪。窗口接入应由宿主插件启动，避免安装者手动打开另一个收信服务。[窗口线路工具](tools.md#已登记的窗口线路)
+
+宿主扩展能力按界面和版本验证。Antigravity App 的 MCP Apps 文档描述了通过 `ui/message` 发到当前会话的能力，Antigravity IDE 的支持范围不同。Grok Build 的 `stop` hook 可以在一轮结束时安排后续消息，仍需验证本机 Cursor IDE 的版本支持及循环上限。两条路径均需在原窗口实测后才能替代等待任务。[Antigravity MCP Apps](https://antigravity.google/docs/mcp-apps/) · [Grok Build hooks](https://docs.grok.com/build/agents-window/hooks)
+
 登记火山方舟的已有托管会话也使用 `weixin_admin_set_host_preset`。从方舟取得已有会话 ID，使用预设默认的 API 地址和凭据环境变量名即可。
 
 ```json

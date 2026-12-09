@@ -3,11 +3,11 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { dirname, isAbsolute, join, parse, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual, parseEnv } from 'node:util';
-import { loadServiceConfig, validAlias, validHttpsOrigin } from '../core/config.mjs';
+import { loadServiceConfig, validAlias, validHttpsOrigin, validSecret } from '../core/config.mjs';
 import { isLanguage, languageFile, languages, readLanguage } from '../core/language.mjs';
 import { mediaRoot } from '../core/media.mjs';
 import { isTaskWindowId } from './codeflowmu/bridge.mjs';
-import { conversationState, validConversationName, validConversationTarget } from './conversation/config.mjs';
+import { conversationState, uniqueWindowTargets, validConversationName, validConversationTarget } from './conversation/config.mjs';
 import { hostPreset, listHostPresets, resolveHostLauncher } from './conversation/host-presets.mjs';
 import { checkAcpSession, listAcpSessions } from './conversation/provider.mjs';
 import { checkHttpSession } from './conversation/http-session.mjs';
@@ -157,6 +157,7 @@ export function createAdminConfig(env = process.env) {
   function validateConversation(config) {
     if (!validAlias(config.account) || !validAlias(config.conversation) ||
         !Array.isArray(config.targets) || config.targets.length > 30 || !config.targets.every(validConversationTarget) ||
+        !uniqueWindowTargets(config.targets) ||
         new Set(config.targets.map(target => target.name)).size !== config.targets.length ||
         !config.targets.some(target => target.name === config.initialTarget)) fail('invalid_conversation_config');
   }
@@ -173,6 +174,7 @@ export function createAdminConfig(env = process.env) {
         const targets = [...config.targets];
         if (index === -1) targets.push(target);
         else targets[index] = target;
+        if (!uniqueWindowTargets(targets)) fail('window_target_in_use');
         writeConfig(path, { ...config, targets });
       }
       return changed ? ['conversation'] : [];
@@ -291,6 +293,13 @@ export function createAdminConfig(env = process.env) {
     },
     setAcpTarget,
     setHttpTarget,
+    setWindowTarget({ name, session_id, token_env, host_name }) {
+      const target = { name, kind: 'current-window', sessionId: session_id, tokenEnv: token_env, hostName: host_name };
+      if (!validConversationTarget(target)) fail('invalid_window_target');
+      return activation(saveConversationTarget(target), {
+        name, session_id, host_name, token_env, credential_configured: validSecret(env[token_env])
+      });
+    },
     listHostPresets() {
       return { presets: listHostPresets(env) };
     },
