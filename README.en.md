@@ -98,7 +98,7 @@ The setting covers scan screens, default bridge messages, MCP tool descriptions,
 
 ## Connect an application
 
-Starting with 0.1.6, `weixin-bridge-service connect <account-alias>` binds the account and starts the service in one operation. Set the channel configuration and data directory first. To connect a desktop chat, also set `WX_CONVERSATION_CONFIG` and `WX_MCP_TOKEN`, and register the desired host and its existing chat. You can omit `conversation` for a new account. Open the displayed scan page and confirm in WeChat. The page displays service readiness and the welcome receipt while the configured channel and conversation remain running.
+Use `weixin-bridge-service connect <account-alias>` to bind the account and start the service in one operation. Set the channel configuration and data directory first. To connect a standalone desktop conversation adapter, also set `WX_CONVERSATION_CONFIG` and `WX_MCP_TOKEN`, and register the desired host and its existing chat. You can omit `conversation` for a new account. Open the displayed scan page and confirm in WeChat. The page displays service readiness and the welcome receipt while the configured channel and conversation remain running.
 
 For an existing account, the same command starts the service with the saved authorization. If authorization expires, stop the service for that data directory and run `connect <account-alias> --repair`. Confirm using the same WeChat account to keep the local conversation, registered routes and preferred name. Check the original WeChat chat to verify that the welcome message appeared.
 
@@ -110,7 +110,7 @@ CodeFlowMu uses a separate adapter for one authorized root task chat per binding
 
 **Opening workspace, form, image preview, or file download links on your phone requires a relay.** The default temporary relay is free and may be slow to start or load. You can host your own relay if you have a server and domain. Regular WeChat chat works without a relay. The bridge computer stores the form records and images.
 
-**Windows builds with automatic workspace setup use mode `0` by default.** After scanning, send “Hello” in WeChat. On first use, the bridge may need to download the relay component and connect before sending the workspace link back to the same chat. On your phone, simply tap the link.
+**Default installations with automatic workspace setup use mode `0` by default.** After scanning, send “Hello” in WeChat. On first use, the bridge may need to download the relay component and connect before sending the workspace link back to the same chat. On your phone, simply tap the link.
 
 | Mode | When to configure it |
 | --- | --- |
@@ -125,4 +125,4 @@ When upgrading a self-hosted relay, update the bridge and its server routing rul
 
 ## Verification
 
-The Windows suite exercises the independent app, chat routing, attachment handling, and Instant Page. The project owner confirmed the CodeFlowMu integration. The verification record lists phone, local simulation, and npm installation results. [Verification record in Chinese](docs/acceptance.md)
+The automated suite exercises per-chat concurrent route binding and switching, independent apps, attachment handling, and Instant Page. The project owner confirmed the CodeFlowMu integration. The verification record lists phone, local simulation, and npm installation results. [Verification record in Chinese](docs/acceptance.md)
