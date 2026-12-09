@@ -37,7 +37,19 @@ export function launchDefaultSetup(options = {}) {
   return starting;
 }
 
-async function launch({ repair = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, mode } = {}) {
+async function stopExistingSetup(dir, settings) {
+  const state = readSetupState(dir);
+  if (Number.isInteger(state?.pid) && state.pid > 0 && state.pid !== process.pid) {
+    try { process.kill(state.pid); } catch { /* Already exited. */ }
+  }
+  const until = Date.now() + 4000;
+  while (Date.now() < until) {
+    if (!(await accountStatus(settings))) return;
+    await delay(100);
+  }
+}
+
+async function launch({ repair = false, reuse = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, mode } = {}) {
   const { settings } = await configureDefaultProfile();
   const dir = settings.WX_MCP_DATA_DIR;
   const lock = new DatabaseSync(join(dir, 'setup-launch.sqlite'));
@@ -47,19 +59,24 @@ async function launch({ repair = false, resumeOnly = false, noOpen = false, host
     catch { throw new RequestError('setup_in_progress'); }
     const account = await accountStatus(settings);
     const state = readSetupState(dir);
-    const needsRepair = repair || state?.state === 'expired';
-    if (account?.state === 'online') return { state: 'online', account_id: defaultAccount };
-    if (account) {
+    const hasBinding = hasDefaultBinding(settings);
+    const forceScan = !resumeOnly && !reuse;
+    const needsRepair = repair || state?.state === 'expired' || (forceScan && hasBinding);
+    if (account?.state === 'online') {
+      if (!forceScan) return { state: 'online', account_id: defaultAccount };
+      await stopExistingSetup(dir, settings);
+    } else if (account) {
       if (account.state === 'unbound' && state?.state === 'pairing' && scanPattern.test(state.scan_url)) {
         return { state: 'pairing', scan_url: state.scan_url };
       }
-      return { state: account.state };
+      if (!forceScan) return { state: account.state };
+      await stopExistingSetup(dir, settings);
     }
-    if (!hasDefaultBinding(settings)) {
+    if (!hasBinding) {
       if (repair) throw new RequestError('not_bound');
       if (resumeOnly) throw new RequestError('connector_unavailable');
     }
-    if (resumeOnly && needsRepair) throw new RequestError('wechat_authorization_expired');
+    if (resumeOnly && (repair || state?.state === 'expired')) throw new RequestError('wechat_authorization_expired');
 
     const log = openSync(join(dir, 'service.log'), 'a', 0o600);
     let child;

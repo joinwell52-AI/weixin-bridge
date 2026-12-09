@@ -57,10 +57,11 @@ const routerOnlyTools = new Set(['weixin_read_events', 'weixin_ack_events', 'wei
 const connectTool = {
   name: 'weixin_connect',
   description: localize(language,
-    '连接微信前先确认接入方式。推荐 current_chat（当前窗口调用 MCP 收发），也可选择 cli_session（登记独立 CLI 会话，后台自动续聊）。两种方式共用已有微信绑定。',
-    'Confirm the connection mode first. Use current_chat for on-demand MCP messaging in this window, or cli_session for automatic replies through a registered standalone CLI session. Both reuse existing WeChat authorization.'),
+    '连接微信并统一走扫码确认（默认不静默复用已有绑定；仅在明确复用在线通道时传 reuse: true）。推荐 current_chat（当前窗口按聊天线路收发），也可选择 cli_session（登记独立 CLI 会话，后台自动续聊）。',
+    'Connect WeChat with QR scan confirmation (does not silently reuse an existing binding by default; pass reuse: true only when explicitly reusing an online channel). Use current_chat for per-chat MCP messaging, or cli_session for automatic replies through a registered standalone CLI session.'),
   inputSchema: { type: 'object', properties: {
     repair: { type: 'boolean' },
+    reuse: { type: 'boolean', description: localize(language, '仅在明确要求复用已有在线绑定而不扫码确认时设为 true。', 'Set true only to explicitly reuse an existing online binding without QR confirmation.') },
     mode: { enum: ['current_chat', 'cli_session'],
       description: localize(language, '由用户选择。扫码授权本身不会把消息自动推到当前 IDE 窗口。',
         'Choose with the user. QR authorization alone does not push messages into the current IDE chat.') }
@@ -237,13 +238,14 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
     if (windowTools.some(tool => tool.name === name)) {
       output = await handleWindow(name, args, signal);
     } else if (useDefaultProfile && name === connectTool.name) {
-      if (Object.keys(args).some(key => !['repair', 'mode'].includes(key)) ||
+      if (Object.keys(args).some(key => !['repair', 'reuse', 'mode'].includes(key)) ||
           (args.repair !== undefined && typeof args.repair !== 'boolean') ||
+          (args.reuse !== undefined && typeof args.reuse !== 'boolean') ||
           (args.mode !== undefined && !['current_chat', 'cli_session'].includes(args.mode))) {
         throw new RequestError('invalid_arguments');
       }
       if (args.mode === 'cli_session') await verifyCliSetup();
-      output = await launchDefaultSetup({ repair: args.repair === true, hostName: pairingHostName(),
+      output = await launchDefaultSetup({ repair: args.repair === true, reuse: args.reuse === true, hostName: pairingHostName(),
         mode: args.mode === 'current_chat' && windowTools.length ? undefined : args.mode });
       if (args.mode === 'current_chat') {
         output = { ...output, mode: args.mode, route_status: windowTools.length ? 'configured' : 'not_registered',

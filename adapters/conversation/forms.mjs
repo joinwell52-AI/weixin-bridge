@@ -500,10 +500,22 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
       share = store.all(scope, 'share').map(([, record]) => record).find(record => record.pageId === args.page_id &&
         record.account === binding.id && record.epoch === event.epoch);
     }
-    if (!share?.pageId || share.account !== binding.id || share.epoch !== event.epoch || !binding.allows(share.epoch)) {
+    if (!share || share.account !== binding.id || share.epoch !== event.epoch || !binding.allows(share.epoch)) {
       throw error('review_not_found');
     }
-    return readReview(binding, share);
+    if (share.pageId) return readReview(binding, share);
+    if (!share.packageId || args.page_id) throw error('review_not_found');
+    const records = (await binding.readPackageRecords?.(share.packageId)) ?? [];
+    const latest = records[0];
+    return {
+      package_id: share.packageId,
+      ...(share.packageRef && { package_ref: share.packageRef }),
+      ...(share.title && { title: share.title }),
+      state: latest ? 'submitted' : 'open',
+      count: records.length,
+      ...(latest && { record_id: latest.record_id, values: latest.values, submitted_at: latest.submitted_at }),
+      records
+    };
   }
 
   async function readReview(binding, share) {

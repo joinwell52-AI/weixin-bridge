@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -182,6 +182,21 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           if (!row) return [];
           return events.all(row.epoch).filter(({ id }) => createHash('sha256').update(id).digest('hex').slice(0,12) === marker)
             .map(({ id }) => ({ ...row, id, attachments: JSON.parse(eventContent.get(row.epoch, id).content).attachments }));
+        },
+        readPackageRecords(packageId) {
+          const contextsDir = join(pageRoot, item.account, 'pages', 'contexts');
+          if (!existsSync(contextsDir)) return [];
+          const records = [];
+          for (const ctx of readdirSync(contextsDir)) {
+            const recDir = join(contextsDir, ctx, 'work-packages', packageId, 'records');
+            if (!existsSync(recDir)) continue;
+            for (const entry of readdirSync(recDir)) {
+              const file = join(recDir, entry, 'record.json');
+              if (!existsSync(file)) continue;
+              try { records.push(JSON.parse(readFileSync(file, 'utf8'))); } catch { /* Ignore unreadable record. */ }
+            }
+          }
+          return records.sort((a, b) => String(b.submitted_at ?? '').localeCompare(String(a.submitted_at ?? '')));
         }
       };
       data.push(binding);

@@ -130,7 +130,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   assert.equal(account.welcome_state, 'queued');
   await assert.rejects(readFile(sentFile), { code: 'ENOENT' });
   await writeFile(firstMessage, '');
-  const reconnected = await tool(a, 'weixin_connect', current);
+  const reconnected = await tool(a, 'weixin_connect', { ...current, reuse: true });
   assert.equal(reconnected.state, 'online');
   assert.equal(reconnected.next_action, 'wait_in_current_chat');
   const cli = join(directory, 'acp.mjs');
@@ -148,7 +148,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   await writeFile(conversationConfig, JSON.stringify({ account: 'weixin', initialTarget: 'CLI test', targets: [
     { kind: 'acp', name: 'CLI test', command: process.execPath, args: [cli], workspace: directory, sessionId: 'cli-test' }
   ] }));
-  const cliConnection = await tool(await openClient(conversationConfig), 'weixin_connect', { mode: 'cli_session' });
+  const cliConnection = await tool(await openClient(conversationConfig), 'weixin_connect', { mode: 'cli_session', reuse: true });
   assert.equal(cliConnection.state, 'online');
   assert.equal(cliConnection.mode, 'cli_session');
   assert.equal(cliConnection.route_status, 'session_verified');
@@ -225,5 +225,10 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
     })).state, 'accepted');
     assert.equal(queue.get(scope, windowQueueKey(panel), task.event_id).reply, 'panel reply');
   } finally { queue.close(); }
+  // Default weixin_connect without reuse: true must require QR scan confirmation rather than silently reusing.
+  const rescan = await tool(cursorClient, 'weixin_connect', current);
+  assert.equal(rescan.state, 'pairing');
+  assert.equal(rescan.next_action, 'finish_wechat_pairing');
+  assert.match(rescan.scan_url, /^http:\/\/127\.0\.0\.1:\d+\/scan\/[a-f0-9-]{36}$/u);
   assert.doesNotMatch(await readFile(join(profile, 'service.log'), 'utf8'), /817294/u);
 });
