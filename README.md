@@ -2,7 +2,7 @@
   <img src="docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="340">
 </p>
 <h1 align="center">微信桥 · Weixin Bridge MCP</h1>
-<p align="center">把普通微信接到 Codex、Cursor 和其他兼容的 AI 宿主，在手机上继续原来的对话。</p>
+<p align="center">把普通微信接到 Antigravity IDE、Codex、Cursor 和其他兼容的 AI 宿主——一个聊天一条线路，手机上随时切换、继续原来的对话。</p>
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
   <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub 发布" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
@@ -26,25 +26,27 @@
 
 | 接入方式 | 可以做什么 | 配置入口 |
 | --- | --- | --- |
-| **AI 对话接入** | 续聊 Codex 的指定会话、通过 Cursor CLI 接入 Cursor，或连接支持 ACP、HTTP 会话事件的其他宿主。独立应用也可用 MCP 调用微信收发工具。 | [宿主接入](#通用宿主接入) · [内置宿主](docs/product-design.md#内置宿主接入) |
+| **按聊天直接接入（默认推荐）** | 在 Antigravity IDE、Cursor、Codex 等宿主的任意聊天窗口直接绑定微信。**一个聊天对应一条独立线路**，多聊天同时在线不撞锁；在微信发「线路」「选 1 / 切到 名称」或在手机工作台点选即可切换当前对话。 | [Windows 安装](#windows-安装) · [工具说明](docs/tools.md) |
+| **独立会话 / 后台自动续聊** | 续聊 Codex 指定会话、通过 Cursor CLI 接入 Cursor，或连接支持 ACP、HTTP 会话事件的其他宿主；独立应用也可用 MCP 调用微信收发工具。 | [宿主接入](#通用宿主接入) · [内置宿主](docs/product-design.md#内置宿主接入) |
 | **CodeFlowMu 任务接入** | 从微信进入已授权的任务聊天。进度、审批和业务结果由 CodeFlowMu 处理，需要填写或确认时可用即页。 | [CodeFlowMu 配置](docs/codeflowmu-host.md) |
 
-微信桥（**WXBR**）是通用 MCP。扫码绑定、消息收发、附件和投递回执均由微信桥提供，npm 包名为 `weixin-bridge-mcp`。
+微信桥（**WXBR**）是通用 MCP。扫码绑定、消息收发、按聊天分线路路由、附件和投递回执均由微信桥提供，npm 包名为 `weixin-bridge-mcp`。
 
-扫码成功后可以在宿主里调用 MCP 收发微信。Codex 可接入指定桌面聊天。Cursor 和 Antigravity IDE 可登记为窗口线路，由当前聊天启动静默等待，收取分配给该窗口的消息。独立 CLI 会话也可单独接入。[窗口线路配置](docs/tools.md#已登记的窗口线路)
+**核心原则：按聊天绑定微信，一个聊天一条线路，线路之间随时可切换。** 扫码成功后，每个聊天窗口通过 `weixin_read_events` 传入各自的 `window_title`（可选 `window_id`）即可注册为一条独立线路并启动静默等待，同一 IDE 开多个聊天窗口互不冲突。在微信里发「线路」可查看全部在线聊天（标出当前线路），回复「选 1」或「切到 窗口名」即可切换，普通消息只会发给当前激活的聊天，互不串话。需要独立后台进程自动续聊时，也可配置独立 CLI 会话或[窗口线路配置](docs/tools.md#已登记的窗口线路)。
 
-同一个 ClawBot 可接入已授权的 Codex 与 CodeFlowMu 对话。发「线路」查看宿主线路，再回复「我选」和编号。进入 CodeFlowMu 后，发「任务列表」查看已授权任务。切换前已发出的消息仍按原线路标注并回复到这个 ClawBot。
+同一个 ClawBot 也可同时接入已授权的 Codex 与 CodeFlowMu 对话。发「线路」查看线路，再回复「选 1 / 我选 1」切换。进入 CodeFlowMu 后，发「任务列表」查看已授权任务。切换前已发出的消息仍按原线路标注并回复到这个 ClawBot。
 
 ## 功能说明
 
 | 功能 | 使用方式 |
 | --- | --- |
-| 聊天、查进度和续办 | 在微信中续聊已绑定的 CodeFlowMu 任务窗口。每个窗口保存自己的对话，回复和页面按任务号标注。 |
+| 按聊天分线路与切换 | 每个绑定微信的聊天窗口对应一条独立线路，同一宿主多开聊天互不撞锁；微信发「线路」查看、「选 1 / 切到 名称」切换，或直接在手机工作台点击切换，消息只投递给当前激活聊天。 |
+| 聊天、查进度和续办 | 在微信中续聊已绑定的 AI 聊天或 CodeFlowMu 任务窗口。每个窗口保存自己的对话，回复默认带宿主与对话署名。 |
 | 发起任务 | 在微信说「帮我发起一个交车任务」。需要填写资料时，收到一张本次专用的即页，手机点开即可填写。CodeFlowMu 正式创建后，微信收到任务号。 |
 | 补材料和办审批 | 查看明细或办理确认时，打开原会话中的即页链接。CodeFlowMu 校验权限和版本，正式办理结果回到原会话。 |
 | 通知和投递查询 | 为宿主开通主动通知后，可使用已建立会话的可用上下文发送通知。宿主可以查询微信侧投递状态。 |
 | 图片和文件 | 宿主可在自己的授权目录收发图片和文件，单个附件上限 16 MiB。 |
-| 个人工作台 | 在原会话发送「我的工作台」，打开对话列表和个人文件。网页可批量上传、重命名和下载个人文件。管理员授权的文件夹可查看和下载。[预览工作台](examples/workbench.html) |
+| 个人工作台 | 在原会话发送「工作台」或「我的工作台」，打开可切换的聊天线路列表和个人文件。支持在网页一键切换当前聊天线路，以及批量上传、重命名和下载个人文件。管理员授权的文件夹可查看和下载。[预览工作台](examples/workbench.html) |
 | 多账号和通用接入 | 一个桥进程可管理多个已授权的机器人账号，按宿主授权隔离。其他应用可通过标准 MCP 工具复用微信收发、附件和投递状态查询。 |
 
 <details>
@@ -64,7 +66,7 @@
 
 ## Windows 安装
 
-0.1.6 支持在 MCP 宿主内直接连接微信。登记 `weixin-bridge-mcp` 时，首次安装可省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`。在宿主里调用 `weixin_connect`，微信桥会打开本机扫码页。手机确认后，微信收发在后台运行。微信要求配对码时，直接在扫码页输入。已经绑定的账号会继续使用原配置，多开宿主窗口共享同一个后台通道。
+在 MCP 宿主（Antigravity IDE、Cursor、Codex 等）内可直接连接微信。登记 `weixin-bridge-mcp` 时，首次安装可省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`。在宿主聊天里调用 `weixin_connect`，微信桥会打开本机扫码页；手机确认后，微信收发在后台运行。微信要求配对码时，直接在扫码页输入。已经绑定的账号会继续使用原配置，多开聊天窗口共享同一个后台通道，并各自以独立聊天线路在线等待、互不冲突。
 
 新建默认配置时，手机确认扫码授权后，在原微信会话发一条「你好」。小桥会回复欢迎语并询问怎么称呼你。微信桥会用随 npm 包安装的即页开通工作台，通过模式 `0` 把入口发回同一会话。Windows x64 找不到 `cloudflared` 时会下载并校验官方客户端。临时转发不可用时，可继续收发微信文字，稍后在微信里发「工作台」重试。已有手工配置继续使用自己的发布服务和转发模式。
 
@@ -109,7 +111,7 @@ Set-Location (Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App')
 
 默认使用简体中文。通过本机管理员 MCP 调用 `weixin_admin_set_language`，传 `{"language":"en"}` 切换英文，传 `{"language":"zh-CN"}` 切回中文。用 `weixin_admin_get_settings` 查询当前保存的语言。按回执中的 `restart_required` 重启正在使用的组件，已有账号无需重新扫码。
 
-该设置覆盖扫码页、微信桥默认提示、通用及兼容 MCP 的工具说明和新生成表单的默认界面。宿主回复、自定义欢迎词和表单业务字段原样保留。微信中可用「对话列表」「我选2」「切到 对话名」，或 `/sessions`、`I choose 2`、`/switch chat name`。也可用「叫我小林」或 `Call me Alex` 设置称呼。[管理员配置](docs/tools.md#本机管理员配置)
+该设置覆盖扫码页、微信桥默认提示、通用及兼容 MCP 的工具说明和新生成表单的默认界面。宿主回复、自定义欢迎词和表单业务字段原样保留。微信中可用「线路」「对话列表」「选 2」「我选 2」「切到 对话名」，或 `/sessions`、`select 2`、`switch chat name` 查看和切换聊天线路；也可用「叫我小林」或 `Call me Alex` 设置称呼。[管理员配置](docs/tools.md#本机管理员配置)
 
 ## 通用宿主接入
 

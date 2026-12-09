@@ -2,7 +2,7 @@
   <img src="docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="340">
 </p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
-<p align="center">Connect personal WeChat to Codex, Cursor, and other compatible AI hosts to continue your conversations from your phone.</p>
+<p align="center">Connect personal WeChat to Antigravity IDE, Codex, Cursor, and other compatible AI hosts — one chat, one switchable route, right from your phone.</p>
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
   <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
@@ -26,16 +26,17 @@
 
 | Integration | What it does | Setup |
 | --- | --- | --- |
-| **AI chat integration** | Continue an existing Codex chat, connect Cursor through its CLI, or use another compatible ACP or HTTP session host. Independent apps can call the messaging tools through MCP. | [Connect an application](#connect-an-application) · [Admin tools](docs/user-manual.en.md#mcp-tools) |
+| **Per-chat direct binding (default)** | Bind any chat window in Antigravity IDE, Cursor, Codex, or other MCP hosts directly to WeChat. **Each chat is its own route** with an isolated wait lock and cursor. Send `/sessions` and `select 1` / `switch <name>` in WeChat or click in the mobile workspace to switch active chats. | [Windows setup](#install-on-windows) · [Tools guide](docs/tools.md) |
+| **Standalone CLI / background sessions** | Continue an existing Codex chat, connect Cursor through its CLI, or use another compatible ACP or HTTP session host. Independent apps can call the messaging tools through MCP. | [Connect an application](#connect-an-application) · [Admin tools](docs/user-manual.en.md#mcp-tools) |
 | **CodeFlowMu task integration** | Continue an authorized task chat in WeChat. CodeFlowMu handles progress, approvals, and business receipts, with Instant Page available for forms and confirmations. | [CodeFlowMu setup in Chinese](docs/codeflowmu-host.md) |
 
-Weixin Bridge (WXBR) is a general-purpose MCP for local QR pairing, messages, attachments, and delivery receipts. Install the `weixin-bridge-mcp` package from npm.
+Weixin Bridge (WXBR) is a general-purpose MCP for local QR pairing, per-chat route switching, messages, attachments, and delivery receipts. Install the `weixin-bridge-mcp` package from npm.
 
-After pairing, the host can call the MCP messaging tools. Codex can connect to a specific desktop chat. Cursor and Antigravity IDE can be registered as window routes, with a waiting task in each chat receiving its assigned messages. Standalone CLI sessions remain available as a separate option. [Window route setup](docs/tools.md#已登记的窗口线路)
+**Core principle: one chat, one switchable WeChat route.** After pairing, each chat window calls `weixin_read_events` with its own `window_title` (and optional `window_id`) to register as an independent route without colliding on wait locks. Send `/sessions` in WeChat to list all active chats with the current route marked, and reply `select 1` or `switch <name>` (or tap a chat in the workspace) to switch — incoming messages are delivered only to the active chat. Standalone CLI sessions and [registered window routes](docs/tools.md#已登记的窗口线路) remain available for background auto-reply setups.
 
-One ClawBot can connect to authorized Codex and CodeFlowMu chats. Send `/sessions`, then reply with `I choose` and the route number. In CodeFlowMu, send `任务列表` to see your authorized tasks. Replies to messages sent before a switch keep their original route label and return to the same ClawBot.
+One ClawBot can also connect to authorized Codex and CodeFlowMu chats. Send `/sessions`, then reply `select 1` (or `I choose 1`). In CodeFlowMu, send `任务列表` to see your authorized tasks. Replies to messages sent before a switch keep their original route label and return to the same ClawBot.
 
-Send `/workbench` in WeChat to open your conversation list and personal files together. The workbench supports batch uploads, renaming, and downloads. Folders shared by an administrator are read-only. [Workspace preview](examples/workbench.html)
+Send `/workbench` in WeChat to open your switchable chat routes and personal files together. Tap any active chat route to switch, or batch-upload, rename, and download personal files. Folders shared by an administrator are read-only. [Workspace preview](examples/workbench.html)
 
 <details>
 <summary>See the workbench with sample data</summary>
@@ -46,7 +47,7 @@ Send `/workbench` in WeChat to open your conversation list and personal files to
 
 ## Install on Windows
 
-Version 0.1.6 supports pairing from an MCP host. For a fresh installation, register `weixin-bridge-mcp` without `WX_MCP_PORT` or `WX_MCP_TOKEN` and call `weixin_connect` from the host. Weixin Bridge opens a local scan page and starts messaging in the background after phone confirmation. Enter any required pairing code on that page. Windows in the same local installation share the saved WeChat binding and background channel.
+You can pair WeChat directly from an MCP host (Antigravity IDE, Cursor, Codex, etc.). For a fresh installation, register `weixin-bridge-mcp` without `WX_MCP_PORT` or `WX_MCP_TOKEN` and call `weixin_connect` from the host. Weixin Bridge opens a local scan page and starts messaging in the background after phone confirmation. Enter any required pairing code on that page. Multiple chat windows in the same host share the saved WeChat binding and background channel while each chat registers as its own switchable route without lock conflicts.
 
 With a new default profile, send “Hello” in WeChat after authorizing the connection. Xiaoqiao will welcome you and ask what to call you. Weixin Bridge uses its bundled Instant Page dependency to set up the workspace in temporary relay mode (`0`) and sends the link to the same conversation. On Windows x64 it downloads and verifies the official Cloudflare client if `cloudflared` is missing. If the relay is unavailable, regular messaging can continue. Send “Open workspace” in WeChat to try again. Existing manual profiles keep using their own publisher and relay settings.
 
