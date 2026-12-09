@@ -75,6 +75,8 @@ Windows 上使用 Codex 桌面自带的 CLI 登记 `codex-queue` 时，微信桥
 | GitHub Copilot CLI | `github-copilot` | [`copilot --acp --stdio`](https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server) |
 | 火山方舟托管智能体 | `volcengine-ark` | [HTTP 会话事件](https://docs.volcengine.com/docs/ark/session-event-stream?lang=zh) |
 
+Antigravity 预设用于独立 CLI 对话。接入已打开的 Antigravity IDE 聊天需要宿主提供向当前窗口投递消息的接口。本机实测 `agy acp --app-data-dir antigravity` 可以加载桌面对话，但微信来信未实时显示在已经打开的窗口中。桌面与 ACP 同时写入同一对话时，观察到会话记录分叉。请将后台 ACP 接入限制在独立 CLI 对话。
+
 登记火山方舟的已有托管会话也使用 `weixin_admin_set_host_preset`。从方舟取得已有会话 ID，使用预设默认的 API 地址和凭据环境变量名即可。
 
 ```json

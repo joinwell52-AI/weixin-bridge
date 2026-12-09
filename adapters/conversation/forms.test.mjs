@@ -602,7 +602,7 @@ test('文件链接按原账号投递，图片可预览，文档只能下载，�
 });
 
 const ipmEntry = process.env.WX_TEST_IPM_ENTRY;
-test('真实即页预填可编辑，提交后生成短路径结果，按原账号回读', { skip: !ipmEntry }, async t => {
+test('真实即页支持预填核对、登记册修订及按原账号回读', { skip: !ipmEntry }, async t => {
   const { createPageService } = await import(pathToFileURL(resolve(dirname(ipmEntry), '../src/service.mjs')));
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-review-'));
   const contextFile = join(directory, 'context.json');
@@ -612,17 +612,20 @@ test('真实即页预填可编辑，提交后生成短路径结果，按原账�
   const store = openStore(join(directory, 'wx.sqlite'));
   const event = { id: randomUUID(), conversation: 'original', epoch: 'first' };
   const followup = { ...event, id: randomUUID() };
-  const own = '111111111111', later = '222222222222', other = '333333333333';
+  const registration = { ...event, id: randomUUID() };
+  const own = '111111111111', later = '222222222222', other = '333333333333', register = '444444444444';
+  const events = new Map([[own, event], [later, followup], [register, registration]]);
   const pages = createPageClient({ entry: ipmEntry, port: String(await pageService.listen()), capability: secret });
   let link;
   const binding = {
     id: 'one', pageService, pages, identity, live: true,
     resultDirectory: join(directory, 'results'),
     allows(epoch) { return this.live && epoch === event.epoch; },
-    find: marker => marker === own ? [event] : marker === later ? [followup] : [],
+    find: marker => events.has(marker) ? [events.get(marker)] : [],
     async channel(name, args) {
       assert.equal(name, 'weixin_send_message');
-      assert.equal(args.reply_to, args.content.title === '旧表单' ? followup.id : event.id);
+      const expected = new Map([['旧表单', followup.id], ['车辆登记册', registration.id]]);
+      assert.equal(args.reply_to, expected.get(args.content.title) ?? event.id);
       assert.equal(args.account_id, 'one');
       assert.equal(args.conversation_id, 'original');
       link = args.content.url;
@@ -653,10 +656,10 @@ test('真实即页预填可编辑，提交后生成短路径结果，按原账�
   assert.deepEqual(await restarted.publish(config), result);
   assert.deepEqual(await readResult({ event: own }), { page_id, state: 'open' });
   await assert.rejects(readResult({ event: other, page_id }), /review_not_found/);
-  const visit = (path, cookie, body) => new Promise((resolve, reject) => {
+  const visit = (path, cookie, body, { source = origin, type = 'application/x-www-form-urlencoded' } = {}) => new Promise((resolve, reject) => {
     const req = request({ hostname: '127.0.0.1', port: browser.address().port, path,
       method: body ? 'POST' : 'GET', headers: { host: new URL(origin).host, ...(cookie && { cookie }),
-        ...(body && { origin, 'content-type': 'application/x-www-form-urlencoded' }) } }, async res => {
+        ...(body && { origin: source, 'content-type': type }) } }, async res => {
       try {
         const chunks = [];
         for await (const chunk of res) chunks.push(chunk);
@@ -707,7 +710,88 @@ test('真实即页预填可编辑，提交后生成短路径结果，按原账�
   const recovered = await publish(legacyArgs);
   assert.equal(recovered.page_id, legacyPage.page_id);
   assert.deepEqual(await restarted.publish(legacyArgs), recovered);
+
+  await publish({ event: register, title: '车辆登记册', fields: [{ ref: 'cars', label: '车辆', type: 'table', columns: [
+    { ref: 'plate', label: '车牌', type: 'text', required: true },
+    { ref: 'photo', label: '照片', type: 'image' }
+  ] }] });
+  const registerEntry = await visit(new URL(link).pathname);
+  const registerPath = registerEntry.headers.location;
+  const registerCookie = registerEntry.headers['set-cookie'][0].split(';')[0];
+  const readToken = html => /name="form_token" value="([^"]+)"/u.exec(html)?.[1];
+  const multipart = async (path, fields) => {
+    const request = new Request(origin + path, { method: 'POST', body: fields });
+    return { type: request.headers.get('content-type'), payload: Buffer.from(await request.arrayBuffer()) };
+  };
+  const makeRow = (token, plate) => {
+    const row = new FormData();
+    row.set('form_token', token);
+    row.set('field.cars[0].plate', plate);
+    return row;
+  };
+  const createToken = readToken((await visit(registerPath, registerCookie)).html);
+  assert.ok(createToken);
+  const initial = await multipart(registerPath, makeRow(createToken, '苏A11111'));
+  assert.equal((await visit(registerPath, registerCookie, initial.payload, { type: initial.type })).status, 303);
+  const recordPath = token => registerPath.replace(/\/form$/u, '/records/' + token.split('.')[0]);
+  const plainEditPath = recordPath(createToken) + '/edit';
+  const plainEdit = await visit(plainEditPath, registerCookie);
+  assert.equal(plainEdit.status, 200);
+  const plainToken = readToken(plainEdit.html);
+  assert.ok(plainToken);
+  const plainPatch = await multipart(plainEditPath, makeRow(plainToken, '苏A33333'));
+  assert.equal((await visit(plainEditPath, registerCookie, plainPatch.payload, { type: plainPatch.type })).status, 303);
+  assert.match((await visit(recordPath(createToken), registerCookie)).html, /苏A33333/u);
+
+  const imageToken = readToken((await visit(registerPath, registerCookie)).html);
+  assert.ok(imageToken);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4s8AAAAASUVORK5CYII=', 'base64');
+  const photo = new Blob([png], { type: 'image/png' });
+  const firstPhotoPage = await visit(plainEditPath, registerCookie);
+  const firstPhotoToken = readToken(firstPhotoPage.html);
+  assert.ok(firstPhotoToken);
+  const firstPhoto = makeRow(firstPhotoToken, '苏A44444');
+  firstPhoto.set('field.cars[0].photo', photo, '首次车照.png');
+  const firstUpload = await multipart(plainEditPath, firstPhoto);
+  assert.equal((await visit(plainEditPath, registerCookie, firstUpload.payload, { type: firstUpload.type })).status, 303);
+  const promoted = await visit(recordPath(createToken), registerCookie);
+  assert.equal(promoted.status, 200);
+  assert.match(promoted.html, /苏A44444/u);
+  const promotedImage = /(?:href|src)="([^"]+\/attachments\/[a-f0-9-]{36})"/u.exec(promoted.html)?.[1];
+  assert.ok(promotedImage);
+  assert.equal((await visit(promotedImage, registerCookie)).status, 200);
+
+  const row = makeRow(imageToken, '苏A11111');
+  row.set('field.cars[0].photo', photo, '原车照.png');
+  const imageInitial = await multipart(registerPath, row);
+  const created = await visit(registerPath, registerCookie, imageInitial.payload, { type: imageInitial.type });
+  assert.equal(created.status, 303);
+  const detailPath = recordPath(imageToken);
+  const editPath = detailPath + '/edit';
+  assert.match((await visit(detailPath, registerCookie)).html, /\/edit"/u);
+  const edit = await visit(editPath, registerCookie);
+  assert.equal(edit.status, 200);
+  const editToken = readToken(edit.html);
+  assert.ok(editToken);
+  assert.match(edit.html, /苏A11111/u);
+  const patch = makeRow(editToken, '苏A22222');
+  patch.set('field.cars[0].photo', photo, '修订车照.png');
+  const { type, payload } = await multipart(editPath, patch);
+  assert.equal((await visit(editPath, undefined, payload, { type })).status, 403);
+  assert.equal((await visit(editPath, cookie, payload, { type })).status, 403);
+  assert.equal((await visit(editPath, registerCookie, payload, { type, source: 'https://other.example.test' })).status, 403);
+  assert.equal((await visit(detailPath, registerCookie, payload, { type })).status, 404);
+  assert.equal((await visit(editPath, registerCookie, payload, { type })).status, 303);
+  const detail = await visit(detailPath, registerCookie);
+  assert.match(detail.html, /苏A22222/u);
+  const imagePath = /(?:href|src)="([^"]+\/attachments\/[a-f0-9-]{36})"/u.exec(detail.html)?.[1];
+  assert.ok(imagePath);
+  const image = await visit(imagePath, registerCookie);
+  assert.equal(image.status, 200);
+  assert.equal(image.headers['content-type'], 'image/png');
+
   binding.live = false;
   assert.equal((await visit(path, cookie)).status, 403);
+  assert.equal((await visit(editPath, registerCookie)).status, 403);
   await assert.rejects(readResult({ event: later, page_id }), /review_not_found/);
 });

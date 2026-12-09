@@ -1,6 +1,6 @@
 {
   "name": "weixin-bridge-mcp",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "mcpName": "io.github.joinwell52-AI/weixin-bridge",
   "description": "微信桥 · Weixin Bridge MCP",
   "license": "MIT",

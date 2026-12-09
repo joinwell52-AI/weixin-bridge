@@ -128,7 +128,7 @@ ssh -NT -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=ye
 
 服务器仅流式转发。即页的表单和提交记录、微信桥发布的文件都留在 Windows。Windows 休眠、关机或 SSH 断开时，手机暂时无法访问这些页面和文件。固定服务器方案需用实际域名、证书和手机联调验收。
 
-已有自建转发的部署在升级微信桥时，也要用新版 Nginx 或 Caddy 示例更新路由。升级后用原授权链接验证图片预览和 CSV 导出。取消浏览器授权后，相同资源应返回 403。无需重新创建已保存的表单或重新上传图片。
+已有自建转发的部署在升级微信桥时，也要用新版 Nginx 或 Caddy 示例更新路由。升级后用原授权链接验证图片预览、CSV 导出，以及登记册的「编辑修订」打开和保存。取消浏览器授权后，相同资源应返回 403。无需重新创建已保存的表单或重新上传图片。
 
 在微信桥专用的 Nginx 代理规则内关闭缓存、文件保存和磁盘缓冲。用 HTTP/1.1 向本机转发，避免分块上传触发请求缓冲。[Nginx 代理指令](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering)
 

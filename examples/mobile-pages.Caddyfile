@@ -2,7 +2,7 @@
 {$WXBR_RELAY_SITE:pages.example.com} {
 	@wxbr_read {
 		method GET HEAD
-		path_regexp ^/(workbench(/files|/profile)?|open/[a-f0-9]{64}|p/[a-f0-9-]{36}(/export\.csv|/attachments/[a-f0-9-]{36})?|w/[a-f0-9-]{36}/(form|records(\.csv|/[a-f0-9-]{36}(/attachments/[a-f0-9-]{36})?)?))$
+		path_regexp ^/(workbench(/files|/profile)?|open/[a-f0-9]{64}|p/[a-f0-9-]{36}(/export\.csv|/attachments/[a-f0-9-]{36})?|w/[a-f0-9-]{36}/(form|records(\.csv|/[a-f0-9-]{36}(/edit|/attachments/[a-f0-9-]{36})?)?))$
 	}
 	handle @wxbr_read {
 		reverse_proxy 127.0.0.1:18790
@@ -10,7 +10,7 @@
 
 	@wxbr_submit {
 		method POST
-		path_regexp ^/(workbench/profile|p/[a-f0-9-]{36}/submit|w/[a-f0-9-]{36}/form)$
+		path_regexp ^/(workbench/profile|p/[a-f0-9-]{36}/submit|w/[a-f0-9-]{36}/(form|records/[a-f0-9-]{36}/edit))$
 	}
 	handle @wxbr_submit {
 		reverse_proxy 127.0.0.1:18790

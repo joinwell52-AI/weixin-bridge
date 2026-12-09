@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const pageRoute = new RegExp(`^/p/(${uuid})(?:/(submit|export[.]csv|attachments/${uuid}))?$`, 'u');
-const workPackageRoute = new RegExp(`^/w/(${uuid})/(form|records[.]csv|records(?:/${uuid}(?:/attachments/${uuid})?)?)$`, 'u');
+const workPackageRoute = new RegExp(`^/w/(${uuid})/(form|records[.]csv|records(?:/${uuid}(?:/edit|/attachments/${uuid})?)?)$`, 'u');
 const privateHeaders = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' };
 
 function browserResource({ url = '', method }) {
@@ -11,9 +11,11 @@ function browserResource({ url = '', method }) {
     return { pageId: page[1], access: page[2] === 'submit' ? 'submit' : 'read' };
   }
   const workPackage = workPackageRoute.exec(url);
-  if (workPackage && (method === 'GET' || (method === 'POST' && workPackage[2] === 'form'))) {
-    const [view, recordId] = workPackage[2].split('/');
-    return { packageId: workPackage[1], view, recordId, access: method === 'POST' ? 'submit' : 'read' };
+  if (!workPackage) return;
+  const [view, recordId, action] = workPackage[2].split('/');
+  const submitting = method === 'POST' && (view === 'form' || action === 'edit');
+  if (method === 'GET' || submitting) {
+    return { packageId: workPackage[1], view, recordId, access: submitting ? 'submit' : 'read' };
   }
 }
 
