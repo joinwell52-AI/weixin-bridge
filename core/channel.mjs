@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { exportMedia, fetchMedia, snapshotMedia, validFileName } from './media.mjs';
-import { chatCommand, namePrompt, preferredNameCommand, remarkTip } from './chat-commands.mjs';
+import { chatCommand, namePrompt, preferredNameCommand, remarkTip, selectSessionCommand } from './chat-commands.mjs';
 import { defaultLanguage, localize } from './language.mjs';
 
 export class RequestError extends Error {
@@ -19,8 +19,10 @@ const publicDelivery = ({ delivery_id, account_id, conversation_id, request_id, 
   ({ delivery_id, account_id, conversation_id, request_id, state, ...(reconciliation && { reconciliation }) });
 
 export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = false,
-  workspaceEnabled = false, language = defaultLanguage } = {}) {
+  workspaceEnabled = false, language = defaultLanguage, routeGraceMs = 90_000 } = {}) {
   const db = new DatabaseSync(file);
+  const waitingCols = db.prepare('PRAGMA table_info(waiting_windows)').all().map(col => col.name);
+  if (waitingCols.length && !waitingCols.includes('route_key')) db.exec('DROP TABLE waiting_windows');
   db.exec(`
     PRAGMA journal_mode=WAL;
     PRAGMA synchronous=FULL;
@@ -42,9 +44,23 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       host TEXT NOT NULL, epoch TEXT NOT NULL, ack INTEGER NOT NULL, issued INTEGER NOT NULL,
       PRIMARY KEY(host,epoch)
     );
+    CREATE TABLE IF NOT EXISTS route_subscriptions (
+      host TEXT NOT NULL, epoch TEXT NOT NULL, route_key TEXT NOT NULL,
+      ack INTEGER NOT NULL, issued INTEGER NOT NULL,
+      PRIMARY KEY(host,epoch,route_key)
+    );
     CREATE TABLE IF NOT EXISTS waiting_windows (
-      host TEXT NOT NULL, epoch TEXT NOT NULL, label TEXT NOT NULL, expires_at INTEGER NOT NULL,
-      PRIMARY KEY(host,epoch)
+      host TEXT NOT NULL, epoch TEXT NOT NULL, route_key TEXT NOT NULL,
+      label TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      PRIMARY KEY(host,epoch,route_key)
+    );
+    CREATE TABLE IF NOT EXISTS chat_routes (
+      host TEXT NOT NULL, epoch TEXT NOT NULL, route_key TEXT NOT NULL,
+      label TEXT NOT NULL, last_seen_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+      PRIMARY KEY(host,epoch,route_key)
+    );
+    CREATE TABLE IF NOT EXISTS active_windows (
+      epoch TEXT PRIMARY KEY, route_key TEXT NOT NULL, label TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
     DELETE FROM waiting_windows;
     CREATE TABLE IF NOT EXISTS deliveries (
@@ -83,23 +99,82 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
     run('INSERT OR IGNORE INTO subscriptions VALUES (?,?,0,0)', host, epoch);
     return get('SELECT ack,issued FROM subscriptions WHERE host=? AND epoch=?', host, epoch);
   }
+  function routeOf(args) {
+    const id = args?.window_id?.trim() || '';
+    const title = args?.window_title?.trim() || '';
+    const key = id || title;
+    return { key, label: title || id };
+  }
+  function routeSubscription(host, epoch, routeKey) {
+    if (!routeKey) return subscription(host, epoch);
+    const existing = get('SELECT ack,issued FROM route_subscriptions WHERE host=? AND epoch=? AND route_key=?', host, epoch, routeKey);
+    if (existing) return existing;
+    const base = subscription(host, epoch).ack;
+    run('INSERT OR IGNORE INTO route_subscriptions VALUES (?,?,?,?,?)', host, epoch, routeKey, base, base);
+    return get('SELECT ack,issued FROM route_subscriptions WHERE host=? AND epoch=? AND route_key=?', host, epoch, routeKey);
+  }
+  const safeLabel = label => !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(label);
+  function listActiveRoutes(epoch, now = Date.now()) {
+    return list(
+      'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT 20',
+      epoch, now
+    ).filter(({ label }) => safeLabel(label));
+  }
+  function setActiveRoute(epoch, routeKey, label, now = Date.now()) {
+    run(`INSERT INTO active_windows VALUES (?,?,?,?)
+      ON CONFLICT(epoch) DO UPDATE SET route_key=excluded.route_key, label=excluded.label, updated_at=excluded.updated_at`,
+      epoch, routeKey, label, now);
+  }
+  function resolveActiveRoute(epoch, now = Date.now()) {
+    const routes = listActiveRoutes(epoch, now);
+    if (!routes.length) return { routes, active: undefined };
+    const current = get('SELECT route_key, label FROM active_windows WHERE epoch=?', epoch);
+    let activeRoute = current && routes.find(r => r.route_key === current.route_key);
+    if (!activeRoute) {
+      activeRoute = [...routes].sort((a, b) => b.last_seen_at - a.last_seen_at)[0];
+      setActiveRoute(epoch, activeRoute.route_key, activeRoute.label, now);
+    }
+    return { routes, active: activeRoute };
+  }
+  function registerRoute(hostId, epoch, routeKey, label, expiresAt, now = Date.now()) {
+    if (!routeKey || !label) return;
+    run(`INSERT INTO chat_routes VALUES (?,?,?,?,?,?)
+      ON CONFLICT(host, epoch, route_key) DO UPDATE SET label=excluded.label, last_seen_at=excluded.last_seen_at,
+      expires_at=max(expires_at, excluded.expires_at)`,
+      hostId, epoch, routeKey, label, now, expiresAt);
+    const current = get('SELECT route_key FROM active_windows WHERE epoch=?', epoch);
+    const currentAlive = current && get('SELECT 1 FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>?', epoch, current.route_key, now);
+    if (!currentAlive || current.route_key === routeKey) {
+      setActiveRoute(epoch, routeKey, label, now);
+    }
+  }
   function event(id, epoch) {
     return get('SELECT * FROM events WHERE id=? AND epoch=?', id, epoch);
   }
   function readEvents(host, row, args) {
-    const sub = subscription(host.id, row.epoch);
+    const { key: routeKey } = routeOf(args);
+    const sub = routeSubscription(host.id, row.epoch, routeKey);
     const cursor = args.cursor ?? sub.ack;
     const limit = args.limit ?? 20;
     if (!number(cursor) || cursor > sub.issued || !number(limit) || limit < 1 || limit > 100) fail('invalid_cursor');
-    const rows = list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
-      AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
-      row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit);
+    const rows = routeKey
+      ? list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
+        AND (json_extract(content, '$.route_key') IS NULL OR json_extract(content, '$.route_key')=?)
+        AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
+        row.epoch, cursor, routeKey, Number(Boolean(host.mediaDirectory)), limit)
+      : list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
+        AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
+        row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit);
     const next_cursor = rows.at(-1)?.seq ?? cursor;
     if (next_cursor > sub.issued) {
-      run('UPDATE subscriptions SET issued=? WHERE host=? AND epoch=?', next_cursor, host.id, row.epoch);
+      if (routeKey) {
+        run('UPDATE route_subscriptions SET issued=? WHERE host=? AND epoch=? AND route_key=?', next_cursor, host.id, row.epoch, routeKey);
+      } else {
+        run('UPDATE subscriptions SET issued=? WHERE host=? AND epoch=?', next_cursor, host.id, row.epoch);
+      }
     }
     return { next_cursor, events: rows.map(item => {
-      const { time_ms, attachments, preferred_name, ...content } = JSON.parse(item.content);
+      const { time_ms, attachments, preferred_name, route_key: _routeKey, ...content } = JSON.parse(item.content);
       return { event_id: item.id, account_id: row.id, conversation_id: row.conversation,
         message_id: item.upstream_id, time_ms, content, can_reply: Boolean(item.token), ...(preferred_name && { preferred_name }),
         ...(host.mediaDirectory && attachments?.length && {
@@ -145,17 +220,47 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         ...(!name ? [namePrompt(language)] : []), remarkTip(language)].join('\n');
         break;
       case 'sessions': {
-        const windows = list('SELECT DISTINCT label FROM waiting_windows WHERE epoch=? AND expires_at>? ORDER BY label LIMIT 20',
-          row.epoch, Date.now()).map(({ label }) => label).filter(label => !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(label));
-        answer = windows.length
-          ? [t('正在等待微信消息的窗口', 'Windows waiting for WeChat'), ...windows.map((label, index) => (index + 1) + '. ' + label)].join('\n')
+        const { routes, active: current } = resolveActiveRoute(row.epoch);
+        answer = routes.length
+          ? [t('当前聊天线路', 'Chat routes'),
+            ...routes.map((route, index) => (index + 1) + '. ' + route.label +
+              (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
+            t('回复「选 1」可切换到对应聊天。', 'Reply “select 1” to switch chats.')].join('\n')
           : t('当前没有正在等待微信消息的窗口。请在想接续聊天的窗口启动微信等待。',
             'No window is waiting for WeChat. Start waiting in the chat you want to use.');
         break;
       }
+      case 'select_session': {
+        const choice = selectSessionCommand(text);
+        const { routes, active: current } = resolveActiveRoute(row.epoch);
+        if (!routes.length) {
+          answer = t('当前没有正在等待微信消息的窗口。请在想接续聊天的窗口启动微信等待。',
+            'No window is waiting for WeChat. Start waiting in the chat you want to use.');
+          break;
+        }
+        let target;
+        if (choice?.index) {
+          target = routes[choice.index - 1];
+        } else if (choice?.query) {
+          const needle = choice.query.toLowerCase();
+          target = routes.find(r => r.label.toLowerCase() === needle || r.route_key.toLowerCase() === needle)
+            ?? routes.find(r => r.label.toLowerCase().includes(needle) || r.route_key.toLowerCase().includes(needle));
+        }
+        if (target) {
+          setActiveRoute(row.epoch, target.route_key, target.label);
+          answer = t('已切换到「' + target.label + '」，接下来发的消息会直接发给这个聊天。',
+            'Switched to “' + target.label + '”. Your next messages will go to this chat.');
+        } else {
+          answer = [t('没有找到对应的聊天线路。当前可用线路：', 'No matching chat route. Available routes:'),
+            ...routes.map((route, index) => (index + 1) + '. ' + route.label +
+              (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
+            t('回复「选 1」可切换到对应聊天。', 'Reply “select 1” to switch chats.')].join('\n');
+        }
+        break;
+      }
       case 'help':
-        answer = t('微信桥使用说明\n「线路」查看正在等待微信消息的窗口。\n「工作台」或「我的文件」打开对应入口。\n「欢迎语」重看欢迎语。\n发「叫我小林」可以设置或更改称呼。',
-          'Weixin Bridge guide\n“/sessions” lists waiting windows.\n“/workbench” and “/files” open your pages.\n“/welcome” shows the greeting.\nReply “Call me Alex” to set or change your name.');
+        answer = t('微信桥使用说明\n「线路」查看聊天线路，「选 1」切换聊天。\n「工作台」或「我的文件」打开对应入口。\n「欢迎语」重看欢迎语。\n发「叫我小林」可以设置或更改称呼。',
+          'Weixin Bridge guide\n“/sessions” lists chat routes; “select 1” switches chats.\n“/workbench” and “/files” open your pages.\n“/welcome” shows the greeting.\nReply “Call me Alex” to set or change your name.');
         break;
       default:
         if (workspaceEnabled) return;
@@ -231,11 +336,13 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           const body = text ? { type: 'text', text: message.text } : { type: 'attachments' };
           const command = currentChat && message.token && !attachments.length && chatCommand(message.text);
           const name = currentChat && preferredName(row.epoch);
+          const targetRoute = !command ? resolveActiveRoute(row.epoch).active?.route_key : undefined;
           const eventId = randomUUID();
           const result = run('INSERT OR IGNORE INTO events (id,epoch,upstream_id,content,token) VALUES (?,?,?,?,?)',
             eventId, row.epoch, message.id, JSON.stringify({
               ...body, time_ms: message.time, ...(attachments.length && { attachments }),
-              ...(command && { bridge_command: command }), ...(name && { preferred_name: name })
+              ...(command && { bridge_command: command }), ...(name && { preferred_name: name }),
+              ...(targetRoute && { route_key: targetRoute })
             }), message.token);
           if (result.changes) {
             if (command) answerCommand(row, eventId, command, message.text);
@@ -253,13 +360,16 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
     async waitForEvents(host, args, signal) {
       const { account_id: id, wait_ms } = args;
       const initial = authorized(host, id);
-      const key = JSON.stringify([host.id, id]);
+      const { key: routeKey, label: routeLabel } = routeOf(args);
+      const key = JSON.stringify([host.id, id, routeKey]);
       if (waiting.has(key)) fail('event_wait_in_progress');
       waiting.add(key);
+      const now = Date.now();
+      if (routeKey) registerRoute(host.id, initial.epoch, routeKey, routeLabel, now + wait_ms + routeGraceMs, now);
       const timeout = AbortSignal.timeout(wait_ms);
       const lifetime = AbortSignal.any([timeout, signal]);
       let visible = false;
-      const expiresAt = Date.now() + wait_ms;
+      const expiresAt = now + wait_ms;
       try {
         while (true) {
           signal.throwIfAborted();
@@ -268,8 +378,8 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           const result = readEvents(host, row, args);
           if (result.events.length || timeout.aborted) return result;
           if (status.get(id) === 'expired') fail('wechat_authorization_expired');
-          if (!visible && args.window_title?.trim()) {
-            run('INSERT INTO waiting_windows VALUES (?,?,?,?)', host.id, row.epoch, args.window_title.trim(), expiresAt);
+          if (!visible && routeKey) {
+            run('INSERT OR REPLACE INTO waiting_windows VALUES (?,?,?,?,?)', host.id, row.epoch, routeKey, routeLabel, expiresAt);
             visible = true;
           }
           try { await once(changes, 'account:' + id, { signal: lifetime }); }
@@ -277,7 +387,12 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         }
       } finally {
         waiting.delete(key);
-        if (visible) run('DELETE FROM waiting_windows WHERE host=? AND epoch=?', host.id, initial.epoch);
+        if (visible) run('DELETE FROM waiting_windows WHERE host=? AND epoch=? AND route_key=?', host.id, initial.epoch, routeKey);
+        if (routeKey && !signal.aborted) {
+          const end = Date.now();
+          run('UPDATE chat_routes SET last_seen_at=?, expires_at=max(expires_at, ?) WHERE host=? AND epoch=? AND route_key=?',
+            end, end + routeGraceMs, host.id, initial.epoch, routeKey);
+        }
       }
     },
     invoke(host, name, args) {
@@ -304,10 +419,30 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         return readEvents(host, row, args);
       }
       if (name === 'weixin_ack_events') {
+        if (!number(args.cursor)) fail('invalid_cursor');
+        const { key: routeKey } = routeOf(args);
+        if (routeKey) {
+          const sub = routeSubscription(host.id, row.epoch, routeKey);
+          if (args.cursor > sub.issued) fail('invalid_cursor');
+          run('UPDATE route_subscriptions SET ack=max(ack,?) WHERE host=? AND epoch=? AND route_key=?',
+            args.cursor, host.id, row.epoch, routeKey);
+          return { cursor: Math.max(args.cursor, sub.ack) };
+        }
         const sub = subscription(host.id, row.epoch);
-        if (!number(args.cursor) || args.cursor > sub.issued) fail('invalid_cursor');
-        run('UPDATE subscriptions SET ack=max(ack,?) WHERE host=? AND epoch=?', args.cursor, host.id, row.epoch);
-        return { cursor: Math.max(args.cursor, sub.ack) };
+        const targetEvent = get('SELECT content FROM events WHERE epoch=? AND seq=?', row.epoch, args.cursor);
+        const eventRoute = targetEvent ? JSON.parse(targetEvent.content).route_key : undefined;
+        const routeSub = eventRoute
+          ? get('SELECT ack,issued FROM route_subscriptions WHERE host=? AND epoch=? AND route_key=?', host.id, row.epoch, eventRoute)
+          : undefined;
+        const validDefault = args.cursor <= sub.issued;
+        const validRoute = Boolean(routeSub && args.cursor <= routeSub.issued);
+        if (!validDefault && !validRoute) fail('invalid_cursor');
+        if (validDefault) run('UPDATE subscriptions SET ack=max(ack,?) WHERE host=? AND epoch=?', args.cursor, host.id, row.epoch);
+        if (validRoute) {
+          run('UPDATE route_subscriptions SET ack=max(ack,?) WHERE host=? AND epoch=? AND route_key=?',
+            args.cursor, host.id, row.epoch, eventRoute);
+        }
+        return { cursor: Math.max(args.cursor, validRoute ? routeSub.ack : sub.ack) };
       }
       if (name === 'weixin_delivery_status') {
         const delivery = get('SELECT * FROM deliveries WHERE epoch=? AND host=? AND delivery_id=?', row.epoch, host.id, args.delivery_id);

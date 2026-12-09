@@ -50,7 +50,7 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
 | `weixin_channel_status` | `{}` | `accounts[]` 含获准的 `account_id`、`state`、绑定时的 `conversation_id` 和可选的 `welcome_state`。同时返回 `receive_types`、`send_types` 和 `link_format`。 |
-| `weixin_read_events` | `account_id`，可选 `cursor`、`limit`、`wait_ms`、`window_title` | `events[]`、`next_cursor`。默认从已确认位置读取 20 条，最多 100 条。队列为空时可通过 `wait_ms` 等待，最长 20 秒。 |
+| `weixin_read_events` | `account_id`，可选 `cursor`、`limit`、`wait_ms`、`window_id`、`window_title` | `events[]`、`next_cursor`。默认从已确认位置读取 20 条，最多 100 条。队列为空时可通过 `wait_ms` 等待，最长 20 秒；传入 `window_title`（可选 `window_id`）可把当前聊天绑定为一条独立可切换线路。 |
 | `weixin_ack_events` | `account_id`、`cursor` | 已确认位置 `cursor`。确认到指定位置前的事件均已处理，重复确认安全。 |
 | `weixin_send_message` | `account_id`、`conversation_id`、`request_id`、`content`，可选 `reply_to` | `delivery_id`、`account_id`、`conversation_id`、`request_id`、`state`。 |
 | `weixin_delivery_status` | `account_id`、`delivery_id` | 同投递回执，可附 `reconciliation`。 |
@@ -58,9 +58,9 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 
 事件含 `event_id`、`message_id`、`account_id`、`conversation_id`、`time_ms`、`content`、`can_reply`。平台没有提供时间时 `time_ms` 为 0。回复用原事件的 `event_id` 作为 `reply_to`。内容格式为 `{"type":"text","text":"..."}` 或 `{"type":"link","url":"https://...","title":"..."}`，标题可省略。显式 URL 使用链接类型，链接来源与宿主清单精确匹配。桥接通道把标题和 URL 作为文字发送，点击行为由微信决定。
 
-宿主可在当前窗口挂起一个读取请求，例如 `{"account_id":"weixin","wait_ms":20000}`。已有消息立即返回，队列为空时在收到新事件或达到等待时间后返回。空结果可继续等待。微信桥保留原游标，处理完消息后再确认。每个宿主授权与账号最多挂起一个等待请求。等待任务由宿主启动，工作台可切换线路仍需登记。
+宿主可在每个聊天窗口分别挂起读取请求，例如 `{"account_id":"weixin","wait_ms":20000,"window_title":"微信桥联调"}`。已有消息立即返回，队列为空时在收到新事件或达到等待时间后返回。空结果可继续等待。不同聊天窗口传入各自的 `window_title`（或 `window_id`）后各自持有独立游标与等待锁，同一 IDE 多开聊天窗口互不冲突。
 
-想在工作台显示当前窗口，等待时传 `window_title`，例如「即页项目」。微信桥结合宿主名称显示「Antigravity IDE · 即页项目」。这条状态只在该窗口确实挂起等待时显示，等待完成或取消后自动移除。它显示在「正在等待的窗口」，与可切换的对话线路分开。
+等待时传入 `window_title`（例如「微信桥联调」），微信桥会结合宿主名称注册为「Antigravity IDE · 微信桥联调」聊天线路，并在工作台与微信「线路」列表中直接展示、支持切换（含 90 秒重连保活宽限期）。普通微信消息只分发给当前激活的那条聊天线路，互不串话。
 
 ### 已登记的窗口线路
 
@@ -72,7 +72,7 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 
 通过 MCP 用 `weixin_send_message` 回复文字时，传原消息的 `reply_to`，微信桥默认根据 MCP 宿主名称添加署名，例如「【Cursor·小桥】」。已知对话名或模型时，可在 `current_chat` 中传 `title` 和 `model`，例如 `Gemini 4 Neon`。字段校验失败时，`invalid_arguments` 会附上对应的 `field`。用户要求原样回包时传 `verbatim: true`。重试时沿用原始参数和 `request_id`。
 
-默认安装的当前窗口模式由微信桥直接处理「线路」「帮助」「欢迎语」「叫我小林」「工作台」和「我的文件」。线路列出正在等待微信消息的窗口。工作台和文件由页面发布服务投递。已处理的固定口令不会进入 AI 的消息队列。设定称呼后，后续普通消息带 `preferred_name`。
+默认安装的当前窗口模式由微信桥直接处理「线路」「选 1 / 切到 名称」「帮助」「欢迎语」「叫我小林」「工作台」和「我的文件」。「线路」列出所有在线聊天线路并标注当前线路，「选 1」或「切到 名称」可直接切换。工作台和文件由页面发布服务投递。已处理的固定口令不会进入 AI 的消息队列。设定称呼后，后续普通消息带 `preferred_name`。
 
 入站内容与平台游标在同一事务提交。平台消息以稳定编号去重，原文相同但编号不同的消息各自保留。宿主应先持久保存处理结果或完成幂等投递，再确认游标。断线时省略游标可从最后确认点续读。撤销后，原会话、事件和投递编号失效。
 

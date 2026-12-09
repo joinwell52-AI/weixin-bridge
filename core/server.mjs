@@ -92,13 +92,13 @@ const instructions = localize(language, [
   '微信桥把微信接到宿主。扫码只授权微信收发。当前 IDE 对话通过 MCP 按需收发，自动回复需要另行登记支持续聊的会话。',
   '回复微信时，用原消息的账号、会话和 event_id 作为 reply_to。微信桥自动给文字回复加宿主署名。只有用户要求原样回复时，才传 verbatim: true。新安装扫码后，请用户在手机发「你好」。默认当前窗口模式下，微信桥处理欢迎语、帮助、线路、工作台、我的文件和称呼口令。',
   '如果投递仍在排队，可用 weixin_delivery_status 查回执。只有消息已处理后，才用 weixin_ack_events 确认连续处理完成的游标。单纯查收时，不要确认未处理的消息。accepted 表示微信平台受理，手机实收需要核对。',
-  '用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。若宿主允许挂起后台任务，用 weixin_read_events 的 wait_ms 等待新消息，最长 20000 毫秒。传 window_title 可在工作台显示窗口的等待状态。空结果继续等待，不发空报告。收到消息则处理、回复原微信、确认游标，再继续等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
+  '用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。若宿主允许挂起后台任务，用 weixin_read_events 的 wait_ms 等待新消息，最长 20000 毫秒。每个聊天窗口都传自己的 window_title（可选 window_id）即可注册为一条独立可切换的线路，多个聊天同时等待互不冲突，微信发「线路」查看、「选 1」切换，工作台也可点选切换。空结果继续等待，不发空报告。收到消息则处理、回复原微信、确认游标，再继续等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
   '用户发「工作台」时调用 weixin_open_workbench。若转发不可用，明确告知链接尚未发出。'
 ].join('\n'), [
   'Weixin Bridge connects WeChat to the host. Pairing authorizes messaging. The current IDE chat uses MCP on demand. Automatic replies require a separately registered session that supports resumption.',
   'Reply using the original account, conversation and event_id as reply_to. Text replies are signed automatically. Set verbatim: true only when asked for an exact reply. After first-time pairing, ask the user to send “Hello” in WeChat. In the default current-chat setup, Weixin Bridge handles welcome, help, sessions, workspace, My files and preferred-name commands.',
   'If a delivery is queued, use weixin_delivery_status to check it. Use weixin_ack_events only after processing all messages through that cursor. When only checking messages, do not acknowledge unprocessed events. Accepted means WeChat accepted delivery. Confirm device receipt separately.',
-  'When the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. If the host can keep a background task running, use wait_ms on weixin_read_events to wait up to 20000 milliseconds. Provide window_title to show that window in the workspace. On an empty result, wait again silently. When a message arrives, handle it, reply in the original WeChat conversation, acknowledge the event, then wait again. If the host cannot keep a task running, report that messaging is on demand.',
+  'When the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. If the host can keep a background task running, use wait_ms on weixin_read_events to wait up to 20000 milliseconds. Pass a distinct window_title (and optionally window_id) per chat so each chat registers as an independent switchable route without colliding; users can list routes with “/sessions”, switch with “select 1”, or switch in the workspace. On an empty result, wait again silently. When a message arrives, handle it, reply in the original WeChat conversation, acknowledge the event, then wait again. If the host cannot keep a task running, report that messaging is on demand.',
   'For a workspace request, call weixin_open_workbench. If the relay is unavailable, say that no link was sent.'
 ].join('\n')) + (windowTools.length ? '\n' + localize(language,
   '当前宿主已配置为窗口线路。仅用 weixin_window_receive 取得已分发给本窗口的微信消息，再用 weixin_window_reply 回传答复。原始收发游标由中央路由处理。',
@@ -262,9 +262,9 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
       if (windowTools.length && routerOnlyTools.has(name)) throw new RequestError('window_route_required');
       let request = name === 'weixin_send_message' ? signedReply(args) : args;
       if (!validArguments(name, request)) throw new RequestError('invalid_arguments');
-      if (name === 'weixin_read_events' && request.window_title !== undefined) {
+      if ((name === 'weixin_read_events' || name === 'weixin_ack_events') && request.window_title !== undefined) {
         const title = request.window_title.trim();
-        if (!title || title.length > 56 || !(request.wait_ms > 0)) throw new RequestError('invalid_arguments');
+        if (!title || title.length > 56 || (name === 'weixin_read_events' && !(request.wait_ms > 0))) throw new RequestError('invalid_arguments');
         request = { ...request, window_title: displayHost() + ' · ' + title };
       }
       const waitSignal = name === 'weixin_read_events' && request.wait_ms > 0 ? signal : undefined;

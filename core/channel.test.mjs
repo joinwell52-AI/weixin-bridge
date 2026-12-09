@@ -830,3 +830,70 @@ test('图片和文件通过实际 MCP 下载及入队，重启后按首次快照
   for (const receipt of receipts) assert.equal(channel.invoke(grant, 'weixin_delivery_status',
     { account_id: 'training', delivery_id: receipt.delivery_id }).state, 'accepted');
 });
+
+test('同一宿主多聊天窗口按聊天分线路，互不撞锁，微信侧可查看并切换线路且不串话', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-chat-routes-'));
+  const file = join(directory, 'channel.sqlite');
+  const channel = openChannel(file, { currentChat: true });
+  channel.bind('training', 'bot-a', 'person-a');
+  const shutdown = new AbortController();
+  let startedCount = 0;
+  const bothStarted = Promise.withResolvers();
+  const server = createChannelServer({
+    invoke: (...args) => channel.invoke(...args),
+    waitForEvents(host, args, signal) {
+      const pending = channel.waitForEvents(host, args, signal);
+      startedCount += 1;
+      if (startedCount === 2) bothStarted.resolve();
+      return pending;
+    }
+  }, grants, shutdown.signal);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    shutdown.abort();
+    await new Promise(done => server.close(done));
+    channel.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const call = createChannelClient({ port: server.address().port, secret: training.secret });
+  const chatA = { account_id: 'training', wait_ms: 5000, window_title: 'Antigravity IDE · 微信桥联调' };
+  const chatB = { account_id: 'training', wait_ms: 5000, window_title: 'Antigravity IDE · 前端修复' };
+  const waitA = call('weixin_read_events', chatA);
+  // Ensure chatA registers first so it becomes the initial active route.
+  await new Promise(resolve => setTimeout(resolve, 40));
+  const waitB = call('weixin_read_events', chatB);
+  await bothStarted.promise;
+  // Duplicate wait on the same chat still collides, while different chats do not.
+  await assert.rejects(call('weixin_read_events', chatA), /event_wait_in_progress/u);
+  const sent = [];
+  const drain = () => channel.drain('training', { send: async item => { sent.push(item.body); return 'accepted'; } }, grants);
+  channel.commitBatch('training', '', 'c-1', [{ ...message('1'), text: '线路' }]);
+  await drain();
+  assert.match(sent.at(-1), /当前聊天线路/u);
+  assert.match(sent.at(-1), /Antigravity IDE · 微信桥联调（当前）/u);
+  assert.match(sent.at(-1), /Antigravity IDE · 前端修复/u);
+  // First normal message routes only to active chat A.
+  channel.commitBatch('training', 'c-1', 'c-2', [{ ...message('2'), text: '给微信桥联调的消息' }]);
+  const deliveredA = await waitA;
+  assert.equal(deliveredA.events.length, 1);
+  assert.equal(deliveredA.events[0].content.text, '给微信桥联调的消息');
+  await call('weixin_ack_events', { account_id: 'training', cursor: deliveredA.next_cursor });
+  // Switch by index to chat B (sorted alphabetically: 1 = 前端修复, 2 = 微信桥联调).
+  channel.commitBatch('training', 'c-2', 'c-3', [{ ...message('3'), text: '选 1' }]);
+  await drain();
+  assert.match(sent.at(-1), /已切换到「Antigravity IDE · 前端修复」/u);
+  // Next message routes only to chat B.
+  channel.commitBatch('training', 'c-3', 'c-4', [{ ...message('4'), text: '给前端修复的消息' }]);
+  const deliveredB = await waitB;
+  assert.equal(deliveredB.events.length, 1);
+  assert.equal(deliveredB.events[0].content.text, '给前端修复的消息');
+  await call('weixin_ack_events', { account_id: 'training', cursor: deliveredB.next_cursor, window_title: chatB.window_title });
+  // Chat A must not receive chat B's message.
+  const emptyA = await call('weixin_read_events', { ...chatA, wait_ms: 40 });
+  assert.deepEqual(emptyA.events, []);
+  // Switch back by name fragment.
+  channel.commitBatch('training', 'c-4', 'c-5', [{ ...message('5'), text: '切到 微信桥联调' }]);
+  await drain();
+  assert.match(sent.at(-1), /已切换到「Antigravity IDE · 微信桥联调」/u);
+});

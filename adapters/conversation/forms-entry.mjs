@@ -100,7 +100,8 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
       const contextFile = join(directory, 'context.json');
       const identity = { principal: item.account, workspace: 'weixin-codex', task: 'mobile-forms' };
       writeFileSync(contextFile, JSON.stringify({ ...identity, actions: {}, fields: {}, facts: {}, tables: {} }), { mode: 0o600 });
-      const db = new DatabaseSync(join(env.WX_MCP_DATA_DIR, 'channel.sqlite'), { readOnly: true });
+      const channelDbPath = join(env.WX_MCP_DATA_DIR, 'channel.sqlite');
+      const db = new DatabaseSync(channelDbPath, { readOnly: true });
       const pageCapability = randomBytes(32).toString('base64url');
       const pageService = createPageService({ directory: join(pageRoot, item.account, 'pages'), contextFile, capability: pageCapability });
       const account = db.prepare('SELECT epoch,conversation,peer FROM accounts WHERE id=? AND active=1');
@@ -124,21 +125,56 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           const preferredName = profile.preferredName ?? (hasPreferences
             ? db.prepare('SELECT preferred_name FROM chat_preferences WHERE epoch=?').get(epoch)?.preferred_name : undefined);
           const hasWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='waiting_windows'").get();
+          const hasChatRoutes = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_routes'").get();
+          const hasActiveWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='active_windows'").get();
+          const now = Date.now();
           const waitingWindows = hasWindows
-            ? db.prepare('SELECT label FROM waiting_windows WHERE epoch=? AND expires_at>? ORDER BY label LIMIT 20').all(epoch, Date.now())
+            ? db.prepare('SELECT label FROM waiting_windows WHERE epoch=? AND expires_at>? ORDER BY label LIMIT 20').all(epoch, now)
             : [];
+          if (!linked && hasChatRoutes) {
+            const routes = db.prepare(
+              'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT 20'
+            ).all(epoch, now).filter(({ label }) => !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(label));
+            const activeRow = hasActiveWindows
+              ? db.prepare('SELECT route_key FROM active_windows WHERE epoch=?').get(epoch) : undefined;
+            const activeKey = routes.some(r => r.route_key === activeRow?.route_key)
+              ? activeRow.route_key
+              : [...routes].sort((a, b) => b.last_seen_at - a.last_seen_at)[0]?.route_key;
+            const conversations = routes.map(({ route_key, label }) => ({
+              name: route_key, label, selected: route_key === activeKey, listening: true
+            }));
+            return { ...profile, conversations, ...(preferredName && { preferredName }), waitingWindows,
+              canSelect: conversations.length > 0 };
+          }
           return { ...profile, ...(preferredName && { preferredName }), waitingWindows,
             canSelect: Boolean(linked && existsSync(conversationState(linked.config, linked.env).stateFile)) };
         },
         selectConversation(epoch, name) {
           const row = account.get(item.account);
-          const linked = row?.epoch === epoch && boundConversationConfig(item, row.conversation, conversationEnv);
-          if (!linked || !linked.config.targets.some(target => target.name === name)) return false;
-          const { scope, stateFile } = conversationState(linked.config, linked.env);
-          if (!existsSync(stateFile)) return false;
-          const navigation = openStore(stateFile);
-          try { navigation.put(scope, 'context', 'active', { name }); }
-          finally { navigation.close(); }
+          if (row?.epoch !== epoch) return false;
+          const linked = boundConversationConfig(item, row.conversation, conversationEnv);
+          if (linked) {
+            if (!linked.config.targets.some(target => target.name === name)) return false;
+            const { scope, stateFile } = conversationState(linked.config, linked.env);
+            if (!existsSync(stateFile)) return false;
+            const navigation = openStore(stateFile);
+            try { navigation.put(scope, 'context', 'active', { name }); }
+            finally { navigation.close(); }
+            return true;
+          }
+          const hasChatRoutes = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_routes'").get();
+          const hasActiveWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='active_windows'").get();
+          if (!hasChatRoutes || !hasActiveWindows) return false;
+          const route = db.prepare(
+            'SELECT route_key, label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1'
+          ).get(epoch, name, Date.now());
+          if (!route) return false;
+          const writer = new DatabaseSync(channelDbPath);
+          try {
+            writer.prepare(`INSERT INTO active_windows VALUES (?,?,?,?)
+              ON CONFLICT(epoch) DO UPDATE SET route_key=excluded.route_key, label=excluded.label, updated_at=excluded.updated_at`)
+              .run(epoch, route.route_key, route.label, Date.now());
+          } finally { writer.close(); }
           return true;
         },
         find(marker) {

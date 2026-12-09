@@ -211,7 +211,8 @@
         list.append(item);
       });
       list.hidden = conversations.length === 0;
-      const windows = profile?.waitingWindows ?? [];
+      const conversationLabels = new Set(conversations.map(item => item.label ?? item.name));
+      const windows = (profile?.waitingWindows ?? []).filter(({ label }) => !conversationLabels.has(label));
       waitingList.replaceChildren();
       windows.forEach(({ label }) => {
         const row = document.createElement('li');
