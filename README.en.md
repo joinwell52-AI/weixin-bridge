@@ -45,6 +45,29 @@ Send `/workbench` in WeChat to open your switchable chat routes and personal fil
 
 </details>
 
+## Multi-Account & Group Room Chat
+
+A single Weixin Bridge service can host multiple bound WeChat accounts and cleanly separates **private per-user routes** from **shared group rooms**:
+
+1. **One-step multi-account QR pairing**: Pass `account_id` (for example `weixin2` or `"new"` to auto-assign the next alias) to `weixin_connect` to open the scan page for an additional WeChat account. New accounts hot-load into the running bridge without restarting.
+2. **Private routes vs. shared rooms**: Each user keeps isolated private chat routes for 1-on-1 AI work, and can create or join shared rooms when collaborating. Sending `/sessions` in WeChat shows only your own private routes plus rooms you belong to; reply `select <n>` to switch back and forth anytime.
+3. **Zero-quota local relay (text, images & files)**: Inside a room, ordinary text, images, and files sent by one member are downloaded and relayed locally by the bridge to other active members currently focused on that room (prefixed with `[Name]: `), **consuming zero AI model tokens**.
+4. **Wake AI on demand with `@xiaoqiao` / `@小桥`**: Only messages mentioning `@xiaoqiao` or `@小桥` (or rooms switched to `always` mode in the workbench) wake the bound AI chat. The AI sends a single reply (text, image, or file), and the bridge fans it out automatically to all other active members in the room.
+5. **Workbench Members & Rooms panel**: Send `/workbench` in WeChat to view bound members, create rooms, toggle AI wake mode (`@xiaoqiao` vs. always), invite members, or dissolve rooms from your phone.
+
+| WeChat Command | Chinese Alias | Action |
+| --- | --- | --- |
+| `Call me <name>` | `称呼 <名字>` | Set your display name in routes and rooms |
+| `/room create <name>` | `建房 <房间名>` | Create a shared room on the current route |
+| `/invite <name>` | `拉人 <称呼或账号>` | Invite another bound account (owner only) |
+| `/join <name>` | `进房 <房间名>` | Join and switch into a room |
+| `/leave` | `退房` | Leave the current room |
+| `/room rename <name>` | `改房名 <新名称>` | Rename the current room (owner only) |
+| `/room dissolve` | `解散房间` | Dissolve the current room (owner only) |
+| `/members` | `成员` | List members in the current room |
+
+> **Note**: Each WeChat account must send at least one inbound message to activate its session before receiving room invites or relayed messages. See [multi-account-room-spec.md](docs/multi-account-room-spec.md) for the full specification.
+
 ## Quick Start & Installation
 
 ### One-step pairing in an MCP host (recommended)
