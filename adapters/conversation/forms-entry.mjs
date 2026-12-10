@@ -127,26 +127,72 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           const hasWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='waiting_windows'").get();
           const hasChatRoutes = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_routes'").get();
           const hasActiveWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='active_windows'").get();
+          const hasRooms = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'").get();
+          const hasRoomMembers = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_members'").get();
           const now = Date.now();
           const waitingWindows = hasWindows
             ? db.prepare('SELECT label FROM waiting_windows WHERE epoch=? AND expires_at>? ORDER BY label LIMIT 20').all(epoch, now)
+            : [];
+          const allAccounts = db.prepare('SELECT id, epoch, conversation FROM accounts WHERE active=1 ORDER BY id').all();
+          const members = allAccounts.map(acc => {
+            const nick = hasPreferences
+              ? db.prepare('SELECT preferred_name FROM chat_preferences WHERE epoch=?').get(acc.epoch)?.preferred_name
+              : undefined;
+            const cur = hasActiveWindows
+              ? db.prepare('SELECT route_key, label FROM active_windows WHERE epoch=?').get(acc.epoch)
+              : undefined;
+            const activated = Boolean(db.prepare("SELECT 1 FROM events WHERE epoch=? AND token<>'' LIMIT 1").get(acc.epoch));
+            return {
+              account_id: acc.id,
+              name: nick || acc.id,
+              ...(nick && { preferred_name: nick }),
+              ...(cur && { active_route: cur.route_key, active_label: cur.label }),
+              activated
+            };
+          });
+          const memberNameById = new Map(members.map(m => [m.account_id, m.name]));
+          const rooms = (hasRooms && hasRoomMembers)
+            ? db.prepare('SELECT * FROM rooms ORDER BY updated_at DESC, name LIMIT 30').all().map(rm => {
+              const rms = db.prepare('SELECT account_id, role FROM room_members WHERE room_id=? ORDER BY joined_at').all(rm.room_id);
+              return {
+                room_id: rm.room_id,
+                route_key: rm.route_key,
+                name: rm.name,
+                owner_account_id: rm.owner_account_id,
+                ai_mode: rm.ai_mode,
+                is_owner: rm.owner_account_id === item.account,
+                is_member: rms.some(m => m.account_id === item.account),
+                members: rms.map(m => ({ account_id: m.account_id, name: memberNameById.get(m.account_id) ?? m.account_id, role: m.role }))
+              };
+            })
             : [];
           if (!linked && hasChatRoutes) {
             const routes = db.prepare(
               'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT 20'
             ).all(epoch, now).filter(({ label }) => !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(label));
+            const joinedRooms = rooms.filter(r => r.is_member);
+            const roomKeys = new Set(joinedRooms.map(r => r.route_key));
+            const merged = [
+              ...joinedRooms.map(r => ({
+                route_key: r.route_key,
+                label: r.name + (language === 'en' ? ` (Room · ${r.members.length})` : `（房间·${r.members.length}人）`),
+                last_seen_at: now
+              })),
+              ...routes.filter(r => !roomKeys.has(r.route_key))
+            ];
             const activeRow = hasActiveWindows
               ? db.prepare('SELECT route_key FROM active_windows WHERE epoch=?').get(epoch) : undefined;
-            const activeKey = routes.some(r => r.route_key === activeRow?.route_key)
+            const activeKey = merged.some(r => r.route_key === activeRow?.route_key)
               ? activeRow.route_key
-              : [...routes].sort((a, b) => b.last_seen_at - a.last_seen_at)[0]?.route_key;
-            const conversations = routes.map(({ route_key, label }) => ({
+              : [...merged].sort((a, b) => b.last_seen_at - a.last_seen_at)[0]?.route_key;
+            const conversations = merged.map(({ route_key, label }) => ({
               name: route_key, label, selected: route_key === activeKey, listening: true
             }));
             return { ...profile, conversations, ...(preferredName && { preferredName }), waitingWindows,
-              canSelect: conversations.length > 0 };
+              selfAccount: item.account, members, rooms, canSelect: conversations.length > 0 };
           }
           return { ...profile, ...(preferredName && { preferredName }), waitingWindows,
+            selfAccount: item.account, members, rooms,
             canSelect: Boolean(linked && existsSync(conversationState(linked.config, linked.env).stateFile)) };
         },
         selectConversation(epoch, name) {
@@ -164,18 +210,123 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           }
           const hasChatRoutes = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_routes'").get();
           const hasActiveWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='active_windows'").get();
-          if (!hasChatRoutes || !hasActiveWindows) return false;
-          const route = db.prepare(
-            'SELECT route_key, label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1'
-          ).get(epoch, name, Date.now());
-          if (!route) return false;
+          const hasRooms = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'").get();
+          const hasRoomMembers = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_members'").get();
+          if (!hasActiveWindows) return false;
+          let targetLabel;
+          if (hasChatRoutes) {
+            const route = db.prepare(
+              'SELECT route_key, label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1'
+            ).get(epoch, name, Date.now());
+            if (route) targetLabel = route.label;
+          }
+          if (!targetLabel && hasRooms && hasRoomMembers) {
+            const room = db.prepare(
+              'SELECT r.room_id, r.name FROM rooms r JOIN room_members m ON m.room_id=r.room_id WHERE r.route_key=? AND m.account_id=?'
+            ).get(name, item.account);
+            if (room) {
+              const cnt = db.prepare('SELECT COUNT(*) AS c FROM room_members WHERE room_id=?').get(room.room_id)?.c ?? 1;
+              targetLabel = room.name + (language === 'en' ? ` (Room · ${cnt})` : `（房间·${cnt}人）`);
+            }
+          }
+          if (!targetLabel) return false;
           const writer = new DatabaseSync(channelDbPath);
           try {
             writer.prepare(`INSERT INTO active_windows VALUES (?,?,?,?)
               ON CONFLICT(epoch) DO UPDATE SET route_key=excluded.route_key, label=excluded.label, updated_at=excluded.updated_at`)
-              .run(epoch, route.route_key, route.label, Date.now());
+              .run(epoch, name, targetLabel, Date.now());
           } finally { writer.close(); }
           return true;
+        },
+        manageRoom(epoch, payload) {
+          const row = account.get(item.account);
+          if (row?.epoch !== epoch || !payload || typeof payload !== 'object') return { ok: false, code: 'invalid_arguments' };
+          const hasRooms = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'").get();
+          if (!hasRooms) return { ok: false, code: 'rooms_unavailable' };
+          const now = Date.now();
+          const cleanName = value => typeof value === 'string' && value.trim() && value.trim().length <= 60 &&
+            !/[<>\x00-\x1f\x7f]/u.test(value) && !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(value) ? value.trim() : undefined;
+          const writer = new DatabaseSync(channelDbPath);
+          try {
+            if (payload.action === 'create') {
+              const roomName = cleanName(payload.name);
+              if (!roomName) return { ok: false, code: 'invalid_room_name' };
+              const roomId = randomBytes(16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+              const routeKey = typeof payload.route_key === 'string' && payload.route_key.trim() ? payload.route_key.trim() : 'room:' + roomId;
+              const aiMode = payload.ai_mode === 'always' ? 'always' : 'mention';
+              const memberIds = Array.isArray(payload.member_ids) ? payload.member_ids.filter(id => typeof id === 'string' && validAlias(id)) : [];
+              writer.exec('BEGIN IMMEDIATE');
+              try {
+                writer.prepare('INSERT INTO rooms VALUES (?,?,?,?,?,?,?)').run(roomId, routeKey, roomName, item.account, aiMode, now, now);
+                writer.prepare('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)').run(roomId, item.account, 'owner', now);
+                for (const mid of memberIds) {
+                  if (mid === item.account) continue;
+                  const exists = writer.prepare('SELECT 1 FROM accounts WHERE id=? AND active=1').get(mid);
+                  if (exists) writer.prepare('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)').run(roomId, mid, 'member', now);
+                }
+                const cnt = writer.prepare('SELECT COUNT(*) AS c FROM room_members WHERE room_id=?').get(roomId)?.c ?? 1;
+                const label = roomName + (language === 'en' ? ` (Room · ${cnt})` : `（房间·${cnt}人）`);
+                writer.prepare(`INSERT INTO active_windows VALUES (?,?,?,?)
+                  ON CONFLICT(epoch) DO UPDATE SET route_key=excluded.route_key, label=excluded.label, updated_at=excluded.updated_at`)
+                  .run(epoch, routeKey, label, now);
+                writer.exec('COMMIT');
+                return { ok: true, room_id: roomId };
+              } catch (err) { writer.exec('ROLLBACK'); throw err; }
+            }
+            const room = typeof payload.room_id === 'string'
+              ? writer.prepare('SELECT * FROM rooms WHERE room_id=?').get(payload.room_id) : undefined;
+            if (!room) return { ok: false, code: 'room_not_found' };
+            if (payload.action === 'remind') {
+              const targetId = typeof payload.account_id === 'string' && validAlias(payload.account_id) ? payload.account_id : undefined;
+              const targetAcc = targetId && writer.prepare('SELECT * FROM accounts WHERE id=? AND active=1').get(targetId);
+              if (!targetAcc) return { ok: false, code: 'member_not_found' };
+              const lastEvt = writer.prepare("SELECT id FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1").get(targetAcc.epoch);
+              if (!lastEvt) return { ok: false, code: 'member_not_activated' };
+              const senderNick = writer.prepare('SELECT preferred_name FROM chat_preferences WHERE epoch=?').get(epoch)?.preferred_name || item.account;
+              const msg = language === 'en'
+                ? `[${senderNick}] reminded you to join room “${room.name}”. Send “/sessions” then “select <n>” to enter.`
+                : `[${senderNick}] 在房间「${room.name}」喊你，回复「线路」再「选 序号」即可进入。`;
+              writer.prepare('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)').run(
+                randomBytes(16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'),
+                targetAcc.id, targetAcc.conversation, targetAcc.epoch, '$binding',
+                'room-remind-' + now + '-' + targetAcc.id, JSON.stringify({ type: 'text', text: msg }), lastEvt.id, 'queued'
+              );
+              return { ok: true };
+            }
+            if (room.owner_account_id !== item.account) return { ok: false, code: 'owner_required' };
+            if (payload.action === 'dissolve') {
+              writer.exec('BEGIN IMMEDIATE');
+              try {
+                writer.prepare('DELETE FROM room_members WHERE room_id=?').run(room.room_id);
+                writer.prepare('DELETE FROM rooms WHERE room_id=?').run(room.room_id);
+                writer.prepare('DELETE FROM active_windows WHERE route_key=?').run(room.route_key);
+                writer.exec('COMMIT');
+                return { ok: true };
+              } catch (err) { writer.exec('ROLLBACK'); throw err; }
+            }
+            if (payload.action === 'update') {
+              writer.exec('BEGIN IMMEDIATE');
+              try {
+                const nextName = payload.name !== undefined ? cleanName(payload.name) : room.name;
+                if (!nextName) { writer.exec('ROLLBACK'); return { ok: false, code: 'invalid_room_name' }; }
+                const nextMode = payload.ai_mode === 'always' ? 'always' : payload.ai_mode === 'mention' ? 'mention' : room.ai_mode;
+                writer.prepare('UPDATE rooms SET name=?, ai_mode=?, updated_at=? WHERE room_id=?').run(nextName, nextMode, now, room.room_id);
+                if (typeof payload.add_member === 'string' && validAlias(payload.add_member)) {
+                  const exists = writer.prepare('SELECT 1 FROM accounts WHERE id=? AND active=1').get(payload.add_member);
+                  if (exists) writer.prepare('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)').run(room.room_id, payload.add_member, 'member', now);
+                }
+                if (typeof payload.remove_member === 'string' && payload.remove_member !== room.owner_account_id) {
+                  writer.prepare('DELETE FROM room_members WHERE room_id=? AND account_id=?').run(room.room_id, payload.remove_member);
+                }
+                const cnt = writer.prepare('SELECT COUNT(*) AS c FROM room_members WHERE room_id=?').get(room.room_id)?.c ?? 1;
+                const label = nextName + (language === 'en' ? ` (Room · ${cnt})` : `（房间·${cnt}人）`);
+                writer.prepare('UPDATE active_windows SET label=?, updated_at=? WHERE route_key=?').run(label, now, room.route_key);
+                writer.exec('COMMIT');
+                return { ok: true };
+              } catch (err) { writer.exec('ROLLBACK'); throw err; }
+            }
+            return { ok: false, code: 'unknown_action' };
+          } finally { writer.close(); }
         },
         find(marker) {
           const row = account.get(item.account);

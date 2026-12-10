@@ -81,6 +81,7 @@ async function runAccount(channel, id, storage, grants, signal, onExpired) {
       try {
         const batch = await wire.read(cursor, accountSignal);
         channel.commitBatch(id, cursor, batch.cursor, batch.messages);
+        if (batch.messages.some(message => message.attachments?.length)) channel.relayRoomMedia(id).catch(() => {});
         channel.setStatus(id, 'online');
         backoff = 1000;
       } catch (error) {
@@ -116,29 +117,35 @@ async function runAccount(channel, id, storage, grants, signal, onExpired) {
   }
 }
 function parseWaitArgs(argv) {
-  let title, host = process.env.WX_BRIDGE_HOST_NAME?.trim() || '', accountId = defaultAccount, windowId, waitMs = maxEventWaitMs;
+  let title, host = process.env.WX_BRIDGE_HOST_NAME?.trim() || '', accountList = [defaultAccount], allAccounts = false, windowId, waitMs = maxEventWaitMs;
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     const next = argv[i + 1];
     if (flag === '--title' && next !== undefined) { title = next.trim(); i++; }
     else if (flag === '--host' && next !== undefined) { host = next.trim(); i++; }
-    else if (flag === '--account' && next !== undefined) { accountId = next.trim(); i++; }
+    else if (flag === '--account' && next !== undefined) {
+      accountList = next.split(',').map(s => s.trim()).filter(Boolean);
+      allAccounts = false;
+      i++;
+    }
+    else if (flag === '--all-accounts') { allAccounts = true; }
     else if (flag === '--window-id' && next !== undefined) { windowId = next.trim(); i++; }
     else if (flag === '--wait-ms' && next !== undefined) { waitMs = Number(next); i++; }
     else throw new RequestError('invalid_command');
   }
-  if (!title || title.length > 140 || /[<>\x00-\x1f\x7f]/u.test(title) || !validAlias(accountId) ||
+  if (!title || title.length > 140 || /[<>\x00-\x1f\x7f]/u.test(title) ||
+      (!allAccounts && (!accountList.length || !accountList.every(validAlias))) ||
       !Number.isInteger(waitMs) || waitMs < 1 || waitMs > maxEventWaitMs ||
       (windowId !== undefined && !/^[a-zA-Z0-9_.-]{1,128}$/.test(windowId))) {
     throw new RequestError('invalid_arguments');
   }
   const fullTitle = host && !title.startsWith(host + ' · ') ? host + ' · ' + title : title;
   if (fullTitle.length > 140 || /[<>\x00-\x1f\x7f]/u.test(fullTitle)) throw new RequestError('invalid_arguments');
-  return { accountId, windowTitle: fullTitle, windowId, waitMs };
+  return { accountIds: [...new Set(accountList)], allAccounts, windowTitle: fullTitle, windowId, waitMs };
 }
 
 async function runWaitCommand(argv) {
-  const { accountId, windowTitle, windowId, waitMs } = parseWaitArgs(argv);
+  const { accountIds: fixedAccounts, allAccounts, windowTitle, windowId, waitMs } = parseWaitArgs(argv);
   const stop = new AbortController();
   const halt = () => stop.abort();
   process.once('SIGINT', halt);
@@ -157,28 +164,83 @@ async function runWaitCommand(argv) {
         continue;
       }
       const call = createChannelClient({ port, secret });
-      try {
-        const result = await call('weixin_read_events', {
+      let targets = fixedAccounts;
+      if (allAccounts) {
+        try {
+          const statusRes = await call('weixin_channel_status', {}, stop.signal);
+          const activeIds = (statusRes?.accounts ?? [])
+            .filter(a => a.state !== 'unbound' && a.state !== 'disabled')
+            .map(a => a.account_id);
+          targets = activeIds.length ? activeIds : (statusRes?.accounts ?? []).map(a => a.account_id);
+        } catch (error) {
+          if (stop.signal.aborted) return;
+          await delay(2000, undefined, { signal: stop.signal }).catch(() => {});
+          continue;
+        }
+        if (!targets.length) {
+          await delay(2000, undefined, { signal: stop.signal }).catch(() => {});
+          continue;
+        }
+      }
+      if (targets.length === 1) {
+        try {
+          const result = await call('weixin_read_events', {
+            account_id: targets[0],
+            wait_ms: waitMs,
+            window_title: windowTitle,
+            ...(windowId && { window_id: windowId })
+          }, stop.signal);
+          if (Array.isArray(result?.events) && result.events.length > 0) {
+            process.stdout.write(JSON.stringify(result) + '\n');
+            return;
+          }
+        } catch (error) {
+          if (stop.signal.aborted) return;
+          const code = error instanceof RequestError ? error.message : '';
+          if (code === 'route_disconnected') {
+            process.stdout.write(JSON.stringify({ disconnected: true, window_title: windowTitle }) + '\n');
+            return;
+          }
+          if (['wechat_authorization_expired', 'not_bound', 'not_found', 'invalid_arguments', 'scope_denied'].includes(code)) {
+            throw error;
+          }
+          await delay(2000, undefined, { signal: stop.signal }).catch(() => {});
+        }
+        continue;
+      }
+      // Single-process multi-account zero-quota wait: race all target accounts in parallel.
+      const batchAbort = new AbortController();
+      const batchSignal = AbortSignal.any([stop.signal, batchAbort.signal]);
+      let winner = null;
+      let disconnected = false;
+      const tasks = targets.map(accountId =>
+        call('weixin_read_events', {
           account_id: accountId,
           wait_ms: waitMs,
           window_title: windowTitle,
           ...(windowId && { window_id: windowId })
-        }, stop.signal);
-        if (Array.isArray(result?.events) && result.events.length > 0) {
-          process.stdout.write(JSON.stringify(result) + '\n');
-          return;
-        }
-      } catch (error) {
-        if (stop.signal.aborted) return;
-        const code = error instanceof RequestError ? error.message : '';
-        if (code === 'route_disconnected') {
-          process.stdout.write(JSON.stringify({ disconnected: true, window_title: windowTitle }) + '\n');
-          return;
-        }
-        if (['wechat_authorization_expired', 'not_bound', 'not_found', 'invalid_arguments', 'scope_denied'].includes(code)) {
-          throw error;
-        }
-        await delay(2000, undefined, { signal: stop.signal }).catch(() => {});
+        }, batchSignal).then(result => {
+          if (!winner && Array.isArray(result?.events) && result.events.length > 0) {
+            winner = result;
+            batchAbort.abort();
+          }
+        }).catch(error => {
+          const code = error instanceof RequestError ? error.message : '';
+          if (code === 'route_disconnected') {
+            disconnected = true;
+            batchAbort.abort();
+          }
+        })
+      );
+      await Promise.allSettled(tasks);
+      if (stop.signal.aborted) return;
+      if (winner) {
+        process.stdout.write(JSON.stringify(winner) + '\n');
+        return;
+      }
+      if (disconnected) {
+        process.stdout.write(JSON.stringify({ disconnected: true, window_title: windowTitle }) + '\n');
+        return;
       }
     }
   } finally {
@@ -192,12 +254,25 @@ async function main() {
   const [command = process.env.WX_MCP_CONFIG ? 'serve' : 'setup', account] = process.argv.slice(2);
   const setup = command === 'setup';
   const desktopPairing = setup && process.argv.includes('--desktop-pairing');
+  let setupAccount = defaultAccount;
+  if (setup) {
+    const rest = process.argv.slice(3);
+    for (let i = 0; i < rest.length; i++) {
+      const flag = rest[i];
+      if (flag === '--account' && rest[i + 1] !== undefined) {
+        setupAccount = rest[++i];
+        if (!validAlias(setupAccount)) throw new RequestError('invalid_command');
+      } else if (!['--no-open', '--repair', '--desktop-pairing'].includes(flag)) {
+        throw new RequestError('invalid_command');
+      }
+    }
+  }
   const mode = setup ? 'connect' : command;
-  const id = setup ? defaultAccount : account;
+  const id = setup ? setupAccount : account;
   const connect = mode === 'connect';
   const repair = connect && process.argv.includes('--repair');
   if (mode === '--help') {
-    console.log('weixin-bridge-service [setup [--repair] [--no-open] | serve | check | status | wait --title <title> [--host <host>] [--account <id>] [--window-id <id>] | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
+    console.log('weixin-bridge-service [setup [--account <id>] [--repair] [--no-open] | serve | check | status | wait --title <title> [--host <host>] [--account <id>] [--window-id <id>] | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
     return;
   }
   if (mode === 'wait') {
@@ -205,8 +280,7 @@ async function main() {
     return;
   }
   if (setup) {
-    if (process.argv.slice(3).some(flag => !['--no-open', '--repair', '--desktop-pairing'].includes(flag))) throw new RequestError('invalid_command');
-    const { settings, hostFile } = await configureDefaultProfile();
+    const { settings, hostFile } = await configureDefaultProfile(process.env, { accountId: setupAccount });
     Object.assign(process.env, settings);
     console.log(t('本机 MCP 宿主配置：', 'Local MCP host configuration: ') + hostFile);
   }
@@ -249,8 +323,23 @@ async function main() {
   };
   let channel, server, qrPage, stopWatchingOrigins;
   const shutdown = new AbortController();
+  const runningAccounts = new Set();
+  const jobs = [];
+  let accountsStarted = false;
+  function startAccount(alias) {
+    if (runningAccounts.has(alias) || shutdown.signal.aborted) return;
+    runningAccounts.add(alias);
+    const { grants } = configuration;
+    jobs.push(runAccount(channel, alias, storage(alias), grants, shutdown.signal,
+      desktopPairing && alias === id ? () => {
+        setupState('expired');
+        if (qrPage) qrPage.setStatus('bound_connection_unavailable');
+        shutdown.abort();
+      } : undefined)
+      .catch(() => { channel.setStatus(alias, 'degraded'); console.error(t('通道初始化失败：', 'Could not initialize channel: ') + alias); }));
+  }
   function setupState(state, scan_url) {
-    if (desktopPairing) writeSetupState(directory, { state, ...(scan_url && { scan_url }) });
+    if (desktopPairing) writeSetupState(directory, { state, account_id: id, ...(scan_url && { scan_url }) });
   }
   async function listen() {
     const { port, grants } = configuration;
@@ -261,7 +350,12 @@ async function main() {
       if (error.code === 'EADDRINUSE') throw new RequestError('port_in_use');
       throw error;
     }
-    stopWatchingOrigins = watchServiceOrigins(configuration);
+    stopWatchingOrigins = watchServiceOrigins(configuration, process.env, {
+      onAccountsAdded: added => {
+        if (!accountsStarted) return;
+        for (const alias of added) startAccount(alias);
+      }
+    });
     console.log(t('微信桥已监听本机端口 ', 'Weixin Bridge is listening on local port ') + port);
   }
   try {
@@ -365,14 +459,9 @@ async function main() {
       process.once('SIGTERM', stop);
       shutdown.signal.addEventListener('abort', resolve, { once: true });
     });
+    accountsStarted = true;
     const accounts = new Set([...grants.values()].flatMap(host => host.accounts));
-    const jobs = [...accounts].map(alias => runAccount(channel, alias, storage(alias), grants, shutdown.signal,
-      desktopPairing && alias === id ? () => {
-        setupState('expired');
-        if (qrPage) qrPage.setStatus('bound_connection_unavailable');
-        shutdown.abort();
-      } : undefined)
-      .catch(() => { channel.setStatus(alias, 'degraded'); console.error(t('通道初始化失败：', 'Could not initialize channel: ') + alias); }));
+    for (const alias of accounts) startAccount(alias);
     let automaticWorkspace;
     if (workspaceEnabled) {
       const { readWorkspaceRuntime, runDefaultWorkspace } = workspace;

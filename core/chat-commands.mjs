@@ -7,7 +7,7 @@ export const sessionsCommand = /^(?:会话列表|(?:我的)?对话列表|(?:我�
 export const myFilesCommand = /^(?:(?:打开)?我的文件|\/files|my files)[？?。！.!]?$/iu;
 
 export function preferredNameCommand(text) {
-  const name = (/^(?:请?叫我|我叫)\s*(.+)$/u.exec(text) ?? /^(?:please )?call me\s+(.+)$/iu.exec(text))?.[1]
+  const name = (/^(?:请?叫我|我叫|称呼)\s*(.+)$/u.exec(text) ?? /^(?:please )?call me\s+(.+)$/iu.exec(text))?.[1]
     ?.trim().replace(/[！!。？?]+$/u, '').trim();
   return name && /^[\p{L}\p{M}\p{N} ·.'-]{1,24}$/u.test(name) && !/\bwww\./iu.test(name) ? name : undefined;
 }
@@ -38,6 +38,53 @@ export function disconnectSessionCommand(text) {
   if (query && query.length <= 80 && !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(query)) return { query };
 }
 
+const safeRoomArg = value => {
+  const cleaned = value?.trim().replace(/[！!。？?]+$/u, '').trim();
+  return cleaned && cleaned.length <= 60 && !/[<>\x00-\x1f\x7f]/u.test(cleaned) &&
+    !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(cleaned) ? cleaned : undefined;
+};
+
+export function createRoomCommand(text) {
+  if (typeof text !== 'string') return;
+  const trimmed = text.trim().replace(/[！!。？?]+$/u, '').trim();
+  if (/^(?:建房|创建房间|\/room\s+create)$/iu.test(trimmed)) return { name: undefined };
+  const m = /^(?:(?:建房|创建房间)\s*(.+)|\/room\s+create\s+(.+))$/iu.exec(trimmed);
+  const name = safeRoomArg(m?.[1] ?? m?.[2]);
+  return name ? { name } : undefined;
+}
+
+export function inviteMemberCommand(text) {
+  if (typeof text !== 'string') return;
+  const trimmed = text.trim();
+  const m = /^(?:拉人\s*(.+)|\/invite\s+(.+))$/iu.exec(trimmed);
+  const target = safeRoomArg(m?.[1] ?? m?.[2]);
+  return target ? { target } : undefined;
+}
+
+export function joinRoomCommand(text) {
+  if (typeof text !== 'string') return;
+  const trimmed = text.trim();
+  const m = /^(?:(?:进房|加入房间)\s*(.+)|\/join\s+(.+))$/iu.exec(trimmed);
+  const name = safeRoomArg(m?.[1] ?? m?.[2]);
+  return name ? { name } : undefined;
+}
+
+export const leaveRoomCommand = /^(?:退房|退出房间|\/leave)[？?。！.!]?$/iu;
+export const dissolveRoomCommand = /^(?:解散房间|\/dissolve)[？?。！.!]?$/iu;
+export const membersCommand = /^(?:成员(?:列表)?|\/members)[？?。！.!]?$/iu;
+
+export function renameRoomCommand(text) {
+  if (typeof text !== 'string') return;
+  const trimmed = text.trim();
+  const m = /^(?:(?:改房名|修改房名)\s*(.+)|\/rename\s+(.+))$/iu.exec(trimmed);
+  const name = safeRoomArg(m?.[1] ?? m?.[2]);
+  return name ? { name } : undefined;
+}
+
+export function aiMentioned(text) {
+  return typeof text === 'string' && /(?:^|\s)@(?:小桥|xiaoqiao)(?:$|\s|[,，。:：!！?？])/iu.test(text);
+}
+
 export function chatCommand(text) {
   if (typeof text !== 'string') return;
   text = text.trim();
@@ -46,6 +93,13 @@ export function chatCommand(text) {
   if (welcomeCommand.test(text)) return 'welcome';
   if (helpCommand.test(text)) return 'help';
   if (sessionsCommand.test(text)) return 'sessions';
+  if (membersCommand.test(text)) return 'members';
+  if (leaveRoomCommand.test(text)) return 'leave_room';
+  if (dissolveRoomCommand.test(text)) return 'dissolve_room';
+  if (createRoomCommand(text)) return 'create_room';
+  if (inviteMemberCommand(text)) return 'invite_member';
+  if (joinRoomCommand(text)) return 'join_room';
+  if (renameRoomCommand(text)) return 'rename_room';
   if (selectSessionCommand(text)) return 'select_session';
   if (disconnectSessionCommand(text)) return 'disconnect_session';
   if (preferredNameCommand(text)) return 'preferred_name';

@@ -330,7 +330,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     return res.writeHead(204, { ...safeHeaders, 'set-cookie': [...cookies, clearPending] }).end();
   }
 
-  function workbench(req, res, path) {
+  async function workbench(req, res, path) {
     if (path === '/workbench/profile' && req.method === 'POST' && req.headers['x-wxbr-connect'] === '1') {
       return connectWorkbench(req, res);
     }
@@ -370,6 +370,23 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
       try {
         if (!binding.selectConversation?.(share.epoch, name)) return json(409, { code: 'conversation_unavailable' });
         return res.writeHead(204, safeHeaders).end();
+      } catch { return json(503, { code: 'profile_unavailable' }); }
+    }
+    if (req.headers['x-wxbr-room-action'] === '1') {
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of req) {
+        bytes += chunk.length;
+        if (bytes > 8192) return json(413, { code: 'payload_too_large' });
+        chunks.push(chunk);
+      }
+      let payload;
+      try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+      catch { return json(400, { code: 'invalid_arguments' }); }
+      try {
+        const result = binding.manageRoom?.(share.epoch, payload);
+        if (!result?.ok) return json(400, { code: result?.code ?? 'room_action_failed' });
+        return json(200, result);
       } catch { return json(503, { code: 'profile_unavailable' }); }
     }
     putShare(auth[1], { ...share, expiresAt: 0, workbenchUntil: 0, sessionHash: null });

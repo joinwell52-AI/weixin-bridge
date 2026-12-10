@@ -13,19 +13,19 @@ const entry = fileURLToPath(new URL('./service.mjs', import.meta.url));
 const scanPattern = /^http:\/\/127\.0\.0\.1:\d{1,5}\/scan\/[a-f0-9-]{36}$/u;
 let starting;
 
-export function hasDefaultBinding(settings) {
+export function hasDefaultBinding(settings, accountId = defaultAccount) {
   const file = join(settings.WX_MCP_DATA_DIR, 'channel.sqlite');
   if (!existsSync(file)) return false;
   const db = new DatabaseSync(file, { readOnly: true });
-  try { return db.prepare('SELECT active FROM accounts WHERE id=?').get(defaultAccount)?.active === 1; }
+  try { return db.prepare('SELECT active FROM accounts WHERE id=?').get(accountId)?.active === 1; }
   finally { db.close(); }
 }
 
-async function accountStatus(settings) {
+async function accountStatus(settings, accountId = defaultAccount) {
   try {
     const call = createChannelClient({ port: settings.WX_MCP_PORT, secret: settings.WX_MCP_TOKEN });
     const { accounts } = await call('weixin_channel_status', {});
-    return accounts.find(account => account.account_id === defaultAccount);
+    return accounts.find(account => account.account_id === accountId);
   } catch (error) {
     if (error instanceof RequestError && error.message === 'channel_unavailable') return undefined;
     throw error;
@@ -49,40 +49,47 @@ async function stopExistingSetup(dir, settings) {
   }
 }
 
-async function launch({ repair = false, reuse = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, mode } = {}) {
-  const { settings } = await configureDefaultProfile();
+async function launch({ accountId: requestedAccountId = defaultAccount, repair = false, reuse = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, mode } = {}) {
+  const { settings, accountId } = await configureDefaultProfile(process.env, { accountId: requestedAccountId });
   const dir = settings.WX_MCP_DATA_DIR;
   const lock = new DatabaseSync(join(dir, 'setup-launch.sqlite'));
   try {
     lock.exec('PRAGMA busy_timeout=3500');
     try { lock.exec('BEGIN EXCLUSIVE'); }
     catch { throw new RequestError('setup_in_progress'); }
-    const account = await accountStatus(settings);
+    const account = await accountStatus(settings, accountId);
     const state = readSetupState(dir);
-    const hasBinding = hasDefaultBinding(settings);
+    const hasBinding = hasDefaultBinding(settings, accountId);
+    const samePairing = state?.state === 'pairing' && (state.account_id ?? defaultAccount) === accountId && scanPattern.test(state.scan_url);
     const forceScan = !resumeOnly && !reuse;
-    const needsRepair = repair || state?.state === 'expired' || (forceScan && hasBinding);
+    const needsRepair = repair || (state?.state === 'expired' && (state.account_id ?? defaultAccount) === accountId) || (forceScan && hasBinding);
     if (account?.state === 'online') {
-      if (!forceScan) return { state: 'online', account_id: defaultAccount };
+      if (!forceScan) return { state: 'online', account_id: accountId };
       await stopExistingSetup(dir, settings);
     } else if (account) {
-      if (account.state === 'unbound' && state?.state === 'pairing' && scanPattern.test(state.scan_url)) {
-        return { state: 'pairing', scan_url: state.scan_url };
+      if (account.state === 'unbound' && samePairing) {
+        return { state: 'pairing', account_id: accountId, scan_url: state.scan_url };
       }
-      if (!forceScan) return { state: account.state };
+      if (!forceScan) return { state: account.state, account_id: accountId };
+      await stopExistingSetup(dir, settings);
+    } else if (await accountStatus(settings, defaultAccount)) {
+      if (samePairing) return { state: 'pairing', account_id: accountId, scan_url: state.scan_url };
       await stopExistingSetup(dir, settings);
     }
     if (!hasBinding) {
       if (repair) throw new RequestError('not_bound');
       if (resumeOnly) throw new RequestError('connector_unavailable');
     }
-    if (resumeOnly && (repair || state?.state === 'expired')) throw new RequestError('wechat_authorization_expired');
+    if (resumeOnly && (repair || (state?.state === 'expired' && (state.account_id ?? defaultAccount) === accountId))) {
+      throw new RequestError('wechat_authorization_expired');
+    }
 
     const log = openSync(join(dir, 'service.log'), 'a', 0o600);
     let child;
     try {
       const pairingHost = typeof hostName === 'string' ? hostName.trim() : '';
       child = spawn(process.execPath, [entry, 'setup', '--desktop-pairing',
+        ...(accountId !== defaultAccount ? ['--account', accountId] : []),
         ...(needsRepair ? ['--repair'] : []), ...(noOpen ? ['--no-open'] : [])], {
         env: { ...process.env, ...settings, ...(mode === 'current_chat' && { WX_CONVERSATION_CONFIG: '' }),
           WX_BRIDGE_PAIRING_MODE: mode ?? '',
@@ -97,13 +104,13 @@ async function launch({ repair = false, reuse = false, resumeOnly = false, noOpe
     do {
       const next = readSetupState(dir);
       if (next?.pid === child.pid) {
-        if (next.state === 'pairing' && scanPattern.test(next.scan_url)) return { state: 'pairing', scan_url: next.scan_url };
-        if (next.state === 'starting' || next.state === 'online') return { state: next.state, account_id: defaultAccount };
+        if (next.state === 'pairing' && scanPattern.test(next.scan_url)) return { state: 'pairing', account_id: accountId, scan_url: next.scan_url };
+        if (next.state === 'starting' || next.state === 'online') return { state: next.state, account_id: accountId };
         throw new RequestError(next.state);
       }
       if (child.exitCode !== null) throw new RequestError('setup_start_failed');
       await delay(75);
     } while (Date.now() < until);
-    return { state: 'starting', account_id: defaultAccount };
+    return { state: 'starting', account_id: accountId };
   } finally { lock.close(); }
 }

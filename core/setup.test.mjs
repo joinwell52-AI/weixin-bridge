@@ -163,6 +163,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   const cursorClient = await openClient('', 'cursor-vscode');
   assert.match(cursorClient.getInstructions(), /单纯查收时，不要确认未处理的消息/u);
   assert.match(cursorClient.getInstructions(), /自动给文字回复加宿主署名/u);
+  assert.match(cursorClient.getInstructions(), /严禁擅自默认绑定/u);
   assert.match(cursorClient.getInstructions(), /wait_ms/u);
   const event = events[0];
   const addressed = { account_id: event.account_id, conversation_id: event.conversation_id, reply_to: event.event_id };
@@ -228,7 +229,15 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   // Default weixin_connect without reuse: true must require QR scan confirmation rather than silently reusing.
   const rescan = await tool(cursorClient, 'weixin_connect', current);
   assert.equal(rescan.state, 'pairing');
+  assert.equal(rescan.account_id, 'weixin');
   assert.equal(rescan.next_action, 'finish_wechat_pairing');
   assert.match(rescan.scan_url, /^http:\/\/127\.0\.0\.1:\d+\/scan\/[a-f0-9-]{36}$/u);
+  // Adding a second WeChat account via weixin_connect({ account_id: 'weixin2' }) auto-registers it and opens QR pairing.
+  const secondAccount = await tool(cursorClient, 'weixin_connect', { ...current, account_id: 'weixin2' });
+  assert.equal(secondAccount.state, 'pairing');
+  assert.equal(secondAccount.account_id, 'weixin2');
+  assert.match(secondAccount.scan_url, /^http:\/\/127\.0\.0\.1:\d+\/scan\/[a-f0-9-]{36}$/u);
+  const savedChannelConfig = JSON.parse(await readFile(join(profile, 'channel.json'), 'utf8'));
+  assert.ok(savedChannelConfig.hosts[0].accounts.includes('weixin2'));
   assert.doesNotMatch(await readFile(join(profile, 'service.log'), 'utf8'), /817294/u);
 });

@@ -223,12 +223,17 @@ export async function openQrPage(language = defaultLanguage, { autoWorkspace = f
       return res.writeHead(204, privateHeaders).end();
     } catch { return res.writeHead(400, privateHeaders).end(); }
   }
+  let expectedHost = '';
   const server = createServer({ requestTimeout: 5000, headersTimeout: 5000 }, (req, res) => {
-    if (req.headers.host === '127.0.0.1:' + server.address().port && req.url === verifyPath && req.method === 'POST') {
+    if (!expectedHost) {
+      res.writeHead(503).end();
+      return;
+    }
+    if (req.headers.host === expectedHost && req.url === verifyPath && req.method === 'POST') {
       return acceptCode(req, res);
     }
     if (req.method !== 'GET' || (req.url !== path && req.url !== statePath) ||
-        req.headers.host !== '127.0.0.1:' + server.address().port) {
+        req.headers.host !== expectedHost) {
       res.writeHead(404).end();
       return;
     }
@@ -244,8 +249,10 @@ export async function openQrPage(language = defaultLanguage, { autoWorkspace = f
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
+  expectedHost = '127.0.0.1:' + server.address().port;
+  let closed = false;
   return {
-    url: 'http://127.0.0.1:' + server.address().port + path,
+    url: 'http://' + expectedHost + path,
     setCode(value) {
       current = { status: 'ready', code: qrCells(value), generation: current.generation + 1 };
     },
@@ -263,8 +270,11 @@ export async function openQrPage(language = defaultLanguage, { autoWorkspace = f
       return promise;
     },
     close() {
+      if (closed) return Promise.resolve();
+      closed = true;
       verification?.finish('');
-      return new Promise(done => server.close(done));
+      server.closeIdleConnections?.();
+      return new Promise(done => server.close(() => done()));
     }
   };
 }

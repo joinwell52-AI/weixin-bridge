@@ -56,20 +56,28 @@ export function loadServiceConfig(env = process.env) {
   return { port: Number(env.WX_MCP_PORT), grants, autoWorkspace: config.autoWorkspace === true };
 }
 
-export function watchServiceOrigins({ port, grants }, env = process.env) {
+export function watchServiceOrigins({ port, grants }, env = process.env, { onAccountsAdded } = {}) {
   const file = env.WX_MCP_CONFIG;
   function refresh() {
     let next;
     try { next = loadServiceConfig(env); }
     catch { return; } // Retain the last valid configuration during an incomplete edit.
     if (next.port !== port) return;
+    const added = [];
     for (const grant of grants.values()) {
       const replacement = next.grants.get(grant.id);
       if (!replacement) continue;
-      if (isDeepStrictEqual({ ...grant, origins: null }, { ...replacement, origins: null })) {
+      if (isDeepStrictEqual({ ...grant, origins: null, accounts: null }, { ...replacement, origins: null, accounts: null })) {
         grant.origins = replacement.origins;
+        for (const acc of replacement.accounts) {
+          if (!grant.accounts.includes(acc)) {
+            grant.accounts.push(acc);
+            added.push(acc);
+          }
+        }
       }
     }
+    if (added.length && onAccountsAdded) onAccountsAdded([...new Set(added)]);
   }
   watchFile(file, { interval: 500, persistent: false }, refresh);
   refresh();

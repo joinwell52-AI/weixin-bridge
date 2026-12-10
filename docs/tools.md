@@ -51,7 +51,7 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 | --- | --- | --- |
 | `weixin_channel_status` | `{}` | `accounts[]` 含获准的 `account_id`、`state`、绑定时的 `conversation_id` 和可选的 `welcome_state`。同时返回 `receive_types`、`send_types` 和 `link_format`。 |
 | `weixin_read_events` | `account_id`，可选 `cursor`、`limit`、`wait_ms`、`window_id`、`window_title` | `events[]`、`next_cursor`。默认从已确认位置读取 20 条，最多 100 条。队列为空时可通过 `wait_ms` 等待，最长 20 秒；传入 `window_title`（可选 `window_id`）可把当前聊天绑定为一条独立可切换线路。 |
-| `weixin_ack_events` | `account_id`、`cursor` | 已确认位置 `cursor`。确认到指定位置前的事件均已处理，重复确认安全。 |
+| `weixin_ack_events` | `account_id`、`cursor`，可选 `window_id`、`window_title` | 已确认位置 `cursor`。确认到指定位置前的事件均已处理，重复确认安全。带窗口参数时确认的是该聊天线路的游标。 |
 | `weixin_send_message` | `account_id`、`conversation_id`、`request_id`、`content`，可选 `reply_to` | `delivery_id`、`account_id`、`conversation_id`、`request_id`、`state`。 |
 | `weixin_delivery_status` | `account_id`、`delivery_id` | 同投递回执，可附 `reconciliation`。 |
 | `weixin_download_attachment` | `account_id`、`event_id`、`attachment_id` | 附件类型、文件名、已下载的本机路径和实际字节数。 |
@@ -72,7 +72,7 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 
 通过 MCP 用 `weixin_send_message` 回复文字时，传原消息的 `reply_to`，微信桥默认根据 MCP 宿主名称添加署名，例如「【Cursor·小桥】」。已知对话名或模型时，可在 `current_chat` 中传 `title` 和 `model`，例如 `Gemini 4 Neon`。字段校验失败时，`invalid_arguments` 会附上对应的 `field`。用户要求原样回包时传 `verbatim: true`。重试时沿用原始参数和 `request_id`。
 
-默认安装的当前窗口模式由微信桥直接处理「线路」「选 1 / 切到 名称」「停掉 1 / 断开 名称」「帮助」「欢迎语」「叫我小林」「工作台」和「我的文件」。「线路」列出所有在线聊天线路并标注当前线路，「选 1」或「切到 名称」可直接切换，「停掉 1」或「断开 名称」可从微信侧远程断开线路并通知电脑端 `wait` 进程优雅退出。工作台和文件由页面发布服务投递。已处理的固定口令不会进入 AI 的消息队列。设定称呼后，后续普通消息带 `preferred_name`。
+默认安装的当前窗口模式由微信桥直接处理「线路」「选 1 / 切到 名称」「停掉 1 / 断开 名称」「帮助」「欢迎语」「叫我小林」「工作台」和「我的文件」。「线路」列出所有在线聊天线路并标注当前线路，「选 1」或「切到 名称」可直接切换，「停掉 1」或「断开 名称」可从微信侧远程断开线路并通知电脑端 `wait` 进程优雅退出。多人房间另由通道直接处理「建房」「拉人」「进房」「退房」「改房名」「解散房间」「成员」。房间内不带「@小桥」的普通消息在本机转给当前也停在该房间的其他成员，不进入 AI 队列；「@小桥」才把该条交给当前聊天，回复再同步给房间内其他人。`weixin_connect` 可传 `account_id`（例如 `weixin2`）为另一个微信号打开扫码页。工作台和文件由页面发布服务投递。已处理的固定口令不会进入 AI 的消息队列。设定称呼后，后续普通消息带 `preferred_name`。
 
 入站内容与平台游标在同一事务提交。平台消息以稳定编号去重，原文相同但编号不同的消息各自保留。宿主应先持久保存处理结果或完成幂等投递，再确认游标。断线时省略游标可从最后确认点续读。撤销后，原会话、事件和投递编号失效。
 

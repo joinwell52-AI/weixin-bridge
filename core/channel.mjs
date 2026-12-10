@@ -1,8 +1,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
-import { exportMedia, fetchMedia, snapshotMedia, validFileName } from './media.mjs';
-import { chatCommand, disconnectSessionCommand, namePrompt, preferredNameCommand, remarkTip, selectSessionCommand } from './chat-commands.mjs';
+import { exportMedia, fetchMedia, imageSuffix, snapshotMedia, validFileName } from './media.mjs';
+import {
+  aiMentioned, chatCommand, createRoomCommand, disconnectSessionCommand,
+  inviteMemberCommand, joinRoomCommand, namePrompt, preferredNameCommand,
+  remarkTip, renameRoomCommand, selectSessionCommand
+} from './chat-commands.mjs';
 import { defaultLanguage, localize } from './language.mjs';
 
 export class RequestError extends Error {
@@ -62,6 +66,16 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
     CREATE TABLE IF NOT EXISTS active_windows (
       epoch TEXT PRIMARY KEY, route_key TEXT NOT NULL, label TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS rooms (
+      room_id TEXT PRIMARY KEY, route_key TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      owner_account_id TEXT NOT NULL, ai_mode TEXT NOT NULL DEFAULT 'mention',
+      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS room_members (
+      room_id TEXT NOT NULL, account_id TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'member',
+      joined_at INTEGER NOT NULL,
+      PRIMARY KEY(room_id, account_id)
+    );
     DELETE FROM waiting_windows;
     CREATE TABLE IF NOT EXISTS deliveries (
       delivery_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
@@ -115,19 +129,98 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
     return get('SELECT ack,issued FROM route_subscriptions WHERE host=? AND epoch=? AND route_key=?', host, epoch, routeKey);
   }
   const safeLabel = label => !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(label);
-  function listActiveRoutes(epoch, now = Date.now()) {
-    return list(
+  const roomDisplayLabel = (room, memberCount) => room.name + t('（房间·' + memberCount + '人）', ' (Room · ' + memberCount + ')');
+  function roomByRouteKey(routeKey) {
+    return routeKey ? get('SELECT * FROM rooms WHERE route_key=?', routeKey) : undefined;
+  }
+  function roomById(roomId) {
+    return roomId ? get('SELECT * FROM rooms WHERE room_id=?', roomId) : undefined;
+  }
+  function roomMembers(roomId) {
+    return list('SELECT * FROM room_members WHERE room_id=? ORDER BY joined_at', roomId);
+  }
+  function isRoomMember(roomId, accountId) {
+    return Boolean(get('SELECT 1 FROM room_members WHERE room_id=? AND account_id=?', roomId, accountId));
+  }
+  function lastReplyableEvent(epoch) {
+    return get("SELECT id, token FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1", epoch);
+  }
+  function memberDisplayName(accountRow) {
+    return (accountRow?.epoch && preferredName(accountRow.epoch)) || accountRow?.id || '';
+  }
+  function findActiveAccount(query) {
+    const needle = query?.trim().toLowerCase();
+    if (!needle) return undefined;
+    const all = list('SELECT * FROM accounts WHERE active=1 ORDER BY id');
+    return all.find(a => a.id.toLowerCase() === needle || (preferredName(a.epoch) ?? '').toLowerCase() === needle)
+      ?? all.find(a => a.id.toLowerCase().includes(needle) || (preferredName(a.epoch) ?? '').toLowerCase().includes(needle));
+  }
+  function queueSystemText(targetRow, requestId, text, replyTo = null) {
+    if (!targetRow?.active) return false;
+    const reply = replyTo ?? lastReplyableEvent(targetRow.epoch)?.id ?? null;
+    if (!reply) return false;
+    try {
+      run('INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', randomUUID(), targetRow.id, targetRow.conversation,
+        targetRow.epoch, bindingHost, requestId, JSON.stringify({ type: 'text', text }), reply, 'queued');
+      return true;
+    } catch { return false; }
+  }
+  function queueSystemMedia(targetRow, requestId, content, data) {
+    if (!targetRow?.active) return false;
+    const reply = lastReplyableEvent(targetRow.epoch)?.id ?? null;
+    if (!reply) return false;
+    const deliveryId = randomUUID();
+    try {
+      const result = run('INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', deliveryId, targetRow.id, targetRow.conversation,
+        targetRow.epoch, bindingHost, requestId, JSON.stringify({ type: content.type, name: content.name }), reply, 'queued');
+      if (result.changes) run('INSERT INTO delivery_files VALUES (?,?)', deliveryId, data);
+      return Boolean(result.changes);
+    } catch { return false; }
+  }
+  // Active room members other than the sender who currently focus on this room.
+  function roomPeers(room, senderId) {
+    const peers = [];
+    for (const member of roomMembers(room.room_id)) {
+      if (member.account_id === senderId) continue;
+      const peerAcc = account(member.account_id);
+      if (!peerAcc?.active) continue;
+      if (get('SELECT route_key FROM active_windows WHERE epoch=?', peerAcc.epoch)?.route_key !== room.route_key) continue;
+      peers.push(peerAcc);
+    }
+    return peers;
+  }
+  function listActiveRoutes(epoch, now = Date.now(), accountId) {
+    const windowRoutes = list(
       'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT 20',
       epoch, now
     ).filter(({ label }) => safeLabel(label));
+    const roomKeys = new Set();
+    const joinedRooms = accountId
+      ? list(`SELECT r.* FROM rooms r JOIN room_members m ON m.room_id=r.room_id WHERE m.account_id=? ORDER BY r.name, r.room_id LIMIT 20`, accountId)
+      : [];
+    const routes = [];
+    for (const room of joinedRooms) {
+      roomKeys.add(room.route_key);
+      const count = roomMembers(room.room_id).length;
+      routes.push({
+        route_key: room.route_key,
+        label: roomDisplayLabel(room, count),
+        last_seen_at: room.updated_at,
+        room_id: room.room_id
+      });
+    }
+    for (const item of windowRoutes) {
+      if (!roomKeys.has(item.route_key)) routes.push(item);
+    }
+    return routes.sort((a, b) => a.label.localeCompare(b.label) || a.route_key.localeCompare(b.route_key));
   }
   function setActiveRoute(epoch, routeKey, label, now = Date.now()) {
     run(`INSERT INTO active_windows VALUES (?,?,?,?)
       ON CONFLICT(epoch) DO UPDATE SET route_key=excluded.route_key, label=excluded.label, updated_at=excluded.updated_at`,
       epoch, routeKey, label, now);
   }
-  function resolveActiveRoute(epoch, now = Date.now()) {
-    const routes = listActiveRoutes(epoch, now);
+  function resolveActiveRoute(epoch, now = Date.now(), accountId) {
+    const routes = listActiveRoutes(epoch, now, accountId);
     if (!routes.length) return { routes, active: undefined };
     const current = get('SELECT route_key, label FROM active_windows WHERE epoch=?', epoch);
     let activeRoute = current && routes.find(r => r.route_key === current.route_key);
@@ -160,15 +253,18 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
     if (!number(cursor) || cursor > sub.issued || !number(limit) || limit < 1 || limit > 100) fail('invalid_cursor');
     const rows = routeKey
       ? list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
+        AND json_extract(content, '$.room_broadcast_only') IS NULL
         AND (json_extract(content, '$.route_key') IS NULL OR json_extract(content, '$.route_key')=?)
         AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
         row.epoch, cursor, routeKey, Number(Boolean(host.mediaDirectory)), limit)
       : currentChat
         ? list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
+          AND json_extract(content, '$.room_broadcast_only') IS NULL
           AND json_extract(content, '$.route_key') IS NULL
           AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
           row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit)
         : list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
+          AND json_extract(content, '$.room_broadcast_only') IS NULL
           AND (? OR json_extract(content, '$.type')='text') ORDER BY seq LIMIT ?`,
           row.epoch, cursor, Number(Boolean(host.mediaDirectory)), limit);
     const next_cursor = rows.at(-1)?.seq ?? cursor;
@@ -180,7 +276,8 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       }
     }
     return { next_cursor, events: rows.map(item => {
-      const { time_ms, attachments, preferred_name, route_key: _routeKey, ...content } = JSON.parse(item.content);
+      const { time_ms, attachments, preferred_name, route_key: _routeKey, room_id: _roomId, room_name: _roomName,
+        room_broadcast_only: _rbo, ...content } = JSON.parse(item.content);
       return { event_id: item.id, account_id: row.id, conversation_id: row.conversation,
         message_id: item.upstream_id, time_ms, content, can_reply: Boolean(item.token), ...(preferred_name && { preferred_name }),
         ...(host.mediaDirectory && attachments?.length && {
@@ -226,7 +323,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         ...(!name ? [namePrompt(language)] : []), remarkTip(language)].join('\n');
         break;
       case 'sessions': {
-        const { routes, active: current } = resolveActiveRoute(row.epoch);
+        const { routes, active: current } = resolveActiveRoute(row.epoch, Date.now(), row.id);
         answer = routes.length
           ? [t('当前聊天线路', 'Chat routes'),
             ...routes.map((route, index) => (index + 1) + '. ' + route.label +
@@ -238,7 +335,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       }
       case 'select_session': {
         const choice = selectSessionCommand(text);
-        const { routes, active: current } = resolveActiveRoute(row.epoch);
+        const { routes, active: current } = resolveActiveRoute(row.epoch, Date.now(), row.id);
         if (!routes.length) {
           answer = t('当前没有正在等待微信消息的窗口。请在想接续聊天的窗口启动微信等待。',
             'No window is waiting for WeChat. Start waiting in the chat you want to use.');
@@ -266,7 +363,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       }
       case 'disconnect_session': {
         const choice = disconnectSessionCommand(text);
-        const { routes, active: current } = resolveActiveRoute(row.epoch);
+        const { routes, active: current } = resolveActiveRoute(row.epoch, Date.now(), row.id);
         if (!routes.length) {
           answer = t('当前没有在线聊天线路可停掉。', 'No active chat routes to disconnect.');
           break;
@@ -280,13 +377,16 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
             ?? routes.find(r => r.label.toLowerCase().includes(needle) || r.route_key.toLowerCase().includes(needle));
         }
         if (target) {
+          if (target.room_id) {
+            run('DELETE FROM room_members WHERE room_id=? AND account_id=?', target.room_id, row.id);
+          }
           run('DELETE FROM chat_routes WHERE epoch=? AND route_key=?', row.epoch, target.route_key);
           run('DELETE FROM waiting_windows WHERE epoch=? AND route_key=?', row.epoch, target.route_key);
           run('DELETE FROM active_windows WHERE epoch=? AND route_key=?', row.epoch, target.route_key);
           const disconnectEvent = 'disconnect:' + row.epoch + ':' + target.route_key;
           disconnectedRoutes.set(disconnectEvent, Date.now() + 30_000);
           changes.emit(disconnectEvent);
-          const remaining = resolveActiveRoute(row.epoch);
+          const remaining = resolveActiveRoute(row.epoch, Date.now(), row.id);
           answer = remaining.routes.length
             ? [t('已停掉线路「' + target.label + '」。当前在线线路：', 'Disconnected “' + target.label + '”. Active routes:'),
               ...remaining.routes.map((route, index) => (index + 1) + '. ' + route.label +
@@ -301,9 +401,163 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         }
         break;
       }
+      case 'create_room': {
+        const parsed = createRoomCommand(text);
+        const now = Date.now();
+        const activeRoute = resolveActiveRoute(row.epoch, now, row.id).active;
+        const existingRoom = activeRoute && roomByRouteKey(activeRoute.route_key);
+        if (existingRoom) {
+          answer = t('当前线路已经是房间「' + existingRoom.name + '」。可直接发「拉人 <称呼/账号>」添加成员。',
+            'This route is already room “' + existingRoom.name + '”. Send “/invite <name>” to add members.');
+          break;
+        }
+        const roomId = randomUUID();
+        const routeKey = activeRoute?.route_key ?? ('room:' + roomId);
+        const defaultName = activeRoute?.label?.split(' · ').at(-1)?.trim() || t('多人房间', 'Group room');
+        const roomName = parsed?.name || defaultName;
+        run('INSERT INTO rooms VALUES (?,?,?,?,?,?,?)', roomId, routeKey, roomName, row.id, 'mention', now, now);
+        run('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)', roomId, row.id, 'owner', now);
+        setActiveRoute(row.epoch, routeKey, roomDisplayLabel({ name: roomName }, 1), now);
+        answer = t('已创建房间「' + roomName + '」（当前 1 人，默认 @小桥 唤醒 AI）。发「拉人 <称呼/账号>」邀请其他已绑定微信号加入。',
+          'Created room “' + roomName + '” (1 member, @xiaoqiao wakes AI). Send “/invite <member>” to add bound accounts.');
+        break;
+      }
+      case 'invite_member': {
+        const parsed = inviteMemberCommand(text);
+        const now = Date.now();
+        const current = get('SELECT route_key FROM active_windows WHERE epoch=?', row.epoch);
+        const room = current && roomByRouteKey(current.route_key);
+        if (!room) {
+          answer = t('请先进入一个房间或发「建房 <房间名>」，再使用「拉人」。', 'Enter or create a room first before inviting members.');
+          break;
+        }
+        if (room.owner_account_id !== row.id) {
+          answer = t('只有房主才能拉人进房。', 'Only the room owner can invite members.');
+          break;
+        }
+        const targetAcc = findActiveAccount(parsed?.target);
+        if (!targetAcc) {
+          answer = t('没有找到已绑定的成员「' + (parsed?.target ?? '') + '」。发「成员」查看本机已绑定账号。',
+            'No bound member matching “' + (parsed?.target ?? '') + '”. Send “/members” to list bound accounts.');
+          break;
+        }
+        run('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)', room.room_id, targetAcc.id, 'member', now);
+        run('UPDATE rooms SET updated_at=? WHERE room_id=?', now, room.room_id);
+        const targetName = memberDisplayName(targetAcc);
+        const ownerName = memberDisplayName(row);
+        const canNotify = targetAcc.id !== row.id && Boolean(lastReplyableEvent(targetAcc.epoch));
+        if (canNotify) {
+          queueSystemText(targetAcc, 'room-invite-' + eventId + '-' + targetAcc.id,
+            t('[' + ownerName + '] 邀请你加入房间「' + room.name + '」，回复「线路」再「选 序号」即可进入。',
+              '[' + ownerName + '] invited you to room “' + room.name + '”. Send “/sessions” then “select <n>” to join.'));
+        }
+        const count = roomMembers(room.room_id).length;
+        answer = canNotify || targetAcc.id === row.id
+          ? t('已将「' + targetName + '」加入房间「' + room.name + '」（共 ' + count + ' 人），并已通知对方进房。',
+            'Added “' + targetName + '” to room “' + room.name + '” (' + count + ' members) and sent an invite.')
+          : t('已将「' + targetName + '」加入房间「' + room.name + '」（共 ' + count + ' 人）。对方尚未发过入站消息，需对方在微信先发任意一句话激活会话后才能收到广播。',
+            'Added “' + targetName + '” to room “' + room.name + '” (' + count + ' members). They need to send any WeChat message first to activate delivery.');
+        break;
+      }
+      case 'join_room': {
+        const parsed = joinRoomCommand(text);
+        const now = Date.now();
+        const needle = parsed?.name?.toLowerCase();
+        const allRooms = list('SELECT * FROM rooms ORDER BY updated_at DESC');
+        const room = allRooms.find(r => r.name.toLowerCase() === needle)
+          ?? allRooms.find(r => r.name.toLowerCase().includes(needle));
+        if (!room) {
+          answer = t('没有找到房间「' + (parsed?.name ?? '') + '」。', 'Room “' + (parsed?.name ?? '') + '” not found.');
+          break;
+        }
+        run('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)', room.room_id, row.id, 'member', now);
+        run('UPDATE rooms SET updated_at=? WHERE room_id=?', now, room.room_id);
+        const count = roomMembers(room.room_id).length;
+        setActiveRoute(row.epoch, room.route_key, roomDisplayLabel(room, count), now);
+        answer = t('已加入并切换到房间「' + room.name + '」（共 ' + count + ' 人）。直接发消息自动同步房内成员，发「@小桥」唤醒 AI。',
+          'Joined and switched to room “' + room.name + '” (' + count + ' members). Normal messages broadcast directly; mention @xiaoqiao to wake AI.');
+        break;
+      }
+      case 'leave_room': {
+        const current = get('SELECT route_key FROM active_windows WHERE epoch=?', row.epoch);
+        const room = current && roomByRouteKey(current.route_key);
+        if (!room || !isRoomMember(room.room_id, row.id)) {
+          answer = t('你当前不在任何多人房间内。', 'You are not currently inside a room.');
+          break;
+        }
+        run('DELETE FROM room_members WHERE room_id=? AND account_id=?', room.room_id, row.id);
+        run('DELETE FROM active_windows WHERE epoch=? AND route_key=?', row.epoch, room.route_key);
+        answer = t('已退出房间「' + room.name + '」，不再接收该房间广播。', 'Left room “' + room.name + '”.');
+        break;
+      }
+      case 'rename_room': {
+        const parsed = renameRoomCommand(text);
+        const now = Date.now();
+        const current = get('SELECT route_key FROM active_windows WHERE epoch=?', row.epoch);
+        const room = current && roomByRouteKey(current.route_key);
+        if (!room) {
+          answer = t('你当前不在房间内，无法改房名。', 'Switch into a room first to rename it.');
+          break;
+        }
+        if (room.owner_account_id !== row.id) {
+          answer = t('只有房主才能修改房名。', 'Only the room owner can rename the room.');
+          break;
+        }
+        run('UPDATE rooms SET name=?, updated_at=? WHERE room_id=?', parsed.name, now, room.room_id);
+        const count = roomMembers(room.room_id).length;
+        run('UPDATE active_windows SET label=?, updated_at=? WHERE route_key=?',
+          roomDisplayLabel({ name: parsed.name }, count), now, room.route_key);
+        answer = t('已将房间改名为「' + parsed.name + '」。', 'Renamed room to “' + parsed.name + '”.');
+        break;
+      }
+      case 'dissolve_room': {
+        const current = get('SELECT route_key FROM active_windows WHERE epoch=?', row.epoch);
+        const room = current && roomByRouteKey(current.route_key);
+        if (!room) {
+          answer = t('你当前不在房间内。', 'You are not currently inside a room.');
+          break;
+        }
+        if (room.owner_account_id !== row.id) {
+          answer = t('只有房主才能解散房间。', 'Only the room owner can dissolve the room.');
+          break;
+        }
+        run('DELETE FROM room_members WHERE room_id=?', room.room_id);
+        run('DELETE FROM rooms WHERE room_id=?', room.room_id);
+        run('DELETE FROM active_windows WHERE route_key=?', room.route_key);
+        answer = t('已解散房间「' + room.name + '」，已恢复普通单人线路。', 'Dissolved room “' + room.name + '”.');
+        break;
+      }
+      case 'members': {
+        const current = get('SELECT route_key FROM active_windows WHERE epoch=?', row.epoch);
+        const room = current && roomByRouteKey(current.route_key);
+        if (room && isRoomMember(room.room_id, row.id)) {
+          const members = roomMembers(room.room_id).map((m, idx) => {
+            const acc = account(m.account_id);
+            const label = acc ? memberDisplayName(acc) : m.account_id;
+            const roleTag = m.role === 'owner' ? t('（房主）', ' (owner)') : '';
+            const st = status.get(m.account_id) ?? 'offline';
+            const ready = acc && lastReplyableEvent(acc.epoch) ? '' : t('·未激活', '·inactive');
+            return (idx + 1) + '. ' + label + roleTag + ' [' + st + ready + ']';
+          });
+          answer = [t('房间「' + room.name + '」成员（' + members.length + '人）', 'Room “' + room.name + '” members (' + members.length + ')'),
+            ...members].join('\n');
+        } else {
+          const all = list('SELECT * FROM accounts WHERE active=1 ORDER BY id');
+          const lines = all.map((acc, idx) => {
+            const label = memberDisplayName(acc);
+            const st = status.get(acc.id) ?? 'offline';
+            const cur = get('SELECT label FROM active_windows WHERE epoch=?', acc.epoch)?.label;
+            return (idx + 1) + '. ' + label + ' (' + acc.id + ') [' + st + ']' + (cur ? ' · ' + cur : '');
+          });
+          answer = lines.length
+            ? [t('本机已绑定成员', 'Bound members'), ...lines].join('\n')
+            : t('当前没有已绑定的成员。', 'No bound members.');
+        }
+        break;
+      }
       case 'help':
-        answer = t('微信桥使用说明\n「线路」查看聊天线路，「选 1」切换，「停掉 1」断开。\n「工作台」或「我的文件」打开对应入口。\n「欢迎语」重看欢迎语。\n发「叫我小林」可以设置或更改称呼。',
-          'Weixin Bridge guide\n“/sessions” lists chat routes; “select 1” switches; “stop 1” disconnects.\n“/workbench” and “/files” open your pages.\n“/welcome” shows the greeting.\nReply “Call me Alex” to set or change your name.');
+        answer = t('微信桥使用说明\n「线路」查看线路与房间，「选 1」切换，「停掉 1」断开。\n「建房 房名」「拉人 称呼」「进房 房名」「退房」「成员」管理多人房间，房内发「@小桥」唤醒 AI。\n「工作台」或「我的文件」打开对应入口。\n发「叫我小林」或「称呼 小林」设置称呼。',
+          'Weixin Bridge guide\n“/sessions” lists routes & rooms; “select 1” switches; “stop 1” disconnects.\n“/room create <name>”, “/invite <name>”, “/join <name>”, “/leave”, “/members” manage rooms; mention @xiaoqiao to wake AI.\n“/workbench” and “/files” open your pages.\nReply “Call me Alex” to set your name.');
         break;
       default:
         if (workspaceEnabled) return;
@@ -379,16 +633,43 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           const body = text ? { type: 'text', text: message.text } : { type: 'attachments' };
           const command = currentChat && message.token && !attachments.length && chatCommand(message.text);
           const name = currentChat && preferredName(row.epoch);
-          const targetRoute = !command ? resolveActiveRoute(row.epoch).active?.route_key : undefined;
+          const activeRoute = !command ? resolveActiveRoute(row.epoch, Date.now(), row.id).active : undefined;
+          const targetRoute = activeRoute?.route_key;
+          const activeRoom = !command && targetRoute ? roomByRouteKey(targetRoute) : undefined;
+          const inRoom = Boolean(activeRoom && isRoomMember(activeRoom.room_id, row.id));
+          const wakeAi = !inRoom || activeRoom.ai_mode === 'always' || aiMentioned(message.text);
           const eventId = randomUUID();
           const result = run('INSERT OR IGNORE INTO events (id,epoch,upstream_id,content,token) VALUES (?,?,?,?,?)',
             eventId, row.epoch, message.id, JSON.stringify({
               ...body, time_ms: message.time, ...(attachments.length && { attachments }),
               ...(command && { bridge_command: command }), ...(name && { preferred_name: name }),
-              ...(targetRoute && { route_key: targetRoute })
+              ...(targetRoute && { route_key: targetRoute }),
+              ...(inRoom && { room_id: activeRoom.room_id, room_name: activeRoom.name }),
+              ...(inRoom && !wakeAi && { room_broadcast_only: true })
             }), message.token);
           if (result.changes) {
-            if (command) answerCommand(row, eventId, command, message.text);
+            if (command) {
+              answerCommand(row, eventId, command, message.text);
+            } else if (inRoom && !text && attachments.length) {
+              // Media is fetched asynchronously by relayRoomMedia(); announce it locally right away.
+              const senderLabel = memberDisplayName(row);
+              for (const peerAcc of roomPeers(activeRoom, row.id)) {
+                queueSystemText(peerAcc, 'room-media-note-' + eventId + '-' + peerAcc.id,
+                  t('[' + senderLabel + '] 发来 ' + attachments.length + ' 个图片/文件：', '[' + senderLabel + '] sent ' + attachments.length + ' image/file(s):'));
+              }
+            } else if (inRoom && text) {
+              // Zero-quota local broadcast to other members focused on the same room.
+              const senderLabel = memberDisplayName(row);
+              const relayBody = '[' + senderLabel + ']：' + message.text;
+              for (const member of roomMembers(activeRoom.room_id)) {
+                if (member.account_id === row.id) continue;
+                const peerAcc = account(member.account_id);
+                if (!peerAcc?.active) continue;
+                const peerFocus = get('SELECT route_key FROM active_windows WHERE epoch=?', peerAcc.epoch)?.route_key;
+                if (peerFocus !== activeRoom.route_key) continue;
+                queueSystemText(peerAcc, 'room-msg-' + eventId + '-' + peerAcc.id, relayBody);
+              }
+            }
             inserted = true;
           }
         }
@@ -399,6 +680,31 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         throw error;
       }
       if (inserted) changes.emit('account:' + id);
+    },
+    // Zero-quota media relay: download room members' images/files and forward them to the other members.
+    async relayRoomMedia(id) {
+      const row = account(id);
+      if (!row?.active) return 0;
+      db.exec('CREATE TABLE IF NOT EXISTS room_media_relayed (event_id TEXT PRIMARY KEY)');
+      const pending = list("SELECT id, content FROM events WHERE epoch=? AND json_extract(content,'$.room_id') IS NOT NULL AND json_extract(content,'$.attachments') IS NOT NULL AND id NOT IN (SELECT event_id FROM room_media_relayed) ORDER BY seq LIMIT 20", row.epoch);
+      let sent = 0;
+      for (const item of pending) {
+        const meta = JSON.parse(item.content);
+        const room = roomById(meta.room_id);
+        run('INSERT OR IGNORE INTO room_media_relayed VALUES (?)', item.id);
+        if (!room) continue;
+        for (const attachment of meta.attachments ?? []) {
+          let data;
+          try { data = await fetchAttachment(attachment); } catch { continue; }
+          const name = attachment.type === 'image' ? 'image' + imageSuffix(data) : attachment.name;
+          if (!validFileName(name)) continue;
+          for (const peerAcc of roomPeers(room, row.id)) {
+            if (queueSystemMedia(peerAcc, 'room-media-' + item.id + '-' + attachment.id + '-' + peerAcc.id,
+              { type: attachment.type === 'image' ? 'image' : 'file', name }, data)) sent++;
+          }
+        }
+      }
+      return sent;
     },
     async waitForEvents(host, args, signal) {
       const { account_id: id, wait_ms } = args;
@@ -547,6 +853,17 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', delivery_id, row.id, row.conversation,
           row.epoch, host.id, args.request_id, body, reply, 'queued');
         if (data) run('INSERT INTO delivery_files VALUES (?,?)', delivery_id, data);
+        // When AI replies to a room event, automatically fan out the reply to other active room members.
+        const targetMeta = target?.content ? JSON.parse(target.content) : undefined;
+        if (targetMeta?.room_id && (content.type === 'text' || (data && (content.type === 'image' || content.type === 'file')))) {
+          const room = roomById(targetMeta.room_id);
+          if (room) {
+            for (const peerAcc of roomPeers(room, row.id)) {
+              if (content.type === 'text') queueSystemText(peerAcc, 'room-ai-' + delivery_id + '-' + peerAcc.id, content.text);
+              else queueSystemMedia(peerAcc, 'room-ai-' + delivery_id + '-' + peerAcc.id, content, data);
+            }
+          }
+        }
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');
@@ -578,7 +895,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           save('failed'); continue;
         }
         const content = JSON.parse(item.body);
-        try { checkContent(content, host ?? {}); } catch { save('failed'); continue; }
+        try { checkContent(content, host ?? (isBindingWelcome ? { mediaDirectory: 'bridge', origins: [] } : {})); } catch { save('failed'); continue; }
         const waitsForFirstMessage = isBindingWelcome && item.request_id === contextualWelcomeRequest;
         const target = waitsForFirstMessage
           ? get("SELECT token FROM events WHERE epoch=? AND token<>'' ORDER BY seq LIMIT 1", row.epoch)

@@ -95,6 +95,12 @@
     dl { margin: 0 0 18px; }
     dt { margin-top: 12px; font-weight: 700; }
     dd { margin: 2px 0 0; color: var(--muted); }
+    .room-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 10px; background: #fbfdfb; }
+    .room-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .room-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .room-form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .room-form input { flex: 1 1 160px; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+    .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 0.82rem; font-weight: 600; margin: 2px 4px 2px 0; }
     @media (max-width: 720px) {
       .wrap { width: calc(100% - 32px); }
       .grid { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 24px; }
@@ -134,6 +140,18 @@
         <p id="file-help" class="instructions">在原微信会话发「工作台」，点微信桥发来的专属入口。</p>
         <a class="open" id="open-files" href="/workbench/files" data-en="Open My files" hidden>打开我的文件</a>
       </section>
+      <section class="panel" id="members-panel" aria-labelledby="members-heading" hidden>
+        <h2 id="members-heading" data-en="Members &amp; Rooms">成员与房间</h2>
+        <p class="status" id="room-status" role="status"></p>
+        <h3 data-en="Bound members">已绑定成员</h3>
+        <ul id="member-list"></ul>
+        <h3 data-en="Rooms">多人房间</h3>
+        <div id="room-list"></div>
+        <form class="room-form" id="create-room-form">
+          <input id="new-room-name" type="text" maxlength="60" placeholder="输入新房间名（如：项目评审）" aria-label="房间名">
+          <button class="locale" type="submit" data-en="Create room">新建房间</button>
+        </form>
+      </section>
     </div>
   </main>
   <dialog id="guide" aria-labelledby="guide-title">
@@ -167,6 +185,12 @@
     const waitingList = document.getElementById('waiting-list');
     const fileHelp = document.getElementById('file-help');
     const openFiles = document.getElementById('open-files');
+    const membersPanel = document.getElementById('members-panel');
+    const memberList = document.getElementById('member-list');
+    const roomList = document.getElementById('room-list');
+    const roomStatus = document.getElementById('room-status');
+    const createRoomForm = document.getElementById('create-room-form');
+    const newRoomName = document.getElementById('new-room-name');
     let english = false;
     let profile;
     let unavailable = false;
@@ -233,7 +257,89 @@
         ? text('请通过部署的 HTTPS 工作台打开个人文件。', 'Use the deployed HTTPS workspace to open your files.')
         : text('在原微信会话发「工作台」，点微信桥发来的专属入口。',
           'Send “工作台” in the original WeChat chat and open the private link from Weixin Bridge.');
+      const members = profile?.members ?? [];
+      const rooms = profile?.rooms ?? [];
+      membersPanel.hidden = !profile || (members.length === 0 && rooms.length === 0);
+      memberList.replaceChildren();
+      members.forEach(m => {
+        const li = document.createElement('li');
+        const info = document.createElement('span');
+        const routeText = m.active_label ? ' · ' + m.active_label : '';
+        const actText = m.activated ? '' : text('（待发消息激活）', ' (inactive)');
+        info.textContent = m.name + ' (' + m.account_id + ')' + routeText + actText;
+        li.append(info);
+        memberList.append(li);
+      });
+      roomList.replaceChildren();
+      rooms.forEach(r => {
+        const card = document.createElement('div');
+        card.className = 'room-card';
+        const head = document.createElement('div');
+        head.className = 'room-head';
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = r.name + ' · ' + (r.ai_mode === 'always' ? text('AI 全程旁听', 'AI always on') : text('仅 @小桥 唤醒', '@xiaoqiao only'));
+        head.append(titleEl);
+        card.append(head);
+        const chips = document.createElement('div');
+        r.members.forEach(rm => {
+          const chip = document.createElement('span');
+          chip.className = 'chip';
+          chip.textContent = rm.name + (rm.role === 'owner' ? text(' · 房主', ' · owner') : '');
+          chips.append(chip);
+        });
+        card.append(chips);
+        const actions = document.createElement('div');
+        actions.className = 'room-actions';
+        if (r.is_owner) {
+          const modeBtn = document.createElement('button');
+          modeBtn.className = 'locale';
+          modeBtn.type = 'button';
+          modeBtn.textContent = r.ai_mode === 'always' ? text('切为 @小桥', 'Set @xiaoqiao') : text('切为 AI 旁听', 'Set AI always');
+          modeBtn.addEventListener('click', () => { void runRoomAction({ action: 'update', room_id: r.room_id, ai_mode: r.ai_mode === 'always' ? 'mention' : 'always' }); });
+          actions.append(modeBtn);
+          const unjoined = members.filter(m => !r.members.some(rm => rm.account_id === m.account_id));
+          unjoined.forEach(m => {
+            const addBtn = document.createElement('button');
+            addBtn.className = 'locale';
+            addBtn.type = 'button';
+            addBtn.textContent = text('拉入 ' + m.name, 'Add ' + m.name);
+            addBtn.addEventListener('click', () => { void runRoomAction({ action: 'update', room_id: r.room_id, add_member: m.account_id }); });
+            actions.append(addBtn);
+          });
+          const disBtn = document.createElement('button');
+          disBtn.className = 'locale';
+          disBtn.type = 'button';
+          disBtn.textContent = text('解散房间', 'Dissolve');
+          disBtn.addEventListener('click', () => { void runRoomAction({ action: 'dissolve', room_id: r.room_id }); });
+          actions.append(disBtn);
+        }
+        card.append(actions);
+        roomList.append(card);
+      });
     }
+    async function runRoomAction(payload) {
+      if (!profile?.csrf) return;
+      roomStatus.textContent = text('正在更新…', 'Updating…');
+      try {
+        const res = await fetch('/workbench/profile', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-wxbr-csrf': profile.csrf, 'x-wxbr-room-action': '1' },
+          body: JSON.stringify(payload)
+        });
+        if (!res.ok) throw new Error('room_action_failed');
+        roomStatus.textContent = '';
+        await loadProfile();
+      } catch {
+        roomStatus.textContent = text('房间操作失败，请稍后重试。', 'Room update failed. Try again.');
+      }
+    }
+    createRoomForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const name = newRoomName.value.trim();
+      if (!name) return;
+      newRoomName.value = '';
+      void runRoomAction({ action: 'create', name });
+    });
     async function loadProfile() {
       if (location.protocol === 'file:') { render(); return; }
       try {

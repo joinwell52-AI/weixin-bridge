@@ -992,3 +992,118 @@ test('weixin-bridge-service wait 零额度静默等待并按真实标题注册�
   await channel.drain('training', { send: async item => { sent.push(item.body); return 'accepted'; } }, grants);
   assert.doesNotMatch(sent.at(-1), /远程可停窗口/u);
 });
+
+test('多账号房间建房、拉人、零额度本地直转、@小桥唤醒 AI 自动全员同步与解散', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-rooms-'));
+  const file = join(directory, 'channel.sqlite');
+  const channel = openChannel(file, { currentChat: true });
+  const roomHost = { id: 'room-host', secret: secrets[0], accounts: ['training', 'other'], origins: [origin], allowProactive: true };
+  const roomGrants = new Map([[roomHost.id, roomHost]]);
+  channel.bind('training', 'bot-a', 'person-a');
+  channel.bind('other', 'bot-b', 'person-b');
+  t.after(async () => {
+    channel.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const sentA = [];
+  const sentB = [];
+  const drainAll = async () => {
+    await channel.drain('training', { send: async item => { sentA.push(item.body); return 'accepted'; } }, roomGrants);
+    await channel.drain('other', { send: async item => { sentB.push(item.body); return 'accepted'; } }, roomGrants);
+  };
+  // Set preferred names including no-space "称呼猪猪侠" tolerance.
+  channel.commitBatch('training', '', 'a-1', [{ ...message('a1'), text: '称呼 老朱同志' }]);
+  channel.commitBatch('other', '', 'b-1', [{ ...message('b1', 'person-b'), text: '称呼猪猪侠' }]);
+  await drainAll();
+  assert.match(sentA.at(-1), /老朱同志/u);
+  assert.match(sentB.at(-1), /猪猪侠/u);
+  // Owner creates room and invites second member.
+  channel.commitBatch('training', 'a-1', 'a-2', [{ ...message('a2'), text: '建房 项目评审' }]);
+  await drainAll();
+  assert.match(sentA.at(-1), /已创建房间「项目评审」/u);
+  channel.commitBatch('training', 'a-2', 'a-3', [{ ...message('a3'), text: '拉人 猪猪侠' }]);
+  await drainAll();
+  assert.match(sentA.at(-1), /已将「猪猪侠」加入房间「项目评审」/u);
+  assert.match(sentB.at(-1), /\[老朱同志\] 邀请你加入房间「项目评审」/u);
+  // Second member lists routes and enters the room.
+  channel.commitBatch('other', 'b-1', 'b-2', [{ ...message('b2', 'person-b'), text: '线路' }]);
+  await drainAll();
+  assert.match(sentB.at(-1), /项目评审（房间·2人）/u);
+  channel.commitBatch('other', 'b-2', 'b-3', [{ ...message('b3', 'person-b'), text: '选 1' }]);
+  await drainAll();
+  assert.match(sentB.at(-1), /已切换到「项目评审（房间·2人）」/u);
+  // Normal message inside room broadcasts locally at 0 quota without waking AI.
+  const prevCountA = sentA.length;
+  channel.commitBatch('training', 'a-3', 'a-4', [{ ...message('a4'), text: '大家好，评审开始' }]);
+  await drainAll();
+  assert.equal(sentA.length, prevCountA); // No echo back to sender.
+  assert.equal(sentB.at(-1), '[老朱同志]：大家好，评审开始');
+  assert.deepEqual(channel.invoke(roomHost, 'weixin_read_events', { account_id: 'training' }).events, []);
+  // @小桥 message wakes AI and broadcasts AI's single reply to both members.
+  channel.commitBatch('other', 'b-3', 'b-4', [{ ...message('b4', 'person-b'), text: '@小桥 总结一下' }]);
+  await drainAll();
+  assert.equal(sentA.at(-1), '[猪猪侠]：@小桥 总结一下');
+  // Query actual room route_key via SQLite to simulate the bound IDE window reading the room.
+  const reader = new DatabaseSync(file, { readOnly: true });
+  const roomRow = reader.prepare('SELECT * FROM rooms WHERE name=?').get('项目评审');
+  reader.close();
+  const woken = channel.invoke(roomHost, 'weixin_read_events', { account_id: 'other', window_id: roomRow.route_key });
+  assert.equal(woken.events.length, 1);
+  assert.equal(woken.events[0].content.text, '@小桥 总结一下');
+  // AI sends 1 reply; bridge automatically fans it out to training as well.
+  channel.invoke(roomHost, 'weixin_send_message', {
+    account_id: 'other', conversation_id: woken.events[0].conversation_id,
+    request_id: 'ai-room-reply-1', reply_to: woken.events[0].event_id,
+    content: { type: 'text', text: '小桥总结：需求评审已通过。' }
+  });
+  await drainAll();
+  assert.equal(sentB.at(-1), '小桥总结：需求评审已通过。');
+  assert.equal(sentA.at(-1), '小桥总结：需求评审已通过。');
+  // Rename and dissolve room.
+  channel.commitBatch('training', 'a-4', 'a-5', [{ ...message('a5'), text: '改房名 终审会' }]);
+  await drainAll();
+  assert.match(sentA.at(-1), /已将房间改名为「终审会」/u);
+  channel.commitBatch('training', 'a-5', 'a-6', [{ ...message('a6'), text: '解散房间' }]);
+  await drainAll();
+  assert.match(sentA.at(-1), /已解散房间「终审会」/u);
+});
+
+test('房间内图片和文件由微信桥下载后零额度转给在场成员，AI 回复的图片同步全员', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-room-media-'));
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('room-image')]);
+  const channel = openChannel(join(directory, 'channel.sqlite'), {
+    currentChat: true,
+    fetchAttachment: async attachment => attachment.type === 'image' ? png : Buffer.from('文件内容')
+  });
+  channel.bind('training', 'bot-a', 'person-a');
+  channel.bind('other', 'bot-b', 'person-b');
+  const media = join(directory, 'media');
+  await mkdir(media, { recursive: true });
+  const host = { id: 'room-host', secret: secrets[0], accounts: ['training', 'other'], origins: [], allowProactive: true, mediaDirectory: media };
+  const hosts = new Map([[host.id, host]]);
+  t.after(async () => { channel.close(); await rm(directory, { recursive: true, force: true }); });
+  const sentA = [];
+  const sentB = [];
+  const drainAll = async () => {
+    await channel.drain('training', { send: async item => { sentA.push(item); return 'accepted'; } }, hosts);
+    await channel.drain('other', { send: async item => { sentB.push(item); return 'accepted'; } }, hosts);
+  };
+  channel.commitBatch('training', '', 'a-1', [{ ...message('a1'), text: '称呼 老朱同志' }]);
+  channel.commitBatch('other', '', 'b-1', [{ ...message('b1', 'person-b'), text: '称呼 猪猪侠' }]);
+  channel.commitBatch('training', 'a-1', 'a-2', [{ ...message('a2'), text: '建房 评审' }]);
+  channel.commitBatch('training', 'a-2', 'a-3', [{ ...message('a3'), text: '拉人 猪猪侠' }]);
+  channel.commitBatch('other', 'b-1', 'b-2', [{ ...message('b2', 'person-b'), text: '选 1' }]);
+  await drainAll();
+  sentA.length = 0; sentB.length = 0;
+  channel.commitBatch('training', 'a-3', 'a-4', [{ ...message('a4'), text: '', attachments: [
+    { type: 'image', fullUrl: 'x', query: 'x' }, { type: 'file', name: '方案.txt', fullUrl: 'y', query: 'y' }] }]);
+  assert.equal(await channel.relayRoomMedia('training'), 2);
+  assert.equal(await channel.relayRoomMedia('training'), 0); // Already relayed, no duplicates.
+  await drainAll();
+  assert.equal(sentA.length, 0);
+  const kinds = sentB.map(item => item.attachment?.type ?? 'text');
+  assert.deepEqual(kinds.sort(), ['file', 'image', 'text']);
+  assert.ok(sentB.find(item => item.attachment?.type === 'image').attachment.data.equals(png));
+  assert.equal(sentB.find(item => item.attachment?.type === 'file').attachment.name, '方案.txt');
+  assert.deepEqual(channel.invoke(host, 'weixin_read_events', { account_id: 'training' }).events, []);
+});

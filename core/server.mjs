@@ -57,9 +57,12 @@ const routerOnlyTools = new Set(['weixin_read_events', 'weixin_ack_events', 'wei
 const connectTool = {
   name: 'weixin_connect',
   description: localize(language,
-    '连接微信并统一走扫码确认（默认不静默复用已有绑定；仅在明确复用在线通道时传 reuse: true）。推荐 current_chat（当前窗口按聊天线路收发），也可选择 cli_session（登记独立 CLI 会话，后台自动续聊）。',
-    'Connect WeChat with QR scan confirmation (does not silently reuse an existing binding by default; pass reuse: true only when explicitly reusing an online channel). Use current_chat for per-chat MCP messaging, or cli_session for automatic replies through a registered standalone CLI session.'),
+    '连接微信并统一走扫码确认（默认不静默复用已有绑定；仅在明确复用在线通道时传 reuse: true）。支持通过 account_id（默认 weixin，如 weixin2）一键弹出浏览器二维码绑定多个微信号。推荐 current_chat（当前窗口按聊天线路收发），也可选择 cli_session（登记独立 CLI 会话，后台自动续聊）。',
+    'Connect WeChat with QR scan confirmation (does not silently reuse an existing binding by default; pass reuse: true only when explicitly reusing an online channel). Supports custom account_id (default: weixin, e.g. weixin2) for one-click multi-account browser QR pairing. Use current_chat for per-chat MCP messaging, or cli_session for automatic replies through a registered standalone CLI session.'),
   inputSchema: { type: 'object', properties: {
+    account_id: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9_.-]+$',
+      description: localize(language, '可选，微信账号别名，默认 weixin；新增第二个微信号可传 weixin2。',
+        'Optional WeChat account alias (default: weixin). Pass e.g. weixin2 to pair an additional WeChat account.') },
     repair: { type: 'boolean' },
     reuse: { type: 'boolean', description: localize(language, '仅在明确要求复用已有在线绑定而不扫码确认时设为 true。', 'Set true only to explicitly reuse an existing online binding without QR confirmation.') },
     mode: { enum: ['current_chat', 'cli_session'],
@@ -90,13 +93,13 @@ const tools = [...(useDefaultProfile ? [connectTool] : []),
   ...baseTools.filter(tool => !windowTools.length || !routerOnlyTools.has(tool.name)), ...windowTools,
   ...(forms?.tools ?? (autoWorkspace ? listFormTools(language) : []))];
 const instructions = localize(language, [
-  '微信桥把微信接到宿主。扫码只授权微信收发。当前 IDE 对话通过 MCP 按需收发，自动回复需要另行登记支持续聊的会话。',
+  '微信桥把微信接到宿主。扫码只授权微信收发。当前 IDE 对话通过 MCP 按需收发，自动回复需要另行登记支持续聊的会话。当用户要求「连接微信 / 绑定微信」时，必须先调 weixin_channel_status 检查本机已接入账号：若用户已明确指明具体账号或要求扫码加新号，直接按指定执行；若本机尚无已绑定账号，直接调 weixin_connect 弹窗扫码；若本机已有 1 个或多个已接入账号且用户未明确指定，严禁擅自默认绑定，必须先列出已接入的账号清单并询问用户选择「接入哪个已绑定账号」还是「扫码接入全新微信号（传入新 account_id 如 weixin2/weixin3 调 weixin_connect）」。',
   '回复微信时，用原消息的账号、会话和 event_id 作为 reply_to。微信桥自动给文字回复加宿主署名。只有用户要求原样回复时，才传 verbatim: true。新安装扫码后，请用户在手机发「你好」。默认当前窗口模式下，微信桥处理欢迎语、帮助、线路、工作台、我的文件和称呼口令。',
   '如果投递仍在排队，可用 weixin_delivery_status 查回执。只有消息已处理后，才用 weixin_ack_events 确认连续处理完成的游标。单纯查收时，不要确认未处理的消息。accepted 表示微信平台受理，手机实收需要核对。',
   '用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。严禁用 AI 模型或子代理循环空等 weixin_read_events（会消耗模型额度）；支持后台命令的宿主必须运行内置零额度等待命令 weixin-bridge-service wait --title "<当前对话真实标题>" --host "<宿主名>"（底层使用 wait_ms 最长 20000 毫秒长轮询，绝不编造别称、不省略标题裸轮询），空结果在本地进程内静默循环（0 额度），仅在收到非空事件打印 JSON 并退出时唤醒主对话。多个聊天同时等待互不冲突，微信发「线路」按真实窗口名称列出、「选 1」切换，工作台也可点选切换；窗口主动断开时自动移除线路。收到消息则处理、回复原微信（通过 current_chat 传真实窗口名与模型名，正文不要重复手写抬头），并必须在当前聊天窗口同步展示收到的微信消息原文与回复内容（不可只藏在后台或折叠工具调用中），确认游标后再重新拉起本地等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
   '用户发「工作台」时调用 weixin_open_workbench。若转发不可用，明确告知链接尚未发出。'
 ].join('\n'), [
-  'Weixin Bridge connects WeChat to the host. Pairing authorizes messaging. The current IDE chat uses MCP on demand. Automatic replies require a separately registered session that supports resumption.',
+  'Weixin Bridge connects WeChat to the host. Pairing authorizes messaging. The current IDE chat uses MCP on demand. Automatic replies require a separately registered session that supports resumption. When the user asks to connect or bind WeChat, always call weixin_channel_status first: if the user explicitly named an account or asked to scan a new WeChat, proceed directly; if no account is bound yet, call weixin_connect for QR pairing; if one or more accounts are already bound and the user did not specify which one, never bind a default account silently—list the bound accounts and ask whether to attach to an existing account or scan a brand-new WeChat account (passing a new account_id such as weixin2/weixin3 to weixin_connect).',
   'Reply using the original account, conversation and event_id as reply_to. Text replies are signed automatically. Set verbatim: true only when asked for an exact reply. After first-time pairing, ask the user to send “Hello” in WeChat. In the default current-chat setup, Weixin Bridge handles welcome, help, sessions, workspace, My files and preferred-name commands.',
   'If a delivery is queued, use weixin_delivery_status to check it. Use weixin_ack_events only after processing all messages through that cursor. When only checking messages, do not acknowledge unprocessed events. Accepted means WeChat accepted delivery. Confirm device receipt separately.',
   'When the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. Never loop empty weixin_read_events calls with an AI model or subagent (that burns model quota); if the host can run background shell commands, run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` (long-polling with wait_ms up to 20000 ms; always read the real chat title from the host — never invent an alias or poll without a title). It loops locally with zero token usage and prints JSON and exits only when events arrive; actively disconnecting removes the route immediately. When a message arrives, handle it, reply in the original WeChat conversation (passing the real title and model in current_chat without duplicating the header in the body), always display both the received WeChat message and your reply visibly in the current chat transcript, acknowledge the event, then start the waiter again. If the host cannot keep a task running, report that messaging is on demand.',
@@ -238,14 +241,16 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
     if (windowTools.some(tool => tool.name === name)) {
       output = await handleWindow(name, args, signal);
     } else if (useDefaultProfile && name === connectTool.name) {
-      if (Object.keys(args).some(key => !['repair', 'reuse', 'mode'].includes(key)) ||
+      if (Object.keys(args).some(key => !['account_id', 'repair', 'reuse', 'mode'].includes(key)) ||
+          (args.account_id !== undefined && (typeof args.account_id !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(args.account_id))) ||
           (args.repair !== undefined && typeof args.repair !== 'boolean') ||
           (args.reuse !== undefined && typeof args.reuse !== 'boolean') ||
           (args.mode !== undefined && !['current_chat', 'cli_session'].includes(args.mode))) {
         throw new RequestError('invalid_arguments');
       }
       if (args.mode === 'cli_session') await verifyCliSetup();
-      output = await launchDefaultSetup({ repair: args.repair === true, reuse: args.reuse === true, hostName: pairingHostName(),
+      output = await launchDefaultSetup({ accountId: args.account_id ?? defaultAccount,
+        repair: args.repair === true, reuse: args.reuse === true, hostName: pairingHostName(),
         mode: args.mode === 'current_chat' && windowTools.length ? undefined : args.mode });
       if (args.mode === 'current_chat') {
         output = { ...output, mode: args.mode, route_status: windowTools.length ? 'configured' : 'not_registered',
