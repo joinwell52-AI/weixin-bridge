@@ -22,6 +22,12 @@
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
+## 独立工具 · 支持豆包和 DeepSeek 的 Codex 加载器
+
+这个 Windows x64 便携工具会打开已安装的官方 Codex，在原生模型下拉框中提供 **豆包（火山方舟）** 和 **DeepSeek**。打开项目后，可让模型调用 Codex 的本地工具读取、修改文件并运行验证命令。加载器使用独立的配置和聊天目录，可以单独使用。完整解压后，在同目录的 `.env` 填写凭据，再双击 `Start-Codex-MultiModel.cmd`。
+
+[单独下载 Windows ZIP](https://github.com/joinwell52-AI/weixin-bridge/releases/download/codex-launcher-v0.1.0/Codex-MultiModel-Windows-x64.zip) · [使用说明与源码](tools/codex-multimodel-launcher/README.md)
+
 ## 选择接入方式
 
 | 接入方式 | 可以做什么 | 配置入口 |

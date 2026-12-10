@@ -1,0 +1,41 @@
+Windows 多模型 Codex · 快速使用
+
+准备
+  Windows x64 电脑上需要已安装官方 Codex 桌面版。
+  准备好 DeepSeek、火山方舟的 API Key，以及用于查询豆包开通状态的火山引擎 AK/SK。
+  包内已带 Node.js。
+
+1. 解压到固定目录
+   右键 ZIP，选择“全部解压缩”。推荐 D:\Tools\Codex-MultiModel。
+   如果没有 D 盘，可以在“文档”里建一个 Codex-MultiModel 文件夹并解压到那里。
+   解压后的同一层应能看到本说明、Start-Codex-MultiModel.cmd 和 runtime 文件夹。
+
+2. 编辑 .env，再启动
+   首次使用先把 .env.example 复制为 .env，用记事本打开 .env，按下面四个字段填写。
+   也可以先运行一次启动器生成 .env。缺少 Key 时，终端会提示“请编辑 .env 文件”并列出缺少的字段。
+   DEEPSEEK_API_KEY=DeepSeek 的 API Key
+   ARK_API_KEY=火山方舟的推理 API Key
+   ARK_ACCESS_KEY_ID=火山引擎的 Access Key ID
+   ARK_SECRET_ACCESS_KEY=火山引擎的 Secret Access Key
+   保存后双击 Start-Codex-MultiModel.cmd。
+   启动器会检查本机端口，遇到占用会自动换端口，再打开独立 Codex 的新聊天入口。
+   如果第一次看到 Codex 的职业选择页，可以点底部“跳过”。用同一目录启动会保留首次设置。
+   使用时保持启动器的终端窗口运行。终端会显示本地网关的实际端口。
+
+3. 在 Codex 里选择模型
+   点聊天输入框旁的模型名称，选择 DeepSeek 或具体的豆包版本，再发送消息。
+   启动器用官方接口更新列表。豆包只显示已开通且推理 Key 可见的文本对话模型。
+
+本地项目
+   在 Codex 里打开项目文件夹，再让模型列目录、读取或修改指定文件并运行验证命令。
+   文件操作由原生 Codex 执行。写入范围和额外权限由 Codex 沙盒及审批控制。
+   模型会收到当前任务使用的文件内容或命令输出。
+
+换 Key
+   用记事本直接修改 .env 中要更换的字段。
+   保存后退出独立 Codex 及它的启动器，再双击 Start-Codex-MultiModel.cmd。
+
+本机数据
+   Key 保存在解压目录的 .env。独立窗口的配置和聊天记录保存在 .picker-profile。
+   日常从同一目录启动可继续使用已有的聊天。如需把原始包给别人，发送原始 ZIP。
+   模型 ID 和高级配置见同目录的“多模型Codex使用说明.md”。
