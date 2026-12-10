@@ -165,3 +165,50 @@ test('配置 workspace-relay-config.json 模式 1 时直接使用自建转发而
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace-relay.json'), 'utf8')),
     { origin, relayMode: 1 });
 });
+
+test('默认工作台服务遍历 grant.accounts 全量账号，新增账号 weixin2 也能直接打开工作台与我的文件', { timeout: 7000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-multi-workspace-'));
+  const stop = new AbortController();
+  t.after(async () => {
+    stop.abort();
+    await rm(directory, { force: true, recursive: true });
+  });
+  const channelConfig = join(directory, 'channel.json');
+  const grant = { id: 'local', accounts: ['weixin', 'weixin2'], origins: [] };
+  await writeFile(channelConfig, JSON.stringify({ autoWorkspace: true, hosts: [grant] }));
+  const queues = {
+    weixin: [{ seq: 1, id: 'w1', text: '工作台', command: 'workbench' }],
+    weixin2: [{ seq: 1, id: 'w2', text: '工作台', command: 'workbench' }, { seq: 2, id: 'f2', text: '我的文件', command: 'files' }]
+  };
+  const channel = {
+    account: id => ({ epoch: 'epoch-' + id, conversation: 'chat-' + id }),
+    workspaceEvents: (id, after = 0) => (queues[id] ?? []).filter(item => item.seq > after),
+    invoke() {}
+  };
+  const sent = [];
+  let publisherConfig;
+  const service = runDefaultWorkspace({ channel, grant, directory, channelConfig, signal: stop.signal }, {
+    async openTunnel(_dir, _port, signal) {
+      return { origin: 'https://wxbr-multi.trycloudflare.com', closed: once(signal, 'abort'), close() {} };
+    },
+    async startPublisher(config, _secret, { signal, onReady }) {
+      publisherConfig = config;
+      onReady();
+      await once(signal, 'abort');
+    },
+    async checkPublic() {},
+    async call(_port, _secret, path, args) {
+      sent.push({ path, account_id: args.account_id });
+      return { data: { state: 'accepted' } };
+    }
+  });
+  for (let n = 0; n < 30 && sent.length < 3; n++) await delay(75);
+  stop.abort();
+  await service;
+  assert.deepEqual(publisherConfig.bindings.map(b => b.account), ['weixin', 'weixin2']);
+  assert.deepEqual(sent, [
+    { path: '/v1/workbench/open', account_id: 'weixin' },
+    { path: '/v1/workbench/open', account_id: 'weixin2' },
+    { path: '/v1/files/open', account_id: 'weixin2' }
+  ]);
+});

@@ -60,7 +60,7 @@ async function publicReady(origin, signal) {
 function authorizeOrigin(file, grant, origin, previous) {
   const config = read(file);
   const host = config?.hosts.find(host => host.id === grant.id);
-  if (config?.autoWorkspace !== true || !host || !host.accounts.includes(defaultAccount)) throw new Error('workspace_grant_missing');
+  if (config?.autoWorkspace !== true || !host || !host.accounts.length) throw new Error('workspace_grant_missing');
   const origins = new Set(host.origins);
   if (previous && previous !== origin) origins.delete(previous);
   origins.add(origin);
@@ -79,13 +79,26 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
   const relayFile = join(directory, 'workspace-relay.json');
   const previous = read(progressFile);
   let progress = previous ?? { cursor: 0, welcomed: false };
+  const progressOf = id => {
+    if (id === defaultAccount) return progress;
+    progress.accounts ??= {};
+    progress.accounts[id] ??= { cursor: 0, welcomed: false };
+    return progress.accounts[id];
+  };
   let retryMs = 10_000;
   save(runtimeFile, { state: 'waiting_for_message' });
   while (!signal.aborted) {
-    const account = channel.account(defaultAccount);
-    if (progress.epoch !== account?.epoch) progress = { epoch: account?.epoch, cursor: 0, welcomed: false };
-    const [first] = channel.workspaceEvents(defaultAccount);
-    if (!first) {
+    let starter;
+    for (const id of grant.accounts) {
+      const account = channel.account(id);
+      const acctProgress = progressOf(id);
+      if (acctProgress.epoch !== account?.epoch) {
+        Object.assign(acctProgress, { epoch: account?.epoch, cursor: 0, welcomed: false });
+      }
+      const [first] = channel.workspaceEvents(id);
+      if (first && account) { starter = { id, account, acctProgress, first }; break; }
+    }
+    if (!starter) {
       await delay(500, undefined, { signal }).catch(() => {});
       continue;
     }
@@ -94,11 +107,11 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
     let relay, publisher, failureState = 'relay_unavailable', failure;
     try {
       save(runtimeFile, { state: 'starting' });
-      if (!progress.welcomed) {
+      if (!starter.acctProgress.welcomed) {
         try {
           channel.invoke(grant, 'weixin_send_message', {
-            account_id: defaultAccount, conversation_id: account.conversation, reply_to: first.id,
-            request_id: 'workbench-relay-start-' + createHash('sha256').update(first.id).digest('hex').slice(0, 32),
+            account_id: starter.id, conversation_id: starter.account.conversation, reply_to: starter.first.id,
+            request_id: 'workbench-relay-start-' + createHash('sha256').update(starter.first.id).digest('hex').slice(0, 32),
             content: { type: 'text', text: workspaceRelayStarting(language) }
           });
         } catch (error) { report(error.message); }
@@ -119,6 +132,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
       authorizeOrigin(channelConfig, grant, origin, read(relayFile)?.origin);
       save(relayFile, { origin, relayMode: useOfficial ? 1 : 0 });
       const secret = randomBytes(32).toString('base64url');
+      const boundAccounts = [...grant.accounts];
       const config = {
         publicPort, apiPort,
         relayMode: useOfficial ? 1 : 0,
@@ -126,7 +140,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         ...(useOfficial && { officialRelayTunnel: customRelay.tunnel }),
         directory: join(directory, 'workspace'),
         instantPageRoot: dirname(fileURLToPath(import.meta.resolve('instant-page-mcp/package.json'))),
-        bindings: [{ account: defaultAccount, channelEnv: join(directory, 'channel.env') }]
+        bindings: boundAccounts.map(id => ({ account: id, channelEnv: join(directory, 'channel.env') }))
       };
       const ready = Promise.withResolvers();
       publisher = startPublisher(config, secret, { signal: lifetime, onReady: ready.resolve, conversationEnv })
@@ -137,39 +151,54 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
       retryMs = 10_000;
       save(runtimeFile, { state: 'ready', apiPort, secret });
       while (!lifetime.aborted) {
-        const events = channel.workspaceEvents(defaultAccount, progress.cursor);
-        for (const event of events) {
-          const files = handleWorkbenchCommands && event.command === 'files';
-          if (files || !progress.welcomed || (handleWorkbenchCommands && workbenchCommand.test(event.text.trim()))) {
-            const marker = createHash('sha256').update(event.id).digest('hex').slice(0, 12);
-            try {
-              const result = await call(apiPort, secret, files ? '/v1/files/open' : '/v1/workbench/open',
-                { account_id: defaultAccount, event: marker });
-              if (result.isError || !['accepted', 'queued', 'sending'].includes(result.data?.state)) {
-                throw new Error(result.data?.code ?? 'workbench_delivery_failed');
-              }
-              if (!files) progress.welcomed = true;
-            } catch (error) {
-              if (!lifetime.aborted) {
-                report(error.message);
-                if (event.command === 'workbench' || files) {
-                  try {
-                    channel.invoke(grant, 'weixin_send_message', {
-                      account_id: defaultAccount, conversation_id: account.conversation, reply_to: event.id,
-                      request_id: 'page-command-unavailable-' + marker,
-                      content: { type: 'text', text: localize(language,
-                        files ? '小桥暂时打不开「我的文件」。请稍后再发「我的文件」。' : '小桥暂时打不开工作台。请稍后再发「工作台」。',
-                        files ? 'My files is unavailable. Send “/files” to try again.' :
-                          'The workspace is unavailable. Send “/workbench” to try again.') }
-                    });
-                  } catch (noticeError) { report(noticeError.message); }
+        if (grant.accounts.some(id => !boundAccounts.includes(id))) {
+          stop.abort();
+          break;
+        }
+        let changed = false;
+        for (const accountId of boundAccounts) {
+          const account = channel.account(accountId);
+          if (!account) continue;
+          const acctProgress = progressOf(accountId);
+          if (acctProgress.epoch !== account.epoch) {
+            Object.assign(acctProgress, { epoch: account.epoch, cursor: 0, welcomed: false });
+            changed = true;
+          }
+          const events = channel.workspaceEvents(accountId, acctProgress.cursor);
+          for (const event of events) {
+            const files = handleWorkbenchCommands && event.command === 'files';
+            if (files || !acctProgress.welcomed || (handleWorkbenchCommands && workbenchCommand.test(event.text.trim()))) {
+              const marker = createHash('sha256').update(event.id).digest('hex').slice(0, 12);
+              try {
+                const result = await call(apiPort, secret, files ? '/v1/files/open' : '/v1/workbench/open',
+                  { account_id: accountId, event: marker });
+                if (result.isError || !['accepted', 'queued', 'sending'].includes(result.data?.state)) {
+                  throw new Error(result.data?.code ?? 'workbench_delivery_failed');
+                }
+                if (!files) acctProgress.welcomed = true;
+              } catch (error) {
+                if (!lifetime.aborted) {
+                  report(error.message);
+                  if (event.command === 'workbench' || files) {
+                    try {
+                      channel.invoke(grant, 'weixin_send_message', {
+                        account_id: accountId, conversation_id: account.conversation, reply_to: event.id,
+                        request_id: 'page-command-unavailable-' + marker,
+                        content: { type: 'text', text: localize(language,
+                          files ? '小桥暂时打不开「我的文件」。请稍后再发「我的文件」。' : '小桥暂时打不开工作台。请稍后再发「工作台」。',
+                          files ? 'My files is unavailable. Send “/files” to try again.' :
+                            'The workspace is unavailable. Send “/workbench” to try again.') }
+                      });
+                    } catch (noticeError) { report(noticeError.message); }
+                  }
                 }
               }
             }
+            acctProgress.cursor = event.seq;
+            changed = true;
           }
-          progress.cursor = event.seq;
         }
-        if (events.length) save(progressFile, progress);
+        if (changed) save(progressFile, progress);
         await delay(500, undefined, { signal: lifetime }).catch(() => {});
       }
     } catch (error) {
