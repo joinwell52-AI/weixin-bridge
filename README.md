@@ -18,7 +18,7 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.2.4 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.4/weixin-bridge-mcp-0.2.4.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.4)。
+- **离线安装包** — [下载 0.2.5 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.5/weixin-bridge-mcp-0.2.5.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.5)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -32,7 +32,7 @@
 
 微信桥（**WXBR**）是通用 MCP。扫码绑定、消息收发、按聊天分线路路由、附件和投递回执均由微信桥提供，npm 包名为 `weixin-bridge-mcp`。
 
-**核心原则：按聊天绑定微信，一个聊天一条线路，线路之间随时可切换。** 扫码成功后，每个聊天窗口通过 `weixin_read_events` 传入各自的 `window_title`（可选 `window_id`）即可注册为一条独立线路并启动静默等待，同一 IDE 开多个聊天窗口互不冲突。在微信里发「线路」可查看全部在线聊天（标出当前线路），回复「选 1」或「切到 窗口名」即可切换，普通消息只会发给当前激活的聊天，互不串话。需要独立后台进程自动续聊时，也可配置独立 CLI 会话或[窗口线路配置](docs/tools.md#已登记的窗口线路)。
+**核心原则：按聊天绑定微信，一个聊天一条线路，线路之间随时可切换，双向可停掉。** 扫码成功后，对于没有独立队列能力的 IDE 聊天窗口（如 Antigravity IDE / Cursor），可通过内置零额度等待命令 `weixin-bridge-service wait --title "<真实聊天名>" --host "<宿主名>"` 在本地后台静默等待（空等期间严格 0 模型额度消耗），多个聊天同时在线互不冲突；窗口主动断开时线路即刻下线。在微信里发「线路」查看全部在线聊天（标出当前线路），发「选 1 / 切到 窗口名」切换，发「停掉 1 / 断开 窗口名」远程断开对应线路并自动退出其后台等待进程。需要独立后台队列自动续聊时，Codex / Cursor CLI 可继续使用 `weixin-bridge-conversation` 或[窗口线路配置](docs/tools.md#已登记的窗口线路)。
 
 同一个 ClawBot 也可同时接入已授权的 Codex 与 CodeFlowMu 对话。发「线路」查看线路，再回复「选 1 / 我选 1」切换。进入 CodeFlowMu 后，发「任务列表」查看已授权任务。切换前已发出的消息仍按原线路标注并回复到这个 ClawBot。
 
@@ -40,7 +40,7 @@
 
 | 功能 | 使用方式 |
 | --- | --- |
-| 按聊天分线路与切换 | 每个绑定微信的聊天窗口对应一条独立线路，同一宿主多开聊天互不撞锁；微信发「线路」查看、「选 1 / 切到 名称」切换，或直接在手机工作台点击切换，消息只投递给当前激活聊天。 |
+| 按聊天分线路与双向管理 | 每个绑定微信的聊天窗口对应一条独立线路，内置 `weixin-bridge-service wait` 实现 **0 模型额度消耗**静默等待；微信发「线路」查看、「选 1 / 切到 名称」切换、「停掉 1 / 断开 名称」远程停掉，电脑端断开也即刻下线，消息只投递给当前激活聊天。 |
 | 聊天、查进度和续办 | 在微信中续聊已绑定的 AI 聊天或 CodeFlowMu 任务窗口。每个窗口保存自己的对话，回复默认带宿主与对话署名。 |
 | 发起任务 | 在微信说「帮我发起一个交车任务」。需要填写资料时，收到一张本次专用的即页，手机点开即可填写。CodeFlowMu 正式创建后，微信收到任务号。 |
 | 补材料和办审批 | 查看明细或办理确认时，打开原会话中的即页链接。CodeFlowMu 校验权限和版本，正式办理结果回到原会话。 |
@@ -76,7 +76,7 @@
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.4) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.5) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -84,7 +84,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.4'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.5'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
@@ -115,7 +115,7 @@ Set-Location (Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App')
 
 默认使用简体中文。通过本机管理员 MCP 调用 `weixin_admin_set_language`，传 `{"language":"en"}` 切换英文，传 `{"language":"zh-CN"}` 切回中文。用 `weixin_admin_get_settings` 查询当前保存的语言。按回执中的 `restart_required` 重启正在使用的组件，已有账号无需重新扫码。
 
-该设置覆盖扫码页、微信桥默认提示、通用及兼容 MCP 的工具说明和新生成表单的默认界面。宿主回复、自定义欢迎词和表单业务字段原样保留。微信中可用「线路」「对话列表」「选 2」「我选 2」「切到 对话名」，或 `/sessions`、`select 2`、`switch chat name` 查看和切换聊天线路；也可用「叫我小林」或 `Call me Alex` 设置称呼。[管理员配置](docs/tools.md#本机管理员配置)
+该设置覆盖扫码页、微信桥默认提示、通用及兼容 MCP 的工具说明和新生成表单的默认界面。宿主回复、自定义欢迎词和表单业务字段原样保留。微信中可用「线路」「对话列表」「选 2」「切到 对话名」「停掉 2」「断开 对话名」，或 `/sessions`、`select 2`、`switch chat name`、`stop 2` 查看、切换和停掉聊天线路；也可用「叫我小林」或 `Call me Alex` 设置称呼。[管理员配置](docs/tools.md#本机管理员配置)
 
 ## 通用宿主接入
 

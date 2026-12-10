@@ -17,7 +17,8 @@ import { createILinkTransport, SessionExpired } from './ilink.mjs';
 import { openQrPage } from './qr-page.mjs';
 import { createBindingBot, bindingFailure } from './binding.mjs';
 import { defaultLanguage, localize, readLanguage } from './language.mjs';
-import { configureDefaultProfile, defaultAccount, showSetupQr, writeSetupState } from './setup.mjs';
+import { configureDefaultProfile, defaultAccount, readDefaultProfile, showSetupQr, writeSetupState } from './setup.mjs';
+import { maxEventWaitMs } from './tools.mjs';
 import { namePrompt, remarkTip } from './chat-commands.mjs';
 
 let language = defaultLanguage;
@@ -114,6 +115,78 @@ async function runAccount(channel, id, storage, grants, signal, onExpired) {
     }
   }
 }
+function parseWaitArgs(argv) {
+  let title, host = process.env.WX_BRIDGE_HOST_NAME?.trim() || '', accountId = defaultAccount, windowId, waitMs = maxEventWaitMs;
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    const next = argv[i + 1];
+    if (flag === '--title' && next !== undefined) { title = next.trim(); i++; }
+    else if (flag === '--host' && next !== undefined) { host = next.trim(); i++; }
+    else if (flag === '--account' && next !== undefined) { accountId = next.trim(); i++; }
+    else if (flag === '--window-id' && next !== undefined) { windowId = next.trim(); i++; }
+    else if (flag === '--wait-ms' && next !== undefined) { waitMs = Number(next); i++; }
+    else throw new RequestError('invalid_command');
+  }
+  if (!title || title.length > 140 || /[<>\x00-\x1f\x7f]/u.test(title) || !validAlias(accountId) ||
+      !Number.isInteger(waitMs) || waitMs < 1 || waitMs > maxEventWaitMs ||
+      (windowId !== undefined && !/^[a-zA-Z0-9_.-]{1,128}$/.test(windowId))) {
+    throw new RequestError('invalid_arguments');
+  }
+  const fullTitle = host && !title.startsWith(host + ' · ') ? host + ' · ' + title : title;
+  if (fullTitle.length > 140 || /[<>\x00-\x1f\x7f]/u.test(fullTitle)) throw new RequestError('invalid_arguments');
+  return { accountId, windowTitle: fullTitle, windowId, waitMs };
+}
+
+async function runWaitCommand(argv) {
+  const { accountId, windowTitle, windowId, waitMs } = parseWaitArgs(argv);
+  const stop = new AbortController();
+  const halt = () => stop.abort();
+  process.once('SIGINT', halt);
+  process.once('SIGTERM', halt);
+  try {
+    while (!stop.signal.aborted) {
+      let port = process.env.WX_MCP_PORT;
+      let secret = process.env.WX_MCP_TOKEN;
+      if (!port || !secret) {
+        const defaults = readDefaultProfile();
+        port = defaults?.WX_MCP_PORT;
+        secret = defaults?.WX_MCP_TOKEN;
+      }
+      if (!port || !secret) {
+        await delay(2000, undefined, { signal: stop.signal }).catch(() => {});
+        continue;
+      }
+      const call = createChannelClient({ port, secret });
+      try {
+        const result = await call('weixin_read_events', {
+          account_id: accountId,
+          wait_ms: waitMs,
+          window_title: windowTitle,
+          ...(windowId && { window_id: windowId })
+        }, stop.signal);
+        if (Array.isArray(result?.events) && result.events.length > 0) {
+          process.stdout.write(JSON.stringify(result) + '\n');
+          return;
+        }
+      } catch (error) {
+        if (stop.signal.aborted) return;
+        const code = error instanceof RequestError ? error.message : '';
+        if (code === 'route_disconnected') {
+          process.stdout.write(JSON.stringify({ disconnected: true, window_title: windowTitle }) + '\n');
+          return;
+        }
+        if (['wechat_authorization_expired', 'not_bound', 'not_found', 'invalid_arguments', 'scope_denied'].includes(code)) {
+          throw error;
+        }
+        await delay(2000, undefined, { signal: stop.signal }).catch(() => {});
+      }
+    }
+  } finally {
+    process.off('SIGINT', halt);
+    process.off('SIGTERM', halt);
+  }
+}
+
 async function main() {
   language = readLanguage();
   const [command = process.env.WX_MCP_CONFIG ? 'serve' : 'setup', account] = process.argv.slice(2);
@@ -124,7 +197,11 @@ async function main() {
   const connect = mode === 'connect';
   const repair = connect && process.argv.includes('--repair');
   if (mode === '--help') {
-    console.log('weixin-bridge-service [setup [--repair] [--no-open] | serve | check | status | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
+    console.log('weixin-bridge-service [setup [--repair] [--no-open] | serve | check | status | wait --title <title> [--host <host>] [--account <id>] [--window-id <id>] | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
+    return;
+  }
+  if (mode === 'wait') {
+    await runWaitCommand(process.argv.slice(3));
     return;
   }
   if (setup) {

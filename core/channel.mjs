@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { exportMedia, fetchMedia, snapshotMedia, validFileName } from './media.mjs';
-import { chatCommand, namePrompt, preferredNameCommand, remarkTip, selectSessionCommand } from './chat-commands.mjs';
+import { chatCommand, disconnectSessionCommand, namePrompt, preferredNameCommand, remarkTip, selectSessionCommand } from './chat-commands.mjs';
 import { defaultLanguage, localize } from './language.mjs';
 
 export class RequestError extends Error {
@@ -81,6 +81,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
   const status = new Map();
   const changes = new EventEmitter().setMaxListeners(0);
   const waiting = new Set();
+  const disconnectedRoutes = new Map();
   const account = id => get('SELECT * FROM accounts WHERE id=?', id);
   const t = (zh, en) => localize(language, zh, en);
   const preferredName = epoch => get('SELECT preferred_name FROM chat_preferences WHERE epoch=?', epoch)?.preferred_name;
@@ -230,7 +231,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           ? [t('当前聊天线路', 'Chat routes'),
             ...routes.map((route, index) => (index + 1) + '. ' + route.label +
               (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
-            t('回复「选 1」可切换到对应聊天。', 'Reply “select 1” to switch chats.')].join('\n')
+            t('回复「选 1」切换，「停掉 1」断开。', 'Reply “select 1” to switch or “stop 1” to disconnect.')].join('\n')
           : t('当前没有正在等待微信消息的窗口。请在想接续聊天的窗口启动微信等待。',
             'No window is waiting for WeChat. Start waiting in the chat you want to use.');
         break;
@@ -263,9 +264,46 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         }
         break;
       }
+      case 'disconnect_session': {
+        const choice = disconnectSessionCommand(text);
+        const { routes, active: current } = resolveActiveRoute(row.epoch);
+        if (!routes.length) {
+          answer = t('当前没有在线聊天线路可停掉。', 'No active chat routes to disconnect.');
+          break;
+        }
+        let target;
+        if (choice?.index) {
+          target = routes[choice.index - 1];
+        } else if (choice?.query) {
+          const needle = choice.query.toLowerCase();
+          target = routes.find(r => r.label.toLowerCase() === needle || r.route_key.toLowerCase() === needle)
+            ?? routes.find(r => r.label.toLowerCase().includes(needle) || r.route_key.toLowerCase().includes(needle));
+        }
+        if (target) {
+          run('DELETE FROM chat_routes WHERE epoch=? AND route_key=?', row.epoch, target.route_key);
+          run('DELETE FROM waiting_windows WHERE epoch=? AND route_key=?', row.epoch, target.route_key);
+          run('DELETE FROM active_windows WHERE epoch=? AND route_key=?', row.epoch, target.route_key);
+          const disconnectEvent = 'disconnect:' + row.epoch + ':' + target.route_key;
+          disconnectedRoutes.set(disconnectEvent, Date.now() + 30_000);
+          changes.emit(disconnectEvent);
+          const remaining = resolveActiveRoute(row.epoch);
+          answer = remaining.routes.length
+            ? [t('已停掉线路「' + target.label + '」。当前在线线路：', 'Disconnected “' + target.label + '”. Active routes:'),
+              ...remaining.routes.map((route, index) => (index + 1) + '. ' + route.label +
+                (remaining.active?.route_key === route.route_key ? t('（当前）', ' (current)') : ''))].join('\n')
+            : t('已停掉线路「' + target.label + '」。当前没有其他在线聊天线路。',
+              'Disconnected “' + target.label + '”. No other active chat routes remain.');
+        } else {
+          answer = [t('没有找到要停掉的线路。当前在线线路：', 'No matching chat route to disconnect. Active routes:'),
+            ...routes.map((route, index) => (index + 1) + '. ' + route.label +
+              (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
+            t('回复「停掉 1」可断开对应聊天。', 'Reply “stop 1” to disconnect a chat.')].join('\n');
+        }
+        break;
+      }
       case 'help':
-        answer = t('微信桥使用说明\n「线路」查看聊天线路，「选 1」切换聊天。\n「工作台」或「我的文件」打开对应入口。\n「欢迎语」重看欢迎语。\n发「叫我小林」可以设置或更改称呼。',
-          'Weixin Bridge guide\n“/sessions” lists chat routes; “select 1” switches chats.\n“/workbench” and “/files” open your pages.\n“/welcome” shows the greeting.\nReply “Call me Alex” to set or change your name.');
+        answer = t('微信桥使用说明\n「线路」查看聊天线路，「选 1」切换，「停掉 1」断开。\n「工作台」或「我的文件」打开对应入口。\n「欢迎语」重看欢迎语。\n发「叫我小林」可以设置或更改称呼。',
+          'Weixin Bridge guide\n“/sessions” lists chat routes; “select 1” switches; “stop 1” disconnects.\n“/workbench” and “/files” open your pages.\n“/welcome” shows the greeting.\nReply “Call me Alex” to set or change your name.');
         break;
       default:
         if (workspaceEnabled) return;
@@ -366,17 +404,33 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       const { account_id: id, wait_ms } = args;
       const initial = authorized(host, id);
       const { key: routeKey, label: routeLabel } = routeOf(args);
+      const disconnectEvent = routeKey ? 'disconnect:' + initial.epoch + ':' + routeKey : '';
+      if (disconnectEvent) {
+        const until = disconnectedRoutes.get(disconnectEvent);
+        if (until && until > Date.now()) {
+          disconnectedRoutes.delete(disconnectEvent);
+          fail('route_disconnected');
+        }
+        if (until) disconnectedRoutes.delete(disconnectEvent);
+      }
       const key = JSON.stringify([host.id, id, routeKey]);
       if (waiting.has(key)) fail('event_wait_in_progress');
       waiting.add(key);
       const now = Date.now();
       if (routeKey) registerRoute(host.id, initial.epoch, routeKey, routeLabel, now + wait_ms + routeGraceMs, now);
       const timeout = AbortSignal.timeout(wait_ms);
-      const lifetime = AbortSignal.any([timeout, signal]);
+      const routeStop = new AbortController();
+      const onDisconnect = () => routeStop.abort();
+      if (disconnectEvent) changes.once(disconnectEvent, onDisconnect);
+      const lifetime = AbortSignal.any([timeout, signal, routeStop.signal]);
       let visible = false;
       const expiresAt = now + wait_ms;
       try {
         while (true) {
+          if (routeStop.signal.aborted) {
+            disconnectedRoutes.delete(disconnectEvent);
+            fail('route_disconnected');
+          }
           signal.throwIfAborted();
           const row = authorized(host, id);
           if (row.epoch !== initial.epoch) fail('binding_changed');
@@ -388,15 +442,29 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
             visible = true;
           }
           try { await once(changes, 'account:' + id, { signal: lifetime }); }
-          catch (error) { if (!lifetime.aborted) throw error; }
+          catch (error) {
+            if (routeStop.signal.aborted) {
+              disconnectedRoutes.delete(disconnectEvent);
+              fail('route_disconnected');
+            }
+            if (!lifetime.aborted) throw error;
+          }
         }
       } finally {
+        if (disconnectEvent) changes.off(disconnectEvent, onDisconnect);
         waiting.delete(key);
         if (visible) run('DELETE FROM waiting_windows WHERE host=? AND epoch=? AND route_key=?', host.id, initial.epoch, routeKey);
-        if (routeKey && !signal.aborted) {
-          const end = Date.now();
-          run('UPDATE chat_routes SET last_seen_at=?, expires_at=max(expires_at, ?) WHERE host=? AND epoch=? AND route_key=?',
-            end, end + routeGraceMs, host.id, initial.epoch, routeKey);
+        if (routeKey) {
+          if (signal.aborted || routeStop.signal.aborted) {
+            run('DELETE FROM chat_routes WHERE host=? AND epoch=? AND route_key=?', host.id, initial.epoch, routeKey);
+            const stillAlive = get('SELECT 1 FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>?',
+              initial.epoch, routeKey, Date.now());
+            if (!stillAlive) run('DELETE FROM active_windows WHERE epoch=? AND route_key=?', initial.epoch, routeKey);
+          } else {
+            const end = Date.now();
+            run('UPDATE chat_routes SET last_seen_at=?, expires_at=max(expires_at, ?) WHERE host=? AND epoch=? AND route_key=?',
+              end, end + routeGraceMs, host.id, initial.epoch, routeKey);
+          }
         }
       }
     },

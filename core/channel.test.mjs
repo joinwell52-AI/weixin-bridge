@@ -899,4 +899,96 @@ test('同一宿主多聊天窗口按聊天分线路，互不撞锁，微信侧�
   channel.commitBatch('training', 'c-4', 'c-5', [{ ...message('5'), text: '切到 微信桥联调' }]);
   await drain();
   assert.match(sent.at(-1), /已切换到「Antigravity IDE · 微信桥联调」/u);
+  // When a chat actively disconnects (abort/kill), its route must be removed immediately.
+  const disconnectB = new AbortController();
+  const waitB2 = call('weixin_read_events', chatB, disconnectB.signal);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  disconnectB.abort();
+  await assert.rejects(waitB2, /event_wait_cancelled/u);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  channel.commitBatch('training', 'c-5', 'c-6', [{ ...message('6'), text: '线路' }]);
+  await drain();
+  assert.match(sent.at(-1), /Antigravity IDE · 微信桥联调（当前）/u);
+  assert.doesNotMatch(sent.at(-1), /前端修复/u);
+});
+
+test('weixin-bridge-service wait 零额度静默等待并按真实标题注册线路，收到消息输出 JSON 退出', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-cli-wait-'));
+  const file = join(directory, 'channel.sqlite');
+  const channel = openChannel(file, { currentChat: true });
+  channel.bind('training', 'bot-a', 'person-a');
+  const shutdown = new AbortController();
+  const waitStarted = Promise.withResolvers();
+  const server = createChannelServer({
+    invoke: (...args) => channel.invoke(...args),
+    waitForEvents(host, args, signal) {
+      const pending = channel.waitForEvents(host, args, signal);
+      waitStarted.resolve();
+      return pending;
+    }
+  }, grants, shutdown.signal);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    shutdown.abort();
+    await new Promise(done => server.close(done));
+    channel.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const child = spawn(process.execPath, [
+    join(root, 'core/service.mjs'), 'wait',
+    '--title', '零额度联调窗口',
+    '--host', 'Antigravity IDE',
+    '--account', 'training',
+    '--wait-ms', '3000'
+  ], {
+    env: { ...process.env, WX_MCP_PORT: String(server.address().port), WX_MCP_TOKEN: training.secret },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); });
+  child.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); });
+  await waitStarted.promise;
+  // Verify the CLI waiter registered the route under its real title.
+  const sent = [];
+  channel.commitBatch('training', '', 'w-1', [{ ...message('1'), text: '线路' }]);
+  await channel.drain('training', { send: async item => { sent.push(item.body); return 'accepted'; } }, grants);
+  assert.match(sent.at(-1), /Antigravity IDE · 零额度联调窗口（当前）/u);
+  // Deliver a normal message and verify the CLI waiter prints JSON and exits 0.
+  channel.commitBatch('training', 'w-1', 'w-2', [{ ...message('2'), text: '零额度唤醒测试' }]);
+  const [code] = await once(child, 'exit');
+  assert.equal(code, 0, stderr);
+  const parsed = JSON.parse(stdout.trim());
+  assert.equal(parsed.events.length, 1);
+  assert.equal(parsed.events[0].content.text, '零额度唤醒测试');
+  // Start a second waiter and verify WeChat command "停掉 1" remotely stops it and removes the route.
+  const waitStarted2 = Promise.withResolvers();
+  const prevWait = server.listeners('request');
+  void prevWait;
+  const child2 = spawn(process.execPath, [
+    join(root, 'core/service.mjs'), 'wait',
+    '--title', '远程可停窗口',
+    '--host', 'Antigravity IDE',
+    '--account', 'training',
+    '--wait-ms', '5000'
+  ], {
+    env: { ...process.env, WX_MCP_PORT: String(server.address().port), WX_MCP_TOKEN: training.secret },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let stdout2 = '';
+  let stderr2 = '';
+  child2.stdout.on('data', chunk => { stdout2 += chunk.toString('utf8'); });
+  child2.stderr.on('data', chunk => { stderr2 += chunk.toString('utf8'); });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  void waitStarted2;
+  channel.commitBatch('training', 'w-2', 'w-3', [{ ...message('3'), text: '停掉 远程可停窗口' }]);
+  await channel.drain('training', { send: async item => { sent.push(item.body); return 'accepted'; } }, grants);
+  assert.match(sent.at(-1), /已停掉线路「Antigravity IDE · 远程可停窗口」/u);
+  const [code2] = await once(child2, 'exit');
+  assert.equal(code2, 0, stderr2);
+  assert.deepEqual(JSON.parse(stdout2.trim()), { disconnected: true, window_title: 'Antigravity IDE · 远程可停窗口' });
+  channel.commitBatch('training', 'w-3', 'w-4', [{ ...message('4'), text: '线路' }]);
+  await channel.drain('training', { send: async item => { sent.push(item.body); return 'accepted'; } }, grants);
+  assert.doesNotMatch(sent.at(-1), /远程可停窗口/u);
 });

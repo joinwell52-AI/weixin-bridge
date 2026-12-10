@@ -25,6 +25,19 @@ export function selectSessionCommand(text) {
   if (query && query.length <= 80 && !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(query)) return { query };
 }
 
+export function disconnectSessionCommand(text) {
+  if (typeof text !== 'string') return;
+  const trimmed = text.trim().replace(/[！!。？?]+$/u, '').trim();
+  const num = /^(?:(?:停掉|停止|断开|关闭|移除|删除)(?:线路)?\s*([1-9]\d*)|(?:\/?stop|\/?disconnect|\/?close)\s+([1-9]\d*))$/iu.exec(trimmed);
+  if (num) {
+    const index = Number(num[1] ?? num[2]);
+    if (Number.isSafeInteger(index) && index >= 1 && index <= 100) return { index };
+  }
+  const named = /^(?:(?:停掉|停止|断开|关闭|移除|删除)(?:线路)?\s+(.+)|(?:\/?stop|\/?disconnect|\/?close)\s+(.+))$/iu.exec(trimmed);
+  const query = (named?.[1] ?? named?.[2])?.trim();
+  if (query && query.length <= 80 && !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(query)) return { query };
+}
+
 export function chatCommand(text) {
   if (typeof text !== 'string') return;
   text = text.trim();
@@ -34,6 +47,7 @@ export function chatCommand(text) {
   if (helpCommand.test(text)) return 'help';
   if (sessionsCommand.test(text)) return 'sessions';
   if (selectSessionCommand(text)) return 'select_session';
+  if (disconnectSessionCommand(text)) return 'disconnect_session';
   if (preferredNameCommand(text)) return 'preferred_name';
 }
 

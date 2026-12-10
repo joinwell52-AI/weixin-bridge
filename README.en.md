@@ -18,7 +18,7 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.2.4](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.4/weixin-bridge-mcp-0.2.4.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.4).
+- **Offline package** — [Download 0.2.5](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.5/weixin-bridge-mcp-0.2.5.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.5).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -32,7 +32,7 @@
 
 Weixin Bridge (WXBR) is a general-purpose MCP for local QR pairing, per-chat route switching, messages, attachments, and delivery receipts. Install the `weixin-bridge-mcp` package from npm.
 
-**Core principle: one chat, one switchable WeChat route.** After pairing, each chat window calls `weixin_read_events` with its own `window_title` (and optional `window_id`) to register as an independent route without colliding on wait locks. Send `/sessions` in WeChat to list all active chats with the current route marked, and reply `select 1` or `switch <name>` (or tap a chat in the workspace) to switch — incoming messages are delivered only to the active chat. Standalone CLI sessions and [registered window routes](docs/tools.md#已登记的窗口线路) remain available for background auto-reply setups.
+**Core principle: one chat, one switchable WeChat route — with bidirectional disconnect and zero-quota waiting.** After pairing, IDE chat windows without a standalone queue (such as Antigravity IDE or Cursor) can run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` in the background (0 model tokens consumed while idle); actively disconnecting removes the route immediately. Send `/sessions` in WeChat to list active chats, `select 1` or `switch <name>` to switch, and `stop 1` or `disconnect <name>` to remotely disconnect a route and stop its local waiter. Standalone CLI sessions (Codex / Cursor CLI) and [registered window routes](docs/tools.md#已登记的窗口线路) remain available for background auto-reply queues.
 
 One ClawBot can also connect to authorized Codex and CodeFlowMu chats. Send `/sessions`, then reply `select 1` (or `I choose 1`). In CodeFlowMu, send `任务列表` to see your authorized tasks. Replies to messages sent before a switch keep their original route label and return to the same ClawBot.
 
@@ -57,7 +57,7 @@ The `weixin-bridge-service setup` command also creates a default local profile, 
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.4), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.5), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -65,7 +65,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.4'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.5'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
