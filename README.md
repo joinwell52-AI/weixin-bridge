@@ -28,6 +28,8 @@
 
 [单独下载 Windows ZIP](https://github.com/joinwell52-AI/weixin-bridge/releases/download/codex-launcher-v0.1.0/Codex-MultiModel-Windows-x64.zip) · [使用说明与源码](tools/codex-multimodel-launcher/README.md)
 
+[Codex多模型启动器（CodexMM Launcher）· 独立开源仓库与新版 Windows 安装包](https://github.com/joinwell52-AI/CodexMM)
+
 ## 选择接入方式
 
 | 接入方式 | 可以做什么 | 配置入口 |
