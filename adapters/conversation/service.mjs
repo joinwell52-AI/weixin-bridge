@@ -60,7 +60,7 @@ export function loadConversationConfig({ allowUnassigned = false } = {}) {
       ? target : { ...target, args: target.args ?? [] }) };
 }
 
-function formsActions(automaticWorkspace) {
+export function formsActions(automaticWorkspace) {
   const envFile = process.env.WX_CONVERSATION_FORMS_ENV;
   let connection;
   try {
@@ -184,8 +184,22 @@ export async function runConversationService({ config, signal, onReady, statusOn
 async function main() {
   if (process.argv.includes('--help')) {
     language = readLanguage();
-    console.log('weixin-bridge-conversation [--status]\n' + t('设置 WX_CONVERSATION_CONFIG、WX_MCP_PORT 和 WX_MCP_TOKEN 后运行。',
+    console.log('weixin-bridge-conversation [--status | --room <config.json>]\n' + t('设置 WX_CONVERSATION_CONFIG、WX_MCP_PORT 和 WX_MCP_TOKEN 后运行。',
       'Set WX_CONVERSATION_CONFIG, WX_MCP_PORT and WX_MCP_TOKEN before starting.'));
+    return;
+  }
+  if (process.argv[2] === '--room') {
+    if (!process.argv[3]) throw new Error('invalid_room_config');
+    const { runRoomService } = await import('./room-service.mjs');
+    const stop = new AbortController();
+    const abort = () => stop.abort();
+    process.once('SIGINT', abort);
+    process.once('SIGTERM', abort);
+    try { await runRoomService(process.argv[3], stop.signal); }
+    finally {
+      process.off('SIGINT', abort);
+      process.off('SIGTERM', abort);
+    }
     return;
   }
   await runConversationService({ statusOnly: process.argv.includes('--status') });

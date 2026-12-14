@@ -42,7 +42,7 @@ function mobileReply(output) {
   return { text, links: [...links.values()] };
 }
 
-export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget,
+export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget, desktopTitle,
   assistantName, welcomeMessage, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
   language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine }) {
   const t = (chinese, english) => localize(language, chinese, english);
@@ -62,7 +62,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
   const scope = conversationScope(account, conversation);
   const get = (category, id) => store.get(scope, category, id);
   const put = (category, id, value) => store.put(scope, category, id, value);
-  const current = () => get('context', 'active')?.name ?? initialTarget;
+  const current = () => desktopTitle ? initialTarget : get('context', 'active')?.name ?? initialTarget;
   function recordQuickAction(id, text, name) {
     if (welcomeCommand.test(text)) {
       const preferredName = get('context','preferred_name');
@@ -108,11 +108,12 @@ export function createConversationBridge({ store, channel, ask, account, convers
 
   function showHelp(id) {
     const lines = [t('微信桥使用说明', 'Weixin Bridge guide')];
-    if (openWorkbench) lines.push(t('「工作台」统一查看对话列表和我的文件。', '“/workbench” opens your conversations and My files in one place.'));
-    lines.push(t('「对话列表」查看登记的对话，接着回复「我选2」可切到第 2 条。',
-      '“/sessions” lists your registered conversations. Reply “I choose 2” to switch to the second.'));
-    if (openMyFiles) lines.push(t('「我的文件」打开个人文件夹，可上传和下载。', '“/files” opens your personal folder to upload and download files.'));
-    if (saveMyFile) lines.push(t('发附件后说「保存到我的文件」，微信桥会归档。', 'Send an attachment, then say “/save-file” to save it to My files.'));
+    if (openWorkbench) lines.push('', t('【常用入口】', 'Quick access'), t('「工作台」查看对话和文件', '/workbench · Chats and files'));
+    lines.push('', t('【切换对话】', 'Switch chats'), t('「对话列表」查看已登记的对话','/sessions · List chats'),
+      t('「我选2」切换到第 2 条','I choose 2 · Switch to chat 2'));
+    if (openMyFiles || saveMyFile) lines.push('',t('【文件】','Files'));
+    if (openMyFiles) lines.push(t('「我的文件」上传或下载文件', '/files · Upload or download'));
+    if (saveMyFile) lines.push(t('发附件后回复「保存到我的文件」', 'After sharing a file, send /save-file'));
     put('message', id, { state: 'reply', answer: lines.join('\n') });
   }
 
@@ -145,7 +146,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
       ? t('请先在该窗口启动微信等待。', 'Start waiting for WeChat in that window first.') : '';
     put('message', id, { state: 'reply', answer: t('已切到「' + selection + '」。', 'Switched to “' + selection + '”.') + hint });
   }
-  const signature = (name, model) => conversationLabel(byName.get(name) ?? { name }, { assistantName, showHost, language, model });
+  const signature = (name, model) => conversationLabel(desktopTitle ? {...targets[0],name:desktopTitle()} : byName.get(name) ?? { name }, { assistantName, showHost, language, model });
   const greetingText = assistantName ? t('你好，我是' + assistantName + '。', 'Hi, I’m ' + assistantName + '.')
     : t('你好，微信桥已连接。', 'Hi, Weixin Bridge is connected.');
   const arrival = assistantName ? t(assistantName + '收到，稍后回复。', assistantName + ' received your message and will reply shortly.') : waitNotice;
@@ -444,7 +445,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           return;
         }
         put('message', id, { state: 'queued', name, targetKey: targetKey(target), text,
-          ...(attachments.length && { attachments }), preferredName: get('context', 'preferred_name'), receivedAt: Date.now() });
+          ...(attachments.length && { attachments }), preferredName: event.preferred_name ?? get('context', 'preferred_name'), receivedAt: Date.now() });
       });
     },
     async tick() {
@@ -473,7 +474,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           job.completion.catch(() => {});
           continue;
         }
-        const target = byName.get(item.name);
+        const target = byName.get(item.name) ?? (desktopTitle && targets[0]);
         const recover = item.state === 'running';
         const canRecover = target?.kind === 'codex-queue' || target?.kind === 'current-window' ||
           (target?.kind === 'http-session-events' && item.hostReceipt);

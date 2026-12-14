@@ -14,6 +14,27 @@ const { conversationScope, conversationTargetKey, readConversationProfile } = aw
 const { askHost, resolveManagedCodexCommand } = await load('conversation/provider.mjs');
 const { askCurrentWindow, registerWindowTargets, runWindowTool } = await load('conversation/window-queue.mjs');
 
+test('CodexMM 与普通桌面共享微信桥，按会话分别定位，冲突时不投递',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {profileForThread}=await load('conversation/provider.mjs');
+  const user=await mkdtemp(join(tmpdir(),'wx-profiles-'));
+  t.after(()=>rm(user,{recursive:true,force:true}));
+  const local=join(user,'AppData','Local');
+  const root=join(local,'Programs','CodexMM Launcher','.picker-profile');
+  const homes=[join(user,'.codex'),join(root,'codex')];
+  for(const [i,dir] of homes.entries()){
+    await mkdir(dir,{recursive:true});
+    const db=new DatabaseSync(join(dir,'state_5.sqlite'));
+    db.exec("CREATE TABLE threads(id TEXT, archived INTEGER); INSERT INTO threads VALUES ('duplicate',0)");
+    db.prepare('INSERT INTO threads VALUES (?,0)').run(String(i));db.close();
+  }
+  for (const base of [local,join(root,'localappdata')]){
+    const env={USERPROFILE:user,LOCALAPPDATA:base};
+    for(const [i,dir] of homes.entries())assert.equal(profileForThread(String(i),env).CODEX_HOME,dir);
+    assert.throws(()=>profileForThread('duplicate',env),/ambiguous_codex_thread/);
+  }
+});
+
 test('Windows Codex 更新移除旧版程序后仍使用原会话的宿主配置', { skip: process.platform !== 'win32' }, async t => {
   const profile = await mkdtemp(join(tmpdir(), 'wx-codex-upgrade-'));
   t.after(() => rm(profile, { recursive: true, force: true }));
@@ -713,17 +734,28 @@ test('同一微信可在 Codex 和 CodeFlowMu 间切换，任务编号由宿主�
       endpoint: 'http://127.0.0.1:18766/api/connect/weixin/contact/' + 'a'.repeat(32) + '/chat',
       tokenEnv: 'WX_CONVERSATION_HTTP_TEST', hostManagesSessions: true }
   ];
-  const prompts = [], controls = [], sent = [];
+  const prompts = [], controls = [], sent = [], workspaces = [];
   const bridge = createConversationBridge({
     store, account: 'training', conversation: 'origin', targets, initialTarget: 'Codex',
+    async openHostWorkbench(route) {
+      workspaces.push(route.sessionId);
+      if (workspaces.length === 2) throw new Error('host_offline');
+      return '[打开 CodeFlowMu 工作台](https://gateway.test/board)';
+    },
+    async openWorkbench() {
+      workspaces.push('personal');
+      return {delivery_id:'personal-board',state:'accepted'};
+    },
     async ask(route, text) { prompts.push([route.sessionId, text]); return route.name + ' reply'; },
     async openHostLine(route, _id, text) { controls.push([route.sessionId, text]); return '宿主已处理'; },
     async channel(_tool, delivery) { sent.push(delivery); return { state: 'accepted' }; }
   });
   for (const [id, text] of [
     ['global', '线路'], ['to-cfm', '我选2'], ['cfm', 'CFM ping'],
+    ['cfm-board', '我的工作台'], ['cfm-board', '我的工作台'], ['cfm-offline', '工作台'],
     ['expire-global', '/sessions'], ['tasks', '任务列表'], ['task-choice', '我选2'],
     ['global-from-cfm', '/sessions'], ['to-codex', 'I choose 1'], ['codex', 'Codex ping'],
+    ['personal-board', '我的工作台'],
     ['named-to-cfm', '/switch CodeFlowMu'], ['named-to-codex', '/switch Codex'], ['codex-again', 'Codex again']
   ]) {
     bridge.receive({ event_id: id, account_id: 'training', conversation_id: 'origin',
@@ -732,6 +764,9 @@ test('同一微信可在 Codex 和 CodeFlowMu 间切换，任务编号由宿主�
   }
   assert.deepEqual(prompts, [['contact-a', 'CFM ping'], ['desktop', 'Codex ping'], ['desktop', 'Codex again']]);
   assert.deepEqual(controls, [['contact-a', '任务列表'], ['contact-a', '我选2']]);
+  assert.deepEqual(workspaces, ['contact-a','contact-a','personal']);
+  assert.equal(sent.find(row => row.reply_to === 'cfm-board')?.content.url, 'https://gateway.test/board');
+  assert.match(sent.find(row => row.reply_to === 'cfm-offline')?.content.text, /打不开 CodeFlowMu 工作台/u);
   assert.ok(sent.every(row => row.conversation_id === 'origin'));
   assert.match(sent.find(row => row.reply_to === 'global-from-cfm')?.content.text, /1\. Codex[\s\S]+2\. CodeFlowMu/u);
   assert.match(sent.findLast(row => row.reply_to === 'cfm')?.content.text, /CodeFlowMu reply/u);

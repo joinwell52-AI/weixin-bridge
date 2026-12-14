@@ -33,8 +33,12 @@ async function accountStatus(settings, accountId = defaultAccount) {
 }
 
 export function launchDefaultSetup(options = {}) {
-  starting ??= launch(options).finally(() => { starting = undefined; });
-  return starting;
+  const next = (starting?.catch(() => {}) ?? Promise.resolve()).then(() => launch(options));
+  const pending = next.finally(() => {
+    if (starting === pending) starting = undefined;
+  });
+  starting = pending;
+  return pending;
 }
 
 async function stopExistingSetup(dir, settings) {
@@ -49,7 +53,7 @@ async function stopExistingSetup(dir, settings) {
   }
 }
 
-async function launch({ accountId: requestedAccountId = defaultAccount, repair = false, reuse = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, mode } = {}) {
+async function launch({ accountId: requestedAccountId = defaultAccount, repair = false, reuse = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, queueThread, mode } = {}) {
   const { settings, accountId } = await configureDefaultProfile(process.env, { accountId: requestedAccountId });
   const dir = settings.WX_MCP_DATA_DIR;
   const lock = new DatabaseSync(join(dir, 'setup-launch.sqlite'));
@@ -92,7 +96,7 @@ async function launch({ accountId: requestedAccountId = defaultAccount, repair =
         ...(accountId !== defaultAccount ? ['--account', accountId] : []),
         ...(needsRepair ? ['--repair'] : []), ...(noOpen ? ['--no-open'] : [])], {
         env: { ...process.env, ...settings, ...(mode === 'current_chat' && { WX_CONVERSATION_CONFIG: '' }),
-          WX_BRIDGE_PAIRING_MODE: mode ?? '',
+          WX_BRIDGE_QUEUE_THREAD: queueThread ?? '', WX_BRIDGE_PAIRING_MODE: mode ?? '',
           WX_BRIDGE_HOST_NAME: pairingHost.length <= 80 && !pairingHost.includes('\0') ? pairingHost : '' },
         detached: true, windowsHide: true, stdio: ['ignore', log, log]
       });

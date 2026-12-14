@@ -93,13 +93,14 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
     body: JSON.stringify({ event: marker })
   });
-  const visit = (path, { method = 'GET', cookie, body, type, source = origin, filename, record, range, ifRange, csrf, connect, route } = {}) => new Promise((resolve, reject) => {
+  const visit = (path, { method = 'GET', cookie, body, type, source = origin, filename, record, range, ifRange, csrf, connect, route, roomAction } = {}) => new Promise((resolve, reject) => {
     const req = request({ hostname: '127.0.0.1', port: publisher.browser.address().port, path, method, headers: {
       host: new URL(origin).host, ...(cookie && { cookie }),
       ...(method === 'POST' && { ...(source !== null && { origin: source }), ...(type && { 'content-type': type }) }),
       ...(filename && { 'x-wxbr-file': encodeURIComponent(filename) }), ...(body && { 'content-length': Buffer.byteLength(body) }),
       ...(record && { 'x-wxbr-record': record }),
       ...(csrf && { 'x-wxbr-csrf': csrf }), ...(connect && { 'x-wxbr-connect': '1' }),
+      ...(roomAction && { 'x-wxbr-room-action': '1' }),
       ...(route && { 'x-wxbr-select-route': encodeURIComponent(route) }),
       ...(range && { range }), ...(ifRange && { 'if-range': ifRange })
     } }, async res => {
@@ -344,6 +345,8 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.equal((await workspace.json()).state, 'accepted');
   const workspacePage = await visit('/workbench');
   assert.equal(workspacePage.status, 200);
+  assert.doesNotMatch(workspacePage.body, /create-room-form|new-room-name|新建群聊线路|action: 'create'/u);
+  assert.match(workspacePage.body, /id="room-list"/u);
   assert.match(workspacePage.headers['content-security-policy'], /(?:^|; )img-src data:;/u);
   const brand = workspacePage.body.match(/<img class="brand" src="data:image\/jpeg;base64,([\w+/=]+)"[^>]+alt="微信桥 · Weixin Bridge">/u);
   assert.ok(brand);
@@ -369,6 +372,12 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.equal((await visit(workspacePath)).headers.location, '/workbench');
   const ownProfile = JSON.parse((await visit('/workbench/profile', { cookie: device })).body);
   assert.equal(ownProfile.preferredName, '用户-a');
+  const staleCreate = await visit('/workbench/profile', {
+    method: 'POST', cookie: device, csrf: ownProfile.csrf, roomAction: true, type: 'application/json',
+    body: JSON.stringify({ action: 'create', name: 'old mobile page' })
+  });
+  assert.equal(staleCreate.status, 403);
+  assert.equal(JSON.parse(staleCreate.body).code, 'host_chat_required');
   const ownFiles = await visit('/workbench/files', { cookie: device });
   assert.match((await visit(ownFiles.headers.location, { cookie: codeCookie(ownFiles) })).body, /资料.txt/u);
 });

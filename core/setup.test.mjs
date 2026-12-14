@@ -83,12 +83,19 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   });
   const connect = (await a.listTools()).tools.find(value => value.name === 'weixin_connect');
   assert.deepEqual(connect.inputSchema.properties.mode.enum, ['current_chat', 'cli_session']);
+  assert.deepEqual(connect.inputSchema.properties.route_type.enum, ['personal', 'group']);
   assert.equal((await tool(a, 'weixin_channel_status')).accounts[0].state, 'unbound');
-  const missingCli = await a.callTool({ name: 'weixin_connect', arguments: { mode: 'cli_session' } });
+  const choice = await tool(a, 'weixin_connect');
+  assert.equal(choice.state, 'choose_route_type');
+  assert.deepEqual(choice.choices.map(item => item.route_type), ['personal', 'group']);
+  const missingGroup = await a.callTool({ name: 'weixin_connect', arguments: { route_type: 'group', window_id: 'group-chat' } });
+  assert.equal(missingGroup.structuredContent.code, 'route_details_required');
+  const cliRoute = { route_type: 'personal', window_id: 'cli-chat', mode: 'cli_session' };
+  const missingCli = await a.callTool({ name: 'weixin_connect', arguments: cliRoute });
   assert.equal(missingCli.isError, true);
   assert.equal(missingCli.structuredContent.code, 'cli_conversation_not_configured');
   await assert.rejects(readFile(join(profile, 'setup-state.json')), { code: 'ENOENT' });
-  const current = { mode: 'current_chat' };
+  const current = { mode: 'current_chat', route_type: 'personal', window_id: 'personal-chat' };
   const [one, two] = await Promise.all([tool(a, 'weixin_connect', current), tool(b, 'weixin_connect', current)]);
   assert.equal(one.state, 'pairing');
   assert.equal(one.mode, 'current_chat');
@@ -130,9 +137,32 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   assert.equal(account.welcome_state, 'queued');
   await assert.rejects(readFile(sentFile), { code: 'ENOENT' });
   await writeFile(firstMessage, '');
+  // Keep the initial personal greeting on its original route before switching to the new group.
+  const greeting = await tool(b, 'weixin_read_events', { account_id: 'weixin', wait_ms: 4000 });
+  assert.equal(greeting.events[0]?.content.text, '你好');
   const reconnected = await tool(a, 'weixin_connect', { ...current, reuse: true });
   assert.equal(reconnected.state, 'online');
   assert.equal(reconnected.next_action, 'wait_in_current_chat');
+  assert.equal(reconnected.listener_window_id, current.window_id);
+  const groupRoute = { route_type: 'group', group_name: '项目评审群', window_id: 'group-chat', reuse: true };
+  const wrongKind = await a.callTool({ name: 'weixin_connect', arguments: { ...groupRoute, window_id: current.window_id } });
+  assert.equal(wrongKind.structuredContent.code, 'route_type_conflict', JSON.stringify(wrongKind.structuredContent));
+  const wrongScan = await a.callTool({ name: 'weixin_connect', arguments: {
+    route_type: 'group', group_name: '测试', window_id: current.window_id, account_id: 'new'
+  } });
+  assert.equal(wrongScan.structuredContent.code, 'route_type_conflict');
+  const group = await tool(a, 'weixin_connect', groupRoute);
+  assert.equal(group.group_name, '项目评审群', JSON.stringify(group));
+  assert.equal(group.group_role, 'owner');
+  assert.equal(group.listener_profile_dir, profile);
+  assert.equal(group.listener_window_id, 'room:' + group.group_id);
+  assert.deepEqual(await tool(b, 'weixin_connect', groupRoute), group);
+  const renameAttempt = await a.callTool({ name: 'weixin_connect', arguments: { ...groupRoute, group_name: '另一个群' } });
+  assert.equal(renameAttempt.structuredContent.code, 'group_chat_already_bound');
+  const sameName = await tool(b, 'weixin_connect', { ...groupRoute, window_id: 'new-group-chat' });
+  assert.notEqual(sameName.group_id, group.group_id);
+  const reversed = await a.callTool({ name: 'weixin_connect', arguments: { ...current, window_id: 'group-chat', reuse: true } });
+  assert.equal(reversed.structuredContent.code, 'route_type_conflict');
   const cli = join(directory, 'acp.mjs');
   const conversationConfig = join(directory, 'conversation.json');
   await writeFile(cli, `
@@ -148,7 +178,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   await writeFile(conversationConfig, JSON.stringify({ account: 'weixin', initialTarget: 'CLI test', targets: [
     { kind: 'acp', name: 'CLI test', command: process.execPath, args: [cli], workspace: directory, sessionId: 'cli-test' }
   ] }));
-  const cliConnection = await tool(await openClient(conversationConfig), 'weixin_connect', { mode: 'cli_session', reuse: true });
+  const cliConnection = await tool(await openClient(conversationConfig), 'weixin_connect', { ...cliRoute, reuse: true });
   assert.equal(cliConnection.state, 'online');
   assert.equal(cliConnection.mode, 'cli_session');
   assert.equal(cliConnection.route_status, 'session_verified');
@@ -159,6 +189,9 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   assert.equal(events.length, 1);
   assert.equal(events[0].content.text, '你好');
   assert.equal(events[0].preferred_name, '小林');
+  assert.equal((await tool(b, 'weixin_channel_status')).accounts[0].preferred_name, '小林');
+  const ownerMenu = await tool(b, 'weixin_connect', {route_type:'group', window_id:'owner-menu', group_name:'测试群'});
+  assert.equal(ownerMenu.choices[0].label, '小林（weixin · 在线）');
   assert.ok(events[0].can_reply);
   const cursorClient = await openClient('', 'cursor-vscode');
   assert.match(cursorClient.getInstructions(), /单纯查收时，不要确认未处理的消息/u);
@@ -192,7 +225,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   assert.equal(welcome[0].context_token, 'first');
   assert.ok(sent.some(item => item.text === '好的，以后就叫你「小林」。' && item.context_token === 'first'));
   assert.ok(sent.some(item => item.text.startsWith('小林，你好！我是小桥。')));
-  assert.ok(sent.some(item => item.text.startsWith('微信桥使用说明')));
+  assert.ok(sent.some(item => item.text.startsWith('微信桥使用说明') && item.text.includes('「成员」') && item.text.includes('「工作台」')));
   assert.ok(sent.some(item => item.text.startsWith('当前没有正在等待微信消息的窗口')));
   assert.equal(sent.filter(item => item.text === '当前未启用微信桥的工作台和文件发布服务。').length, 2);
   assert.ok(sent.some(item => item.text === '【Cursor·小桥】\n默认署名'));
@@ -227,13 +260,22 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
     assert.equal(queue.get(scope, windowQueueKey(panel), task.event_id).reply, 'panel reply');
   } finally { queue.close(); }
   // Default weixin_connect without reuse: true must require QR scan confirmation rather than silently reusing.
-  const rescan = await tool(cursorClient, 'weixin_connect', current);
+  const typeMenu = await tool(cursorClient, 'weixin_connect', { account_id: 'new' });
+  assert.deepEqual(typeMenu.choices.map(c => c.route_type), ['personal', 'group']);
+  const accountMenu = await tool(cursorClient, 'weixin_connect', current);
+  assert.equal(accountMenu.state, 'choose_account');
+  assert.deepEqual(accountMenu.choices.map(c => c.account_id), ['weixin', 'new']);
+  const secondPrivate = await tool(cursorClient, 'weixin_connect', {
+    ...current, window_id: 'second-chat-same-account', account_id: 'weixin', reuse: true
+  });
+  assert.equal(secondPrivate.listener_window_id, 'second-chat-same-account');
+  const rescan = await tool(cursorClient, 'weixin_connect', { ...current, account_id: 'weixin' });
   assert.equal(rescan.state, 'pairing');
   assert.equal(rescan.account_id, 'weixin');
   assert.equal(rescan.next_action, 'finish_wechat_pairing');
   assert.match(rescan.scan_url, /^http:\/\/127\.0\.0\.1:\d+\/scan\/[a-f0-9-]{36}$/u);
   // Adding a second WeChat account via weixin_connect({ account_id: 'weixin2' }) auto-registers it and opens QR pairing.
-  const secondAccount = await tool(cursorClient, 'weixin_connect', { ...current, account_id: 'weixin2' });
+  const secondAccount = await tool(cursorClient, 'weixin_connect', { ...current, account_id: 'weixin2', window_id: 'second-personal-chat' });
   assert.equal(secondAccount.state, 'pairing');
   assert.equal(secondAccount.account_id, 'weixin2');
   assert.match(secondAccount.scan_url, /^http:\/\/127\.0\.0\.1:\d+\/scan\/[a-f0-9-]{36}$/u);

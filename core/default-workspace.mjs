@@ -85,6 +85,41 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
     progress.accounts[id] ??= { cursor: 0, welcomed: false };
     return progress.accounts[id];
   };
+  // Status notices must never consume a request that still needs its link.
+  const noticeCursors = new Map();
+  const notifyPending = state => {
+    if (!handleWorkbenchCommands || signal.aborted) return;
+    for (const id of grant.accounts) {
+      const account = channel.account(id);
+      if (!account) continue;
+      const saved = progressOf(id);
+      const offlineKey = 'offline:' + account.epoch;
+      const key = state === 'starting' ? 'starting:' + account.epoch : offlineKey;
+      const after = Math.max(saved.epoch === account.epoch ? saved.cursor : 0,
+        noticeCursors.get(key) ?? 0, noticeCursors.get(offlineKey) ?? 0);
+      for (const event of channel.workspaceEvents(id, after)) {
+        if (event.seq <= after) continue;
+        const files = event.command === 'files';
+        if (files || event.command === 'workbench') {
+          const page = files ? '我的文件' : '工作台';
+          const reason = state === 'starting' ? localize(language, '转发服务正在启动', 'The relay is starting') :
+            state === 'relay_rate_limited' ? localize(language, '免费转发服务触发限流', 'The free relay is rate limited') :
+              localize(language, '转发服务暂不可用', 'The relay is unavailable');
+          const marker = createHash('sha256').update(event.id).digest('hex').slice(0, 32);
+          try {
+            channel.invoke(grant, 'weixin_send_message', {
+              account_id: id, conversation_id: account.conversation, reply_to: event.id,
+              request_id: 'page-' + (state === 'starting' ? 'starting-' : 'offline-') + marker,
+              content: { type: 'text', text: localize(language,
+                `已收到「${page}」。${reason}，链接暂未发出。恢复后会自动发送，无需重复操作。`,
+                `${reason}. Your ${files ? 'My files' : 'workspace'} link will be sent when ready. No need to resend.`) }
+            });
+          } catch (error) { report(error.message); break; }
+        }
+        noticeCursors.set(key, event.seq);
+      }
+    }
+  };
   let retryMs = 10_000;
   save(runtimeFile, { state: 'waiting_for_message' });
   while (!signal.aborted) {
@@ -105,6 +140,9 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
     const stop = new AbortController();
     const lifetime = AbortSignal.any([signal, stop.signal]);
     let relay, publisher, failureState = 'relay_unavailable', failure;
+    const starting = setInterval(() => {
+      try { notifyPending('starting'); } catch (error) { report(error.message); }
+    }, 3000);
     try {
       save(runtimeFile, { state: 'starting' });
       if (!starter.acctProgress.welcomed) {
@@ -148,6 +186,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
           error => { stop.abort(); ready.reject(error); });
       await ready.promise;
       await checkPublic(origin, lifetime);
+      clearInterval(starting);
       retryMs = 10_000;
       save(runtimeFile, { state: 'ready', apiPort, secret });
       while (!lifetime.aborted) {
@@ -208,6 +247,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         retryMs = Math.max(retryMs, 300_000);
       }
     } finally {
+      clearInterval(starting);
       stop.abort();
       relay?.close();
       await publisher;
@@ -215,7 +255,11 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
     }
     if (!signal.aborted) {
       if (failure) report(failure);
-      await delay(retryMs, undefined, { signal }).catch(() => {});
+      const retryAt = Date.now() + retryMs;
+      while (!signal.aborted && Date.now() < retryAt) {
+        notifyPending(failureState);
+        await delay(Math.min(500, Math.max(1, retryAt - Date.now())), undefined, { signal }).catch(() => {});
+      }
       retryMs = Math.min(retryMs * 2, 900_000);
     }
   }

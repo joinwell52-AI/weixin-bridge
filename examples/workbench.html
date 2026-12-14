@@ -99,8 +99,6 @@
     .room-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 10px; background: #fbfdfb; }
     .room-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .room-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-    .room-form { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-    .room-form input { flex: 1 1 160px; min-height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
     .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 0.82rem; font-weight: 600; margin: 2px 4px 2px 0; }
     @media (max-width: 720px) {
       .wrap { width: calc(100% - 32px); }
@@ -142,16 +140,13 @@
         <a class="open" id="open-files" href="/workbench/files" data-en="Open My files" hidden>打开我的文件</a>
       </section>
       <section class="panel" id="members-panel" aria-labelledby="members-heading" hidden>
-        <h2 id="members-heading" data-en="Members &amp; Rooms">成员与房间</h2>
+        <h2 id="members-heading" data-en="Members &amp; Group Chats">成员与群聊</h2>
         <p class="status" id="room-status" role="status"></p>
         <h3 data-en="Bound members">已绑定成员</h3>
         <ul id="member-list"></ul>
-        <h3 data-en="Rooms">多人房间</h3>
+        <h3 data-en="Group chats">群聊</h3>
         <div id="room-list"></div>
-        <form class="room-form" id="create-room-form">
-          <input id="new-room-name" type="text" maxlength="60" placeholder="输入新房间名（如：项目评审）" aria-label="房间名">
-          <button class="locale" type="submit" data-en="Create room">新建房间</button>
-        </form>
+        <p data-en="To create a group, open a new chat in your AI app and choose Group chat route when connecting WeChat.">请在 Codex 等宿主中新开一个对话，连接微信时选择「群聊线路」。</p>
       </section>
     </div>
   </main>
@@ -190,8 +185,6 @@
     const memberList = document.getElementById('member-list');
     const roomList = document.getElementById('room-list');
     const roomStatus = document.getElementById('room-status');
-    const createRoomForm = document.getElementById('create-room-form');
-    const newRoomName = document.getElementById('new-room-name');
     let english = false;
     let profile;
     let unavailable = false;
@@ -278,39 +271,114 @@
         const head = document.createElement('div');
         head.className = 'room-head';
         const titleEl = document.createElement('strong');
-        titleEl.textContent = r.name + ' · ' + (r.ai_mode === 'always' ? text('AI 全程旁听', 'AI always on') : text('仅 @小桥 唤醒', '@xiaoqiao only'));
+        const assistants = r.assistants ?? [];
+        const personal = r.personal_assistants ?? [];
+        titleEl.textContent = r.name + ' · ' + ['小桥', ...assistants, ...personal.filter(a => a.approved).map(a => a.name)]
+          .map(name => '@' + name).join(' ');
         head.append(titleEl);
         card.append(head);
+        if (r.is_member && r.route_key?.startsWith('room:')) {
+          const binding = document.createElement('div');
+          binding.textContent = text('独立 AI 窗口线路 ID', 'Separate AI chat route ID') + ' · ' + r.route_key;
+          card.append(binding);
+        }
         const chips = document.createElement('div');
         r.members.forEach(rm => {
           const chip = document.createElement('span');
           chip.className = 'chip';
-          chip.textContent = rm.name + (rm.role === 'owner' ? text(' · 房主', ' · owner') : '');
+          chip.textContent = rm.name + (rm.activated ? text(' · 已激活',' · activated') : text(' · 待激活',' · pending')) + (rm.role === 'owner' ? text(' · 群主', ' · owner') : '');
           chips.append(chip);
         });
         card.append(chips);
+        const detail = value => {
+          const line = document.createElement('div');
+          line.textContent = value;
+          line.style.overflowWrap = 'anywhere';
+          card.append(line);
+        };
+        for (const ai of personal.filter(p=>p.approved)) {
+          const owner=r.members.find(m=>m.account_id===ai.account_id);
+          detail('@'+ai.name+' · '+(owner?.name??'')+(ai.queued?text(' · 已登记队列',' · queue registered'):text(' · 已批准',' · approved')));
+        }
+        if (r.budget) {
+          detail(text('我预计还能接收 ','My estimated remaining packets: ')+r.budget.remaining+text(' 条 · 待发 ',' · Pending ')+r.pending);
+          if (r.budget.remaining<=2) detail(text('在本群回复「继续」恢复接收','Send /group continue to resume.'));
+        }
+        if (r.progress) {
+          detail(text('最近协作 · ','Latest collaboration · ')+r.progress.phase);
+          r.progress.lines.forEach(detail);
+        }
+        detail(text('发「@协作 @助手名 问题」指定协作，发「协作状态」查看进度。','Use @collab @NAME QUESTION and /collab status.'));
+
         const actions = document.createElement('div');
         actions.className = 'room-actions';
+        if (r.is_member) {
+          const routes = profile?.personalAiRoutes ?? [];
+          const add = document.createElement('button');
+          add.type = 'button';
+          add.className = 'locale';
+          add.textContent = text('登记我的个人 AI', 'Register my personal AI');
+          add.addEventListener('click', () => {
+            if (!routes.length) {
+              roomStatus.textContent = text('请先用实际会话 ID 连接个人线路。', 'Connect a personal line with its chat ID first.');
+              return;
+            }
+            const choices = routes.map((route, i) => (i + 1) + '. ' + route.label).join('\n');
+            const choice = window.prompt(text('选择已有的个人线路，输入序号。', 'Enter the number of an existing personal line.') + '\n' + choices);
+            const route = routes[Number(choice) - 1];
+            if (!route) return;
+            const name = window.prompt(text('输入群聊里用于 @ 的名称。', 'Choose a name to mention in this room.'));
+            if (!name?.trim()) return;
+            if (!window.confirm(text('群聊点名时，问题和群聊上下文将进入这个个人聊天，答复会公开到群聊。确认授权？',
+              'When mentioned, this personal chat will receive the room question and context, and its answer will be public in this room. Authorize?'))) return;
+            void runRoomAction({ action: 'register_personal_assistant', room_id: r.room_id, name: name.trim(), route_key: route.id });
+          });
+          actions.append(add);
+        }
+        for (const assistant of personal) {
+          if (!assistant.approved && r.is_owner) {
+            const approve = document.createElement('button');
+            approve.type = 'button';
+            approve.className = 'locale';
+            approve.textContent = text('确认 @' + assistant.name, 'Approve @' + assistant.name);
+            approve.addEventListener('click', () => { void runRoomAction({ action: 'approve_personal_assistant',
+              room_id: r.room_id, authorization_id: assistant.authorization_id }); });
+            actions.append(approve);
+          }
+          if (r.is_owner || assistant.account_id === profile?.selfAccount) {
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'locale';
+            remove.textContent = text('撤销 @' + assistant.name, 'Remove @' + assistant.name);
+            remove.addEventListener('click', () => { void runRoomAction({ action: 'remove_personal_assistant',
+              room_id: r.room_id, authorization_id: assistant.authorization_id }); });
+            actions.append(remove);
+          }
+        }
         if (r.is_owner) {
-          const modeBtn = document.createElement('button');
-          modeBtn.className = 'locale';
-          modeBtn.type = 'button';
-          modeBtn.textContent = r.ai_mode === 'always' ? text('切为 @小桥', 'Set @xiaoqiao') : text('切为 AI 旁听', 'Set AI always');
-          modeBtn.addEventListener('click', () => { void runRoomAction({ action: 'update', room_id: r.room_id, ai_mode: r.ai_mode === 'always' ? 'mention' : 'always' }); });
-          actions.append(modeBtn);
+          const assistantBtn = document.createElement('button');
+          assistantBtn.className = 'locale';
+          assistantBtn.type = 'button';
+          assistantBtn.textContent = text('配置群聊助手', 'Configure room assistants');
+          assistantBtn.addEventListener('click', () => {
+            const value = window.prompt(text('填写已在宿主配置的助手名称，用逗号分隔。', 'Enter the assistant names configured in the host, separated by commas.'), assistants.join(', '));
+            if (value !== null) void runRoomAction({ action: 'update', room_id: r.room_id,
+              assistants: value.split(/[,，]/u).map(name => name.trim()).filter(Boolean) });
+          });
+          actions.append(assistantBtn);
           const unjoined = members.filter(m => !r.members.some(rm => rm.account_id === m.account_id));
           unjoined.forEach(m => {
             const addBtn = document.createElement('button');
             addBtn.className = 'locale';
             addBtn.type = 'button';
-            addBtn.textContent = text('拉入 ' + m.name, 'Add ' + m.name);
+            addBtn.textContent = text('邀请 ' + m.name, 'Invite ' + m.name);
             addBtn.addEventListener('click', () => { void runRoomAction({ action: 'update', room_id: r.room_id, add_member: m.account_id }); });
             actions.append(addBtn);
           });
           const disBtn = document.createElement('button');
           disBtn.className = 'locale';
           disBtn.type = 'button';
-          disBtn.textContent = text('解散房间', 'Dissolve');
+          disBtn.textContent = text('解散群聊', 'Dissolve');
           disBtn.addEventListener('click', () => { void runRoomAction({ action: 'dissolve', room_id: r.room_id }); });
           actions.append(disBtn);
         }
@@ -328,19 +396,20 @@
           body: JSON.stringify(payload)
         });
         if (!res.ok) throw new Error('room_action_failed');
+        const result = await res.json();
+        if (payload.action === 'dissolve' && result.confirmation) {
+          roomStatus.textContent = '';
+          if (window.confirm(text('确认解散群聊？所有成员都会退出。', 'Dissolve this room? All members will be removed.'))) {
+            await runRoomAction({ ...payload, confirmation: result.confirmation });
+          }
+          return;
+        }
         roomStatus.textContent = '';
         await loadProfile();
       } catch {
-        roomStatus.textContent = text('房间操作失败，请稍后重试。', 'Room update failed. Try again.');
+        roomStatus.textContent = text('群聊操作失败，请稍后重试。', 'Room update failed. Try again.');
       }
     }
-    createRoomForm.addEventListener('submit', event => {
-      event.preventDefault();
-      const name = newRoomName.value.trim();
-      if (!name) return;
-      newRoomName.value = '';
-      void runRoomAction({ action: 'create', name });
-    });
     async function loadProfile() {
       if (location.protocol === 'file:') { render(); return; }
       try {

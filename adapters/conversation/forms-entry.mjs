@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { groupBudget } from '../../core/group-policy.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ import { createFormApi, createFormPublisher, resolveFormLinkTtl, resolveFormRela
 import { fileUserKey } from './file-folder-grants.mjs';
 import { createRelayProbe, keepOfficialRelay, validOfficialRelayTunnel } from './relay.mjs';
 import { resolveFileLimits } from './my-files.mjs';
+import { dissolveWorkbenchRoom, inviteRoomMember, managePersonalAssistant, roomAssistantName } from '../../core/room-state.mjs';
 import { createFormsToolCaller, formatToolResult, listFormTools } from './forms-mcp.mjs';
 import { conversationState, readConversationProfile, validConversationTarget } from './config.mjs';
 import packageInfo from '../../package.json' with { type: 'json' };
@@ -129,6 +131,14 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           const hasActiveWindows = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='active_windows'").get();
           const hasRooms = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='rooms'").get();
           const hasRoomMembers = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_members'").get();
+          const hasRoomAssistants = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_assistants'").get();
+          const hasPersonalAssistants = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_personal_assistants'").get();
+          const personalAiRoutes = hasPersonalAssistants ? db.prepare(`SELECT c.route_key AS id,
+            COALESCE((SELECT r.label FROM chat_routes r WHERE r.epoch=? AND r.route_key=c.route_key
+              ORDER BY last_seen_at DESC LIMIT 1),c.route_key) AS label
+            FROM personal_route_chat_ids c JOIN personal_routes p ON p.route_key=c.route_key AND p.account_id=c.account_id
+            WHERE c.account_id=? ORDER BY label LIMIT 30`).all(epoch, item.account) : [];
+          const hasPersonalRoutes = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_routes'").get();
           const now = Date.now();
           const waitingWindows = hasWindows
             ? db.prepare('SELECT label FROM waiting_windows WHERE epoch=? AND expires_at>? ORDER BY label LIMIT 20').all(epoch, now)
@@ -151,18 +161,30 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             };
           });
           const memberNameById = new Map(members.map(m => [m.account_id, m.name]));
+          const hasProgress=db.prepare("SELECT 1 FROM sqlite_master WHERE name='group_progress'").get();
+          const hasQueue=db.prepare("SELECT 1 FROM sqlite_master WHERE name='codex_queue_routes'").get();
           const rooms = (hasRooms && hasRoomMembers)
-            ? db.prepare('SELECT * FROM rooms ORDER BY updated_at DESC, name LIMIT 30').all().map(rm => {
+            ? db.prepare(`SELECT r.* FROM rooms r JOIN room_members m ON m.room_id=r.room_id
+                WHERE m.account_id=? ORDER BY r.updated_at DESC,r.name LIMIT 30`).all(item.account).map(rm => {
               const rms = db.prepare('SELECT account_id, role FROM room_members WHERE room_id=? ORDER BY joined_at').all(rm.room_id);
               return {
                 room_id: rm.room_id,
+                ...(hasProgress && {
+                  progress:JSON.parse(db.prepare('SELECT data FROM group_progress g JOIN room_members m USING(room_id) WHERE g.room_id=? AND m.account_id=? AND m.joined_at<=g.started').get(rm.room_id,item.account)?.data??'null'),
+                  budget:groupBudget(db,epoch,db.prepare("SELECT id FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1").get(epoch)?.id),
+                  pending:db.prepare("SELECT count(*) n FROM deliveries d JOIN room_reply_deliveries r USING(delivery_id) WHERE d.epoch=? AND r.room_id=? AND d.state='queued'").get(epoch,rm.room_id).n
+                }),
                 route_key: rm.route_key,
                 name: rm.name,
                 owner_account_id: rm.owner_account_id,
-                ai_mode: rm.ai_mode,
+                assistants: hasRoomAssistants
+                  ? db.prepare('SELECT name FROM room_assistants WHERE room_id=? ORDER BY name').all(rm.room_id).map(a => a.name) : [],
+                personal_assistants: hasPersonalAssistants ? db.prepare(`SELECT authorization_id,name,account_id,approved
+                  FROM room_personal_assistants WHERE room_id=? AND (approved=1 OR account_id=? OR ?=1) ORDER BY name`)
+                  .all(rm.room_id, item.account, Number(rm.owner_account_id === item.account)).map(a=>({...a,queued:!!(hasQueue && db.prepare('SELECT 1 FROM codex_queue_routes q JOIN room_personal_assistants p USING(account_id,route_key) WHERE p.authorization_id=?').get(a.authorization_id))})) : [],
                 is_owner: rm.owner_account_id === item.account,
                 is_member: rms.some(m => m.account_id === item.account),
-                members: rms.map(m => ({ account_id: m.account_id, name: memberNameById.get(m.account_id) ?? m.account_id, role: m.role }))
+                members: rms.map(m => ({ account_id: m.account_id, name: memberNameById.get(m.account_id) ?? m.account_id, role: m.role, activated:members.find(a=>a.account_id===m.account_id)?.activated }))
               };
             })
             : [];
@@ -175,24 +197,26 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             const merged = [
               ...joinedRooms.map(r => ({
                 route_key: r.route_key,
-                label: r.name + (language === 'en' ? ` (Room · ${r.members.length})` : `（房间·${r.members.length}人）`),
+                label: r.name + (language === 'en' ? ` (Group chat · ${r.members.length})` : `（群聊·${r.members.length}人）`),
                 last_seen_at: now
               })),
-              ...routes.filter(r => !roomKeys.has(r.route_key))
+              ...routes.filter(r => !r.route_key.startsWith('room:') && !roomKeys.has(r.route_key) &&
+                (!hasPersonalRoutes || db.prepare('SELECT 1 FROM personal_routes WHERE route_key=? AND account_id=?').get(r.route_key, item.account)))
             ];
             const activeRow = hasActiveWindows
               ? db.prepare('SELECT route_key FROM active_windows WHERE epoch=?').get(epoch) : undefined;
             const activeKey = merged.some(r => r.route_key === activeRow?.route_key)
               ? activeRow.route_key
-              : [...merged].sort((a, b) => b.last_seen_at - a.last_seen_at)[0]?.route_key;
+              : merged.filter(r => !r.route_key.startsWith('room:'))
+                .sort((a, b) => b.last_seen_at - a.last_seen_at)[0]?.route_key;
             const conversations = merged.map(({ route_key, label }) => ({
               name: route_key, label, selected: route_key === activeKey, listening: true
             }));
             return { ...profile, conversations, ...(preferredName && { preferredName }), waitingWindows,
-              selfAccount: item.account, members, rooms, canSelect: conversations.length > 0 };
+              selfAccount: item.account, members, rooms, personalAiRoutes, canSelect: conversations.length > 0 };
           }
           return { ...profile, ...(preferredName && { preferredName }), waitingWindows,
-            selfAccount: item.account, members, rooms,
+            selfAccount: item.account, members, rooms, personalAiRoutes,
             canSelect: Boolean(linked && existsSync(conversationState(linked.config, linked.env).stateFile)) };
         },
         selectConversation(epoch, name) {
@@ -214,7 +238,9 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           const hasRoomMembers = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_members'").get();
           if (!hasActiveWindows) return false;
           let targetLabel;
-          if (hasChatRoutes) {
+          if (hasChatRoutes && !name.startsWith('room:')) {
+            const hasPersonalRoutes = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_routes'").get();
+            if (hasPersonalRoutes && !db.prepare('SELECT 1 FROM personal_routes WHERE route_key=? AND account_id=?').get(name, item.account)) return false;
             const route = db.prepare(
               'SELECT route_key, label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1'
             ).get(epoch, name, Date.now());
@@ -226,7 +252,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             ).get(name, item.account);
             if (room) {
               const cnt = db.prepare('SELECT COUNT(*) AS c FROM room_members WHERE room_id=?').get(room.room_id)?.c ?? 1;
-              targetLabel = room.name + (language === 'en' ? ` (Room · ${cnt})` : `（房间·${cnt}人）`);
+              targetLabel = room.name + (language === 'en' ? ` (Group chat · ${cnt})` : `（群聊·${cnt}人）`);
             }
           }
           if (!targetLabel) return false;
@@ -248,44 +274,25 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             !/[<>\x00-\x1f\x7f]/u.test(value) && !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(value) ? value.trim() : undefined;
           const writer = new DatabaseSync(channelDbPath);
           try {
-            if (payload.action === 'create') {
-              const roomName = cleanName(payload.name);
-              if (!roomName) return { ok: false, code: 'invalid_room_name' };
-              const roomId = randomBytes(16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-              const routeKey = typeof payload.route_key === 'string' && payload.route_key.trim() ? payload.route_key.trim() : 'room:' + roomId;
-              const aiMode = payload.ai_mode === 'always' ? 'always' : 'mention';
-              const memberIds = Array.isArray(payload.member_ids) ? payload.member_ids.filter(id => typeof id === 'string' && validAlias(id)) : [];
-              writer.exec('BEGIN IMMEDIATE');
-              try {
-                writer.prepare('INSERT INTO rooms VALUES (?,?,?,?,?,?,?)').run(roomId, routeKey, roomName, item.account, aiMode, now, now);
-                writer.prepare('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)').run(roomId, item.account, 'owner', now);
-                for (const mid of memberIds) {
-                  if (mid === item.account) continue;
-                  const exists = writer.prepare('SELECT 1 FROM accounts WHERE id=? AND active=1').get(mid);
-                  if (exists) writer.prepare('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)').run(roomId, mid, 'member', now);
-                }
-                const cnt = writer.prepare('SELECT COUNT(*) AS c FROM room_members WHERE room_id=?').get(roomId)?.c ?? 1;
-                const label = roomName + (language === 'en' ? ` (Room · ${cnt})` : `（房间·${cnt}人）`);
-                writer.prepare(`INSERT INTO active_windows VALUES (?,?,?,?)
-                  ON CONFLICT(epoch) DO UPDATE SET route_key=excluded.route_key, label=excluded.label, updated_at=excluded.updated_at`)
-                  .run(epoch, routeKey, label, now);
-                writer.exec('COMMIT');
-                return { ok: true, room_id: roomId };
-              } catch (err) { writer.exec('ROLLBACK'); throw err; }
-            }
             const room = typeof payload.room_id === 'string'
               ? writer.prepare('SELECT * FROM rooms WHERE room_id=?').get(payload.room_id) : undefined;
             if (!room) return { ok: false, code: 'room_not_found' };
+            const member = writer.prepare('SELECT 1 FROM room_members WHERE room_id=? AND account_id=?');
+            if (!member.get(room.room_id, item.account)) return { ok: false, code: 'room_not_found' };
+            if (['register_personal_assistant', 'approve_personal_assistant', 'remove_personal_assistant'].includes(payload.action)) {
+              return managePersonalAssistant(writer, room, { id: item.account, epoch }, payload);
+            }
             if (payload.action === 'remind') {
               const targetId = typeof payload.account_id === 'string' && validAlias(payload.account_id) ? payload.account_id : undefined;
               const targetAcc = targetId && writer.prepare('SELECT * FROM accounts WHERE id=? AND active=1').get(targetId);
               if (!targetAcc) return { ok: false, code: 'member_not_found' };
+              if (!member.get(room.room_id, targetId)) return { ok: false, code: 'member_not_found' };
               const lastEvt = writer.prepare("SELECT id FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1").get(targetAcc.epoch);
               if (!lastEvt) return { ok: false, code: 'member_not_activated' };
               const senderNick = writer.prepare('SELECT preferred_name FROM chat_preferences WHERE epoch=?').get(epoch)?.preferred_name || item.account;
               const msg = language === 'en'
                 ? `[${senderNick}] reminded you to join room “${room.name}”. Send “/sessions” then “select <n>” to enter.`
-                : `[${senderNick}] 在房间「${room.name}」喊你，回复「线路」再「选 序号」即可进入。`;
+                : `[${senderNick}] 在群聊「${room.name}」喊你，回复「线路」再「选 序号」即可进入。`;
               writer.prepare('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)').run(
                 randomBytes(16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5'),
                 targetAcc.id, targetAcc.conversation, targetAcc.epoch, '$binding',
@@ -297,11 +304,9 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             if (payload.action === 'dissolve') {
               writer.exec('BEGIN IMMEDIATE');
               try {
-                writer.prepare('DELETE FROM room_members WHERE room_id=?').run(room.room_id);
-                writer.prepare('DELETE FROM rooms WHERE room_id=?').run(room.room_id);
-                writer.prepare('DELETE FROM active_windows WHERE route_key=?').run(room.route_key);
+                const result = dissolveWorkbenchRoom(writer, room, { id: item.account, epoch }, payload.confirmation);
                 writer.exec('COMMIT');
-                return { ok: true };
+                return result;
               } catch (err) { writer.exec('ROLLBACK'); throw err; }
             }
             if (payload.action === 'update') {
@@ -309,17 +314,35 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
               try {
                 const nextName = payload.name !== undefined ? cleanName(payload.name) : room.name;
                 if (!nextName) { writer.exec('ROLLBACK'); return { ok: false, code: 'invalid_room_name' }; }
-                const nextMode = payload.ai_mode === 'always' ? 'always' : payload.ai_mode === 'mention' ? 'mention' : room.ai_mode;
-                writer.prepare('UPDATE rooms SET name=?, ai_mode=?, updated_at=? WHERE room_id=?').run(nextName, nextMode, now, room.room_id);
+                if (payload.assistants !== undefined) {
+                  const names = payload.assistants;
+                  if (!Array.isArray(names) || names.length > 8 || names.some(name => typeof name !== 'string' ||
+                    !roomAssistantName.test(name) || ['小桥', 'xiaoqiao'].includes(name.toLowerCase())) ||
+                    new Set(names.map(name => name.toLowerCase())).size !== names.length) {
+                    writer.exec('ROLLBACK');
+                    return { ok: false, code: 'invalid_room_assistants' };
+                  }
+                  const taken = writer.prepare('SELECT 1 FROM room_personal_assistants WHERE room_id=? AND name=?');
+                  if (names.some(name => taken.get(room.room_id, name))) {
+                    writer.exec('ROLLBACK');
+                    return { ok: false, code: 'room_assistant_name_in_use' };
+                  }
+                  writer.prepare('DELETE FROM room_assistants WHERE room_id=?').run(room.room_id);
+                  const add = writer.prepare('INSERT INTO room_assistants VALUES (?,?)');
+                  for (const name of names) add.run(room.room_id, name);
+                }
+                writer.prepare("UPDATE rooms SET name=?, ai_mode='mention', updated_at=? WHERE room_id=?").run(nextName, now, room.room_id);
                 if (typeof payload.add_member === 'string' && validAlias(payload.add_member)) {
-                  const exists = writer.prepare('SELECT 1 FROM accounts WHERE id=? AND active=1').get(payload.add_member);
-                  if (exists) writer.prepare('INSERT OR IGNORE INTO room_members VALUES (?,?,?,?)').run(room.room_id, payload.add_member, 'member', now);
+                  const target = writer.prepare('SELECT * FROM accounts WHERE id=? AND active=1').get(payload.add_member);
+                  if (target) inviteRoomMember(writer, room, target, language, now);
                 }
                 if (typeof payload.remove_member === 'string' && payload.remove_member !== room.owner_account_id) {
                   writer.prepare('DELETE FROM room_members WHERE room_id=? AND account_id=?').run(room.room_id, payload.remove_member);
+                  writer.prepare('DELETE FROM room_invites WHERE room_id=? AND account_id=?').run(room.room_id, payload.remove_member);
+                  writer.prepare('DELETE FROM room_personal_assistants WHERE room_id=? AND account_id=?').run(room.room_id, payload.remove_member);
                 }
                 const cnt = writer.prepare('SELECT COUNT(*) AS c FROM room_members WHERE room_id=?').get(room.room_id)?.c ?? 1;
-                const label = nextName + (language === 'en' ? ` (Room · ${cnt})` : `（房间·${cnt}人）`);
+                const label = nextName + (language === 'en' ? ` (Group chat · ${cnt})` : `（群聊·${cnt}人）`);
                 writer.prepare('UPDATE active_windows SET label=?, updated_at=? WHERE route_key=?').run(label, now, room.route_key);
                 writer.exec('COMMIT');
                 return { ok: true };

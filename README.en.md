@@ -18,9 +18,15 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.2.7](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.7/weixin-bridge-mcp-0.2.7.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.7).
+- **Offline package** — [Download 0.2.8](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.8/weixin-bridge-mcp-0.2.8.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.8).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
+
+## What’s new in 0.2.8
+
+- Manage personal and group routes separately. In a group, use “成员” to list members, “@所有” for individual responses, or “@协作” for a coordinated answer.
+- Share images and files with the group. This release improves attachment handling, reply delivery and route labels.
+- CodeFlowMu keeps its task permissions and dedicated workspace. On that route, send “任务列表” or “工作台”. Switch back to a personal route for the bridge workspace. Upgrade separately managed CodeFlowMu installations independently.
 
 ## Choose an integration
 
@@ -32,7 +38,7 @@
 
 Weixin Bridge (WXBR) is a general-purpose MCP for local QR pairing, per-chat route switching, messages, attachments, and delivery receipts. Install the `weixin-bridge-mcp` package from npm.
 
-**Core principle: one chat, one switchable WeChat route — with bidirectional disconnect and zero-quota waiting.** After pairing, IDE chat windows without a standalone queue (such as Antigravity IDE or Cursor) can run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` in the background (0 model tokens consumed while idle); actively disconnecting removes the route immediately. Send `/sessions` in WeChat to list active chats, `select 1` or `switch <name>` to switch, and `stop 1` or `disconnect <name>` to remotely disconnect a route and stop its local waiter. Standalone CLI sessions (Codex / Cursor CLI) and [registered window routes](docs/tools.md#已登记的窗口线路) remain available for background auto-reply queues. Bound accounts can also open a group room with `/room create`, `/invite`, `/join`, and `/leave`: ordinary messages relay locally with zero model quota, and mentioning @xiaoqiao wakes the current chat.
+**Core principle: one chat, one switchable WeChat route — with bidirectional disconnect and zero-quota waiting.** After pairing, IDE chat windows without a standalone queue (such as Antigravity IDE or Cursor) can run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` in the background (0 model tokens consumed while idle); actively disconnecting removes the route immediately. Send `/sessions` in WeChat to list active chats, `select 1` or `switch <name>` to switch, and `stop 1` or `disconnect <name>` to remotely disconnect a route and stop its local waiter. Standalone CLI sessions (Codex / Cursor CLI) and [registered window routes](docs/tools.md#已登记的窗口线路) remain available for background auto-reply queues. Bound accounts can create a group room in the workbench and manage it with `/invite`, `/join`, and `/group leave`: ordinary messages relay locally with zero model quota, and mentioning @xiaoqiao wakes the current chat.
 
 One ClawBot can also connect to authorized Codex and CodeFlowMu chats. Send `/sessions`, then reply `select 1` (or `I choose 1`). In CodeFlowMu, send `任务列表` to see your authorized tasks. Replies to messages sent before a switch keep their original route label and return to the same ClawBot.
 
@@ -50,21 +56,22 @@ Send `/workbench` in WeChat to open your switchable chat routes and personal fil
 A single Weixin Bridge service can host multiple bound WeChat accounts and cleanly separates **private per-user routes** from **shared group rooms**:
 
 1. **One-step multi-account QR pairing**: Pass `account_id` (for example `weixin2` or `"new"` to auto-assign the next alias) to `weixin_connect` to open the scan page for an additional WeChat account. New accounts hot-load into the running bridge without restarting.
-2. **Private routes vs. shared rooms**: Each user keeps isolated private chat routes for 1-on-1 AI work, and can create or join shared rooms when collaborating. Sending `/sessions` in WeChat shows only your own private routes plus rooms you belong to; reply `select <n>` to switch back and forth anytime.
-3. **Zero-quota local relay (text, images & files)**: Inside a room, ordinary text, images, and files sent by one member are downloaded and relayed locally by the bridge to other active members currently focused on that room (prefixed with `[Name]: `), **consuming zero AI model tokens**.
-4. **Wake AI on demand with `@xiaoqiao` / `@小桥`**: Only messages mentioning `@xiaoqiao` or `@小桥` (or rooms switched to `always` mode in the workbench) wake the bound AI chat. The AI sends a single reply (text, image, or file), and the bridge fans it out automatically to all other active members in the room.
-5. **Workbench Members & Rooms panel**: Send `/workbench` in WeChat to view bound members, create rooms, toggle AI wake mode (`@xiaoqiao` vs. always), invite members, or dissolve rooms from your phone.
+2. **Private routes vs. shared rooms**: One WeChat account can have multiple personal chats, one per topic. Each new group requires a separate host chat, even when names match. Choose the route type first, then the WeChat account. QR pairing only authorizes an account. Sending `/sessions` in WeChat shows only your own private routes plus rooms you belong to; reply `select <n>` to switch back and forth anytime.
+3. **Zero-quota local relay (text, images & files)**: Inside a room, ordinary text, images, and files sent by one member are downloaded and relayed locally by the bridge to other active members currently focused on that room, and echoed back to the sender (prefixed with `[Room][Name]: `), **consuming zero AI model tokens**.
+4. **Mention a room assistant**: Use `@xiaoqiao` or `@小桥` for the default assistant. Mention a configured assistant by name to share the room context with it. Replies carry the assistant's name and go to members in the room. [Room configuration](docs/multi-account-room-spec.md)
+5. **Workbench Members & Group Chats panel**: Create a group in a dedicated host chat by selecting **Group chat route** when connecting WeChat. Use `/workbench` to manage existing groups, invite members, configure assistants, or confirm dissolution.
 
 | WeChat Command | Chinese Alias | Action |
 | --- | --- | --- |
+| `/group help` | `群聊帮助` | Show the group chat commands |
 | `Call me <name>` | `称呼 <名字>` | Set your display name in routes and rooms |
-| `/room create <name>` | `建房 <房间名>` | Create a shared room on the current route |
-| `/invite <name>` | `拉人 <称呼或账号>` | Invite another bound account (owner only) |
-| `/join <name>` | `进房 <房间名>` | Join and switch into a room |
-| `/leave` | `退房` | Leave the current room |
-| `/room rename <name>` | `改房名 <新名称>` | Rename the current room (owner only) |
-| `/room dissolve` | `解散房间` | Dissolve the current room (owner only) |
-| `/members` | `成员` | List members in the current room |
+| `/group create <name>` | `建群 <群名>` | Explains how to create the group in a dedicated host chat |
+| `/group invite <name>` | `拉人 <称呼或账号>` | Invite another bound account (owner only) |
+| `/group join <name or invite ID>` | `加群 <群名或邀请编号>` | Accept an invitation, then select the room in `/sessions` |
+| `/group leave` | `退群` | Leave the current room |
+| `/group rename <name>` | `改群名 <新名称>` | Rename the current room (owner only) |
+| `/group dissolve` → `/group dissolve confirm` | `解散群聊` → `确认解散` | Confirm dissolution of the current group (owner only) |
+| `/group members` | `群成员` | List the owner, members, and registered AI assistants |
 
 > **Note**: Each WeChat account must send at least one inbound message to activate its session before receiving room invites or relayed messages. See [multi-account-room-spec.md](docs/multi-account-room-spec.md) for the full specification.
 
@@ -74,13 +81,17 @@ A single Weixin Bridge service can host multiple bound WeChat accounts and clean
 
 You can pair WeChat directly from an MCP host (Antigravity IDE, Cursor, Codex, etc.). For a fresh installation, register `weixin-bridge-mcp` without `WX_MCP_PORT` or `WX_MCP_TOKEN` and call `weixin_connect` from the host. Weixin Bridge opens a local scan page and starts messaging in the background after phone confirmation. Enter any required pairing code on that page. Multiple chat windows in the same host share the saved WeChat binding and background channel while each chat registers as its own switchable route without lock conflicts.
 
+When connecting a new chat, choose a **personal route** or a **group chat route**. A personal route binds one WeChat account. A group chat route needs a group name and a dedicated chat, and its creator becomes the group owner. Reuse an already authorized WeChat account or finish registering the route in the host after your first scan.
+
 With a new default profile, send “Hello” in WeChat after authorizing the connection. Xiaoqiao will welcome you and ask what to call you. Weixin Bridge uses its bundled Instant Page dependency to set up the workspace in temporary relay mode (`0`) and sends the link to the same conversation. On Windows x64 it downloads and verifies the official Cloudflare client if `cloudflared` is missing. If the relay is unavailable, regular messaging can continue. Send “Open workspace” in WeChat to try again. Existing manual profiles keep using their own publisher and relay settings.
 
 The `weixin-bridge-service setup` command also creates a default local profile, assigns a loopback port and generates an importable `mcp_config.json`. If authorization expires, call `weixin_connect` again or run `weixin-bridge-service setup --repair` and scan using the same WeChat account. See the host and Instant Page sections below for AI chat routing and mobile forms.
 
+**To start fresh or test a first-time installation**, call `weixin_initialize` in the local MCP host. It creates an empty, independent profile and preserves existing bindings, routes, and files. Use the returned `mcp_config_path` to replace the host’s Weixin Bridge entry, including its environment variables. Reload the entry, call `weixin_connect` to pair, and send “Hello” from WeChat.
+
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.7), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.8), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -88,7 +99,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.7'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.8'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

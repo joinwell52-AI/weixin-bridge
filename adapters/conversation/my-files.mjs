@@ -384,6 +384,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
       try { payload = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { return json(400, { code: 'invalid_arguments' }); }
       try {
+        if (payload?.action === 'create') return json(403, { code: 'host_chat_required' });
         const result = binding.manageRoom?.(share.epoch, payload);
         if (!result?.ok) return json(400, { code: result?.code ?? 'room_action_failed' });
         return json(200, result);

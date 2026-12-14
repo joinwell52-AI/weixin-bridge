@@ -2,6 +2,8 @@ const object = (properties, required = Object.keys(properties)) => ({
   type: 'object', properties, required, additionalProperties: false
 });
 const id = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9_.-]+$' };
+export const windowIdPattern = '^(?:[a-zA-Z0-9_.-]{1,128}|room:[0-9a-f-]{36})$';
+const windowId = { ...id, pattern: windowIdPattern };
 const cursor = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 export const maxEventWaitMs = 20_000;
 const literal = value => ({ type: 'string', const: value });
@@ -17,10 +19,14 @@ const account = { account_id: id };
 const scope = { ...account, conversation_id: id };
 const attachment = object({ attachment_id: id, type: choices('image', 'file'), name: text(120) });
 const deliveryState = choices('queued', 'sending', 'accepted', 'failed', 'unknown', 'expired');
+const roomTurn = object({
+  room_id: id, name: text(60), assistants: array(text(24)), mentions: array(text(24)), delegated: { type: 'boolean' },
+  history: array(object({ sender: text(128), text: text(1200) }))
+}, ['room_id', 'name', 'assistants', 'mentions', 'history']);
 const event = object({
   ...scope, event_id: id, message_id: text(512), time_ms: cursor,
   content: { oneOf: [object({ type: literal('text'), text: text(16384) }), object({ type: literal('attachments') })] },
-  can_reply: { type: 'boolean' }, attachments: array(attachment), preferred_name: text(24)
+  can_reply: { type: 'boolean' }, attachments: array(attachment), preferred_name: text(24), room: roomTurn
 }, ['account_id', 'conversation_id', 'event_id', 'message_id', 'time_ms', 'content', 'can_reply']);
 const result = object({
   ...scope, delivery_id: id, request_id: id,
@@ -30,7 +36,7 @@ const result = object({
 const status = object({
   accounts: array(object({
     ...scope, state: choices('unbound', 'binding', 'online', 'offline', 'expired', 'degraded', 'disabled'),
-    welcome_state: deliveryState
+    welcome_state: deliveryState, preferred_name: text(24)
   }, ['account_id', 'state'])),
   receive_types: array(choices('text', 'image', 'file')), send_types: array(choices('text', 'link', 'image', 'file')), link_format: literal('text')
 });
@@ -39,17 +45,17 @@ const errorResult = object({ code: { type: 'string', pattern: '^[a-z_]{1,64}$' }
 const windowTitle = { type: 'string', minLength: 1, maxLength: 140, pattern: '^[^<>\\x00-\\x1f\\x7f]+$' };
 
 export const tools = [
-  ['weixin_channel_status', 'List your granted accounts and channel capabilities.', object({}), status],
-  ['weixin_read_events', 'Read events in cursor order. Omit cursor to resume from your acknowledged position. Set wait_ms to wait for a message when the queue is empty. Pass window_title (and optionally window_id) to bind this chat as a switchable route.',
+  ['weixin_channel_status', 'List your granted accounts and channel capabilities. Show preferred_name, account_id and state when choosing accounts.', object({}), status],
+  ['weixin_read_events', 'Read events in cursor order. Omit cursor to resume from your acknowledged position. Set wait_ms to wait for a message when the queue is empty. Pass window_title to bind the personal chat. For a group chat, use a separate chat and its exact room:<ID> as window_id.',
     object({ ...account, cursor, limit: { type: 'integer', minimum: 1, maximum: 100 },
       wait_ms: { type: 'integer', minimum: 0, maximum: maxEventWaitMs },
-      window_id: id,
+      window_id: windowId,
       window_title: windowTitle }, ['account_id']),
     object({ next_cursor: cursor, events: array(event) })],
   ['weixin_ack_events', 'Acknowledge that all events through this returned cursor were processed.',
-    object({ ...account, cursor, window_id: id, window_title: windowTitle }, ['account_id', 'cursor']), object({ cursor })],
+    object({ ...account, cursor, window_id: windowId, window_title: windowTitle }, ['account_id', 'cursor']), object({ cursor })],
   ['weixin_send_message', 'Queue text, an approved HTTPS link, an image or a file to an authorized conversation. Reuse request_id to retry.',
-    object({ ...scope, request_id: id, reply_to: id, content },
+    object({ ...scope, request_id: id, reply_to: id, room_assistant: text(24), content },
       ['account_id', 'conversation_id', 'request_id', 'content']), result],
   ['weixin_delivery_status', 'Read the delivery state by delivery ID. Accepted means upstream accepted the send.',
     object({ ...account, delivery_id: id }), result],
@@ -61,8 +67,8 @@ export const tools = [
 }));
 
 const chineseDescriptions = {
-  weixin_channel_status: '列出已授权的微信账号和通道能力。',
-  weixin_read_events: '按游标读取消息和已授权的附件引用。省略 cursor 可从上次确认的位置继续。设置 wait_ms 可静默等待。传入 window_title（可选 window_id）即可把当前聊天绑定为一条独立可切换线路，并在工作台显示。',
+  weixin_channel_status: '列出已授权的微信账号和通道能力。选择账号时展示称呼（preferred_name）、账号编号和状态，未设置称呼时标明未设置。',
+  weixin_read_events: '按游标读取消息和已授权的附件引用。省略 cursor 可从上次确认的位置继续。设置 wait_ms 可静默等待。个人聊天传 window_title。群聊请使用独立聊天窗口，并传该群聊的 room:<ID> 作为 window_id。',
   weixin_ack_events: '确认已处理到指定游标的全部消息。',
   weixin_send_message: '向已授权的会话投递文字、已授权的 HTTPS 链接、图片或文件。重试沿用相同 request_id。',
   weixin_delivery_status: '按投递 ID 查询状态。accepted 表示微信平台已受理。',

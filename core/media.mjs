@@ -64,7 +64,7 @@ export function incomingAttachment(item) {
     if (typeof key !== 'string' || key.length > 64) return;
     try { unwrapKey(key); } catch { return; }
   }
-  return { type: kind, name, fullUrl: source.full_url, query: source.encrypt_query_param, key };
+  return { type: kind, name, ...(kind === 'file' && /^[a-f0-9]{32}$/iu.test(payload.md5) && { md5: payload.md5.toLowerCase() }), fullUrl: source.full_url, query: source.encrypt_query_param, key };
 }
 
 function cdnUrl(fullUrl, operation, query, fileKey) {
@@ -90,7 +90,7 @@ function unwrapKey(value) {
   throw new Error('invalid_media_key');
 }
 
-export async function fetchMedia(attachment, request = fetch) {
+export async function fetchMedia(attachment, request = fetch, observeCipher) {
   const url = cdnUrl(attachment.fullUrl, 'download', attachment.query);
   if (!url) throw new Error('invalid_media_url');
   const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(12000) });
@@ -106,9 +106,12 @@ export async function fetchMedia(attachment, request = fetch) {
     chunks.push(chunk);
   }
   let data = Buffer.concat(chunks, bytes);
+  observeCipher?.(createHash('sha256').update(data).digest('hex'));
   if (attachment.key) {
     const decipher = createDecipheriv('aes-128-ecb', unwrapKey(attachment.key), null);
-    data = Buffer.concat([decipher.update(data), decipher.final()]);
+    try { data = Buffer.concat([decipher.update(data), decipher.final()]); }
+    catch { throw new Error('attachment_decryption_failed'); }
+    if (attachment.md5 && createHash('md5').update(data).digest('hex') !== attachment.md5) throw new Error('attachment_integrity_failed');
   }
   if (!data.length || data.length > mediaLimit) throw new Error('attachment_size_limit');
   return data;

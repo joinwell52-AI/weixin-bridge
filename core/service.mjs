@@ -18,7 +18,7 @@ import { openQrPage } from './qr-page.mjs';
 import { createBindingBot, bindingFailure } from './binding.mjs';
 import { defaultLanguage, localize, readLanguage } from './language.mjs';
 import { configureDefaultProfile, defaultAccount, readDefaultProfile, showSetupQr, writeSetupState } from './setup.mjs';
-import { maxEventWaitMs } from './tools.mjs';
+import { maxEventWaitMs, windowIdPattern } from './tools.mjs';
 import { namePrompt, remarkTip } from './chat-commands.mjs';
 
 let language = defaultLanguage;
@@ -117,7 +117,7 @@ async function runAccount(channel, id, storage, grants, signal, onExpired) {
   }
 }
 function parseWaitArgs(argv) {
-  let title, host = process.env.WX_BRIDGE_HOST_NAME?.trim() || '', accountList = [defaultAccount], allAccounts = false, windowId, waitMs = maxEventWaitMs;
+  let title, profileDir, host = process.env.WX_BRIDGE_HOST_NAME?.trim() || '', accountList = [defaultAccount], allAccounts = false, windowId, waitMs = maxEventWaitMs;
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     const next = argv[i + 1];
@@ -129,6 +129,7 @@ function parseWaitArgs(argv) {
       i++;
     }
     else if (flag === '--all-accounts') { allAccounts = true; }
+    else if (flag === '--profile-dir' && next?.trim()) { profileDir = resolve(next); i++; }
     else if (flag === '--window-id' && next !== undefined) { windowId = next.trim(); i++; }
     else if (flag === '--wait-ms' && next !== undefined) { waitMs = Number(next); i++; }
     else throw new RequestError('invalid_command');
@@ -136,16 +137,16 @@ function parseWaitArgs(argv) {
   if (!title || title.length > 140 || /[<>\x00-\x1f\x7f]/u.test(title) ||
       (!allAccounts && (!accountList.length || !accountList.every(validAlias))) ||
       !Number.isInteger(waitMs) || waitMs < 1 || waitMs > maxEventWaitMs ||
-      (windowId !== undefined && !/^[a-zA-Z0-9_.-]{1,128}$/.test(windowId))) {
+      (windowId !== undefined && !new RegExp(windowIdPattern).test(windowId))) {
     throw new RequestError('invalid_arguments');
   }
   const fullTitle = host && !title.startsWith(host + ' · ') ? host + ' · ' + title : title;
   if (fullTitle.length > 140 || /[<>\x00-\x1f\x7f]/u.test(fullTitle)) throw new RequestError('invalid_arguments');
-  return { accountIds: [...new Set(accountList)], allAccounts, windowTitle: fullTitle, windowId, waitMs };
+  return { profileDir, accountIds: [...new Set(accountList)], allAccounts, windowTitle: fullTitle, windowId, waitMs };
 }
 
 async function runWaitCommand(argv) {
-  const { accountIds: fixedAccounts, allAccounts, windowTitle, windowId, waitMs } = parseWaitArgs(argv);
+  const { profileDir, accountIds: fixedAccounts, allAccounts, windowTitle, windowId, waitMs } = parseWaitArgs(argv);
   const stop = new AbortController();
   const halt = () => stop.abort();
   process.once('SIGINT', halt);
@@ -154,8 +155,9 @@ async function runWaitCommand(argv) {
     while (!stop.signal.aborted) {
       let port = process.env.WX_MCP_PORT;
       let secret = process.env.WX_MCP_TOKEN;
-      if (!port || !secret) {
-        const defaults = readDefaultProfile();
+      if (profileDir || !port || !secret) {
+        const defaults = readDefaultProfile(profileDir ? {WX_MCP_DATA_DIR: profileDir} : process.env);
+        if (profileDir && !defaults) throw new RequestError('listener_profile_missing');
         port = defaults?.WX_MCP_PORT;
         secret = defaults?.WX_MCP_TOKEN;
       }
@@ -473,6 +475,19 @@ async function main() {
           ? t('免费转发限制创建新隧道，至少等待 5 分钟后重试。', 'The free relay is limiting new tunnels. Waiting at least 5 minutes before retrying.')
           : t('工作台临时转发尚未就绪，将自动重试。', 'Temporary workspace relay is unavailable. Retrying.'))
       }).catch(() => console.error(t('微信桥工作台无法启动。', 'Weixin Bridge workspace could not start.'))));
+    }
+    if (setup && !adapter && grants.has('local')) {
+      const { watchDesktopQueues, registerQueue } = await import('../adapters/conversation/desktop-queue.mjs');
+      if (process.env.WX_BRIDGE_QUEUE_THREAD) {
+        try {
+          const { desktopQueueTarget } = await import('../adapters/conversation/provider.mjs');
+          const target = await desktopQueueTarget(process.env.WX_BRIDGE_QUEUE_THREAD);
+          const db = new DatabaseSync(join(directory, 'channel.sqlite'));
+          try { registerQueue(db, channel.account(id), target); } finally { db.close(); }
+        } catch { console.error('codex_queue_registration_failed'); }
+      }
+      jobs.push(watchDesktopQueues({ channel, directory, grant: grants.get('local'), signal: shutdown.signal,
+        automaticWorkspace, language }).catch(() => console.error('codex_queue_supervisor_failed')));
     }
     let adapterReady = !adapter, adapterFailed = false;
     if (adapter) {

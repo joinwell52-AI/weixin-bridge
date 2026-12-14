@@ -61,7 +61,7 @@ export function createILinkTransport(credentials, request = fetch) {
       }
       return { cursor: response.get_updates_buf ?? '', messages };
     },
-    async send({ id, peer, token, body, attachment }, signal = new AbortController().signal) {
+    async send({ id, peer, token, body, attachment, onRejected }, signal = new AbortController().signal) {
       let item = { type: 1, text_item: { text: body } };
       if (attachment) {
         try {
@@ -79,7 +79,10 @@ export function createILinkTransport(credentials, request = fetch) {
             context_token: token, item_list: [item] }
         }, signal, 10_000);
         if ((typeof result.ret === 'number' && result.ret !== 0) ||
-            (typeof result.errcode === 'number' && result.errcode !== 0)) return 'failed';
+            (typeof result.errcode === 'number' && result.errcode !== 0)) {
+          onRejected?.([result.ret, result.errcode].filter(Number.isSafeInteger).join('_'));
+          return 'failed';
+        }
         // A bare success code can hide a dropped send when no conversation context exists yet.
         return messageId(result.message_id) || (token && result.ret === 0) ? 'accepted' : 'unknown';
       } catch (error) {

@@ -7,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const packageRoot = process.env.WX_TEST_PACKAGE_ROOT ?? fileURLToPath(new URL('../../', import.meta.url));
 const { askHost } = await import(pathToFileURL(join(packageRoot, 'adapters/conversation/provider.mjs')));
+const { answerRoomTurn } = await import(pathToFileURL(join(packageRoot, 'adapters/conversation/room-service.mjs')));
+const { openStore } = await import(pathToFileURL(join(packageRoot, 'adapters/store.mjs')));
 
 test('HTTP 会话事件按回执读取本轮结果，断线恢复不重复提交，交叉输入不会串话', async t => {
   const tokenEnv = 'WX_CONVERSATION_HTTP_TEST';
@@ -78,6 +80,59 @@ test('HTTP 会话事件按回执读取本轮结果，断线恢复不重复提交
     await assert.rejects(askHost(target, '继续这个任务', options), reason);
   }
   assert.equal(submissions, 5);
+});
+
+test('房间适配器调用两个独立 HTTP 会话，复用上下文和重复投递编号', async t => {
+  const tokenEnv = 'WX_CONVERSATION_HTTP_ROOM_TEST';
+  const old = process.env[tokenEnv];
+  process.env[tokenEnv] = 'fixture-room-token';
+  const received = new Map();
+  const server = createServer(async (req, res) => {
+    const send = (data, code = 200) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+    if (req.headers.authorization !== 'Bearer fixture-room-token') return send({}, 401);
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const match = /^\/api\/sessions\/(docs|analysis)(\/events)?$/u.exec(url.pathname);
+    if (!match) return send({}, 404);
+    const [, session_id, events] = match;
+    if (!events) return send({ id: session_id, status: 'idle' });
+    const item = (type, extra = {}) => ({ id: type, type, session_id, processed_at: '2026-01-01T00:00:00Z', ...extra });
+    if (req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const text = JSON.parse(Buffer.concat(chunks).toString()).events[0].content[0].text;
+      received.set(session_id, JSON.parse(text.slice(text.indexOf('\n') + 1)));
+      return send({ data: [item('user.message', { processed_at: null })] });
+    }
+    if (url.searchParams.get('limit') === '1') return send({ data: [] });
+    return send({ data: [item('session.status_idle', { stop_reason: { type: 'end_turn' } }),
+      item('agent.message', { content: [{ type: 'text', text: session_id + ' result' }] }), item('user.message')] });
+  });
+  const store = openStore(':memory:');
+  t.after(async () => {
+    store.close();
+    if (old === undefined) delete process.env[tokenEnv]; else process.env[tokenEnv] = old;
+    await new Promise(resolve => server.close(resolve));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/api';
+  const names = ['文档助手', '分析助手'];
+  const targets = new Map(names.map((name, index) => [name, {
+    name, kind: 'http-session-events', sessionId: ['docs', 'analysis'][index], tokenEnv, endpoint
+  }]));
+  const delivered = [];
+  const services = { targets, store, channel: async (_tool, args) => { delivered.push(args); } };
+  const history = [{ sender: 'A', text: '这个任务的预算是 100 元。' }];
+  const turn = { account_id: 'training', conversation_id: 'chat', event_id: 'room-event',
+    content: { type: 'text', text: '@文档助手 @分析助手 请核对预算。' }, room: { room_id: 'room', name: '评审', mentions: names, history } };
+  await answerRoomTurn(turn, services);
+  await answerRoomTurn(turn, services);
+  assert.deepEqual([...received.keys()].sort(), ['analysis', 'docs']);
+  for (const input of received.values()) assert.deepEqual(input.history, history);
+  assert.deepEqual(delivered.map(r => [r.room_assistant, r.content.text]).sort(),
+    [['分析助手', 'analysis result'], ['文档助手', 'docs result']].sort());
+  assert.ok(delivered.every(r => r.reply_to === turn.event_id));
+  assert.equal(new Set(delivered.map(r => r.request_id)).size, 2);
 });
 
 

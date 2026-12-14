@@ -19,12 +19,68 @@ const load = path => import(pathToFileURL(join(root, path)));
 const { openChannel } = await load('core/channel.mjs');
 const { createChannelServer, createChannelClient } = await load('core/http.mjs');
 const { createILinkTransport } = await load('core/ilink.mjs');
+const { createHostGroup } = await load('adapters/conversation/workbench-rooms.mjs');
+const { answerRoomTurn } = await load('adapters/conversation/room-service.mjs');
+const { openStore } = await load('adapters/store.mjs');
+const { managePersonalAssistant } = await load('core/room-state.mjs');
+const { configureDefaultProfile } = await load('core/setup.mjs');
 const secrets = Array.from({ length: 2 }, () => randomBytes(32).toString('base64url'));
 const origin = 'https://example.org';
 const training = { id: 'training-app', secret: secrets[0], accounts: ['training'], origins: [origin], allowProactive: true };
 const second = { id: 'other-app', secret: secrets[1], accounts: ['other'], origins: [], allowProactive: false };
 const grants = new Map([[training.id, training], [second.id, second]]);
 const message = (id, peer = 'person-a') => ({ id, peer, text: '我周几上课？', token: 'opaque-' + id, time: 1 });
+function newGroupFromHost(file, account, name) {
+  const writer = new DatabaseSync(file);
+  try {
+    assert.equal(createHostGroup(writer, account, { name }, 'zh-CN').code, 'host_chat_required');
+    return createHostGroup(writer, account, { name, windowId: 'dedicated-group-chat' }, 'zh-CN');
+  }
+  finally { writer.close(); }
+}
+
+test('初始化 MCP 工具创建未绑定的独立配置，保留旧线路和转发设置', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-initialize-'));
+  const clients = [];
+  t.after(async () => {
+    await Promise.all(clients.map(client => client.close()));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const oldProfile = join(directory, 'old');
+  const { settings } = await configureDefaultProfile({ WX_MCP_DATA_DIR: oldProfile });
+  const relayFile = join(oldProfile, 'workspace-relay-config.json');
+  const conversationFile = join(oldProfile, 'conversation.json');
+  await writeFile(relayFile, '{"relayMode":1}');
+  await writeFile(conversationFile, '{"targets":[]}');
+  const requireFromPackage = createRequire(join(root, 'package.json'));
+  const { Client } = requireFromPackage('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = requireFromPackage('@modelcontextprotocol/sdk/client/stdio.js');
+  async function connect(options) {
+    const client = new Client({ name: 'initialize-profile-test', version: '1.0.0' });
+    await client.connect(new StdioClientTransport(options));
+    clients.push(client);
+    return client;
+  }
+  const client = await connect({ command: process.execPath, args: [join(root, 'core/server.mjs')],
+    env: { WX_MCP_DATA_DIR: oldProfile, WX_CONVERSATION_CONFIG: conversationFile } });
+  assert.ok((await client.listTools()).tools.some(tool => tool.name === 'weixin_initialize'));
+  const invalid = await client.callTool({ name: 'weixin_initialize', arguments: { path: oldProfile } });
+  assert.equal(invalid.isError, true);
+  const { structuredContent: initialized } = await client.callTool({ name: 'weixin_initialize', arguments: {} });
+  assert.equal(initialized.state, 'initialized');
+  assert.notEqual(initialized.profile_directory, oldProfile);
+  assert.equal(await readFile(relayFile, 'utf8'), '{"relayMode":1}');
+  assert.equal(await readFile(conversationFile, 'utf8'), '{"targets":[]}');
+  const freshSettings = parseEnv(await readFile(join(initialized.profile_directory, 'channel.env'), 'utf8'));
+  assert.notEqual(freshSettings.WX_MCP_TOKEN, settings.WX_MCP_TOKEN);
+  assert.equal(JSON.stringify(initialized).includes(freshSettings.WX_MCP_TOKEN), false);
+  const { mcpServers } = JSON.parse(await readFile(initialized.mcp_config_path, 'utf8'));
+  const options = mcpServers['weixin-bridge-mcp'];
+  assert.deepEqual(options.env, { WX_MCP_DATA_DIR: initialized.profile_directory });
+  const fresh = await connect(options);
+  const status = await fresh.callTool({ name: 'weixin_channel_status', arguments: {} });
+  assert.deepEqual(status.structuredContent.accounts, [{ account_id: 'weixin', state: 'unbound' }]);
+});
 
 test('通用消息等待在原游标上及时返回新消息，守住账号授权且不自动确认', { timeout: 6000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-window-wait-'));
@@ -871,7 +927,7 @@ test('同一宿主多聊天窗口按聊天分线路，互不撞锁，微信侧�
   channel.commitBatch('training', '', 'c-1', [{ ...message('1'), text: '线路' }]);
   await drain();
   assert.match(sent.at(-1), /当前聊天线路/u);
-  assert.match(sent.at(-1), /Antigravity IDE · 微信桥联调（当前）/u);
+  assert.match(sent.at(-1), /Antigravity IDE · 微信桥联调（个人）（当前）/u);
   assert.match(sent.at(-1), /Antigravity IDE · 前端修复/u);
   // First normal message routes only to active chat A.
   channel.commitBatch('training', 'c-1', 'c-2', [{ ...message('2'), text: '给微信桥联调的消息' }]);
@@ -908,7 +964,7 @@ test('同一宿主多聊天窗口按聊天分线路，互不撞锁，微信侧�
   await new Promise(resolve => setTimeout(resolve, 40));
   channel.commitBatch('training', 'c-5', 'c-6', [{ ...message('6'), text: '线路' }]);
   await drain();
-  assert.match(sent.at(-1), /Antigravity IDE · 微信桥联调（当前）/u);
+  assert.match(sent.at(-1), /Antigravity IDE · 微信桥联调（个人）（当前）/u);
   assert.doesNotMatch(sent.at(-1), /前端修复/u);
 });
 
@@ -954,7 +1010,7 @@ test('weixin-bridge-service wait 零额度静默等待并按真实标题注册�
   const sent = [];
   channel.commitBatch('training', '', 'w-1', [{ ...message('1'), text: '线路' }]);
   await channel.drain('training', { send: async item => { sent.push(item.body); return 'accepted'; } }, grants);
-  assert.match(sent.at(-1), /Antigravity IDE · 零额度联调窗口（当前）/u);
+  assert.match(sent.at(-1), /Antigravity IDE · 零额度联调窗口（个人）（当前）/u);
   // Deliver a normal message and verify the CLI waiter prints JSON and exits 0.
   channel.commitBatch('training', 'w-1', 'w-2', [{ ...message('2'), text: '零额度唤醒测试' }]);
   const [code] = await once(child, 'exit');
@@ -993,6 +1049,72 @@ test('weixin-bridge-service wait 零额度静默等待并按真实标题注册�
   assert.doesNotMatch(sent.at(-1), /远程可停窗口/u);
 });
 
+test('个人线路心跳不会把仍站在房间里的人拉回一对一', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-room-heartbeat-'));
+  const file = join(directory, 'channel.sqlite');
+  const channel = openChannel(file, { currentChat: true, routeGraceMs: 40 });
+  channel.bind('training', 'bot-a', 'person-a');
+  t.after(async () => {
+    channel.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const sent = [];
+  const drain = () => channel.drain('training', { send: async item => { sent.push(item.body); return 'accepted'; } }, grants);
+  const roomWait = channel.waitForEvents(training, {
+    account_id: 'training', wait_ms: 20, window_title: '项目房间'
+  }, AbortSignal.timeout(1000));
+  await roomWait;
+  channel.commitBatch('training', '', 'hb-1', [
+    { ...message('hb1'), text: '建房 项目评审' },
+    { ...message('hb-en'), text: '/room create Project Review' }
+  ]);
+  await drain();
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every(reply => reply.includes('独立对话') && !reply.includes('工作台')));
+  const db = new DatabaseSync(file, { readOnly: true });
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM rooms').get().count, 0);
+  assert.equal(db.prepare('SELECT route_key FROM active_windows WHERE epoch=?').get(channel.account('training').epoch).route_key, '项目房间');
+  db.close();
+  const room = newGroupFromHost(file, channel.account('training'), '项目评审');
+  assert.equal(room.route_key, 'room:' + room.room_id);
+  channel.commitBatch('training', 'hb-1', 'hb-ai', [{ ...message('hb-ai'), text: '@小桥 总结一下' }]);
+  const privateEvents = channel.invoke(training, 'weixin_read_events', { account_id: 'training', window_title: '项目房间' });
+  assert.deepEqual(privateEvents.events, []);
+  const roomEvents = channel.invoke(training, 'weixin_read_events', { account_id: 'training', window_id: room.route_key });
+  assert.deepEqual(roomEvents.events.map(event => event.content.text), ['@小桥 总结一下']);
+  // The room chat's waiter is gone and its grace has elapsed. Membership still stands.
+  await delay(60);
+  const personalStop = new AbortController();
+  const personalWait = channel.waitForEvents(training, {
+    account_id: 'training', wait_ms: 3000, window_title: '老朱专线'
+  }, personalStop.signal);
+  channel.commitBatch('training', 'hb-ai', 'hb-2', [{ ...message('hb2'), text: '线路' }]);
+  await drain();
+  assert.match(sent.at(-1), /项目评审（群聊·1人）（当前）/u);
+  assert.match(sent.at(-1), /老朱专线/u);
+  assert.doesNotMatch(sent.at(-1), /老朱专线（个人）（当前）/u);
+  channel.commitBatch('training', 'hb-2', 'hb-3', [{ ...message('hb3'), text: '还在房间里' }]);
+  await drain();
+  const raced = await Promise.race([
+    personalWait.then(result => result),
+    delay(80).then(() => null)
+  ]);
+  assert.equal(raced, null);
+  personalStop.abort();
+  await assert.rejects(personalWait, /aborted/u);
+  channel.commitBatch('training', 'hb-3', 'hb-4', [{ ...message('hb4'), text: '停掉 项目评审' }]);
+  await drain();
+  assert.match(sent.at(-1), /已停掉线路「项目评审/u);
+  const back = channel.waitForEvents(training, {
+    account_id: 'training', wait_ms: 30, window_title: '老朱专线'
+  }, AbortSignal.timeout(1000));
+  await back;
+  channel.commitBatch('training', 'hb-4', 'hb-5', [{ ...message('hb5'), text: '线路' }]);
+  await drain();
+  assert.match(sent.at(-1), /老朱专线（个人）（当前）/u);
+  assert.match(sent.at(-1), /项目评审（群聊·1人）/u);
+});
+
 test('多账号房间建房、拉人、零额度本地直转、@小桥唤醒 AI 自动全员同步与解散', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-rooms-'));
   const file = join(directory, 'channel.sqlite');
@@ -1018,62 +1140,167 @@ test('多账号房间建房、拉人、零额度本地直转、@小桥唤醒 AI 
   assert.match(sentA.at(-1), /老朱同志/u);
   assert.match(sentB.at(-1), /猪猪侠/u);
   // Owner creates room and invites second member.
-  channel.commitBatch('training', 'a-1', 'a-2', [{ ...message('a2'), text: '建房 项目评审' }]);
+  const room = newGroupFromHost(file, channel.account('training'), '项目评审');
+  const writer = new DatabaseSync(file);
+  // Legacy standalone room workers used per-member subscriptions without an IDE window.
+  writer.prepare('DELETE FROM room_route_chat_ids WHERE room_id=?').run(room.room_id);
+  writer.prepare('INSERT INTO room_assistants VALUES (?,?)').run(room.room_id, '文档助手');
+  writer.prepare('INSERT INTO room_assistants VALUES (?,?)').run(room.room_id, '分析助手');
+  writer.close();
+  await channel.waitForEvents(roomHost, { account_id: 'training', window_id: 'personal-a', window_title: 'A 线路', wait_ms: 10 },
+    AbortSignal.timeout(1000));
+  await assert.rejects(channel.waitForEvents(roomHost, { account_id: 'other', window_id: 'personal-a', window_title: 'A 线路', wait_ms: 10 },
+    AbortSignal.timeout(1000)), /personal_route_already_bound/u);
+  channel.commitBatch('training', 'a-1', 'a-3', [{ ...message('a3'), text: '拉人 猪猪侠' }]);
   await drainAll();
-  assert.match(sentA.at(-1), /已创建房间「项目评审」/u);
-  channel.commitBatch('training', 'a-2', 'a-3', [{ ...message('a3'), text: '拉人 猪猪侠' }]);
-  await drainAll();
-  assert.match(sentA.at(-1), /已将「猪猪侠」加入房间「项目评审」/u);
-  assert.match(sentB.at(-1), /\[老朱同志\] 邀请你加入房间「项目评审」/u);
+  assert.match(sentA.at(-1), /已邀请「猪猪侠」/u);
+  assert.match(sentB.at(-1), /邀请你加入群聊「项目评审」。回复「加群 项目评审」/u);
+  assert.throws(() => channel.invoke(roomHost, 'weixin_read_events', { account_id: 'other', window_id: room.route_key }), /not_found/u);
   // Second member lists routes and enters the room.
-  channel.commitBatch('other', 'b-1', 'b-2', [{ ...message('b2', 'person-b'), text: '线路' }]);
+  channel.commitBatch('other', 'b-1', 'b-accept', [{ ...message('b-accept', 'person-b'), text: '加群 项目评审' }]);
   await drainAll();
-  assert.match(sentB.at(-1), /项目评审（房间·2人）/u);
+  assert.match(sentB.at(-1), /已接受群聊/u);
+  channel.commitBatch('other', 'b-accept', 'b-2', [{ ...message('b2', 'person-b'), text: '线路' }]);
+  await drainAll();
+  assert.match(sentB.at(-1), /项目评审（群聊·2人）/u);
+  assert.doesNotMatch(sentB.at(-1), /项目评审（群聊·2人）（当前）/u);
   channel.commitBatch('other', 'b-2', 'b-3', [{ ...message('b3', 'person-b'), text: '选 1' }]);
   await drainAll();
-  assert.match(sentB.at(-1), /已切换到「项目评审（房间·2人）」/u);
-  // Normal message inside room broadcasts locally at 0 quota without waking AI.
-  const prevCountA = sentA.length;
-  channel.commitBatch('training', 'a-3', 'a-4', [{ ...message('a4'), text: '大家好，评审开始' }]);
+  assert.match(sentB.at(-1), /已切换到「项目评审（群聊·2人）」/u);
+  const beforeHelp = sentB.length;
+  channel.commitBatch('training', 'a-3', 'a-help', ['群聊命令哪些','@小桥 命令哪些','@小桥'].map((text,i)=>({...message('a-help-'+i),text})));
   await drainAll();
-  assert.equal(sentA.length, prevCountA); // No echo back to sender.
-  assert.equal(sentB.at(-1), '[老朱同志]：大家好，评审开始');
+  assert.equal(sentB.length, beforeHelp);
+  assert.equal(sentA.slice(-3).filter(x=>x.startsWith('群聊帮助')).length, 3);
+  assert.deepEqual(channel.invoke(roomHost,'weixin_read_events',{account_id:'training',window_id:room.route_key}).events, []);
+  const beforeBroadcast = sentA.length;
+  // Normal message inside room broadcasts locally at 0 quota without waking AI.
+  channel.commitBatch('training', 'a-help', 'a-4', [{ ...message('a4'), text: '大家好，评审开始' }]);
+  await drainAll();
+  assert.equal(sentA.length, beforeBroadcast);
+  assert.equal(sentB.at(-1), '[项目评审][老朱同志]：大家好，评审开始');
   assert.deepEqual(channel.invoke(roomHost, 'weixin_read_events', { account_id: 'training' }).events, []);
   // @小桥 message wakes AI and broadcasts AI's single reply to both members.
-  channel.commitBatch('other', 'b-3', 'b-4', [{ ...message('b4', 'person-b'), text: '@小桥 总结一下' }]);
+  channel.commitBatch('other', 'b-3', 'b-4', [{ ...message('b4', 'person-b'), text: '@文档助手 @分析助手 总结一下' }]);
   await drainAll();
-  assert.equal(sentA.at(-1), '[猪猪侠]：@小桥 总结一下');
+  assert.equal(sentA.at(-1), '[项目评审][猪猪侠]：@文档助手 @分析助手 总结一下');
   // Query actual room route_key via SQLite to simulate the bound IDE window reading the room.
   const reader = new DatabaseSync(file, { readOnly: true });
   const roomRow = reader.prepare('SELECT * FROM rooms WHERE name=?').get('项目评审');
   reader.close();
-  const woken = channel.invoke(roomHost, 'weixin_read_events', { account_id: 'other', window_id: roomRow.route_key });
+  const server = createChannelServer(channel, roomGrants);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const call = createChannelClient({ port: server.address().port, secret: roomHost.secret });
+  let woken;
+  try {
+    woken = await call('weixin_read_events', { account_id: 'other', window_id: roomRow.route_key });
+  } finally {
+    await new Promise(done => server.close(done));
+  }
   assert.equal(woken.events.length, 1);
-  assert.equal(woken.events[0].content.text, '@小桥 总结一下');
-  // AI sends 1 reply; bridge automatically fans it out to training as well.
-  channel.invoke(roomHost, 'weixin_send_message', {
-    account_id: 'other', conversation_id: woken.events[0].conversation_id,
-    request_id: 'ai-room-reply-1', reply_to: woken.events[0].event_id,
-    content: { type: 'text', text: '小桥总结：需求评审已通过。' }
-  });
+  assert.equal(woken.events[0].content.text, '@文档助手 @分析助手 总结一下');
+  assert.deepEqual(woken.events[0].room.mentions, ['文档助手', '分析助手']);
+  assert.deepEqual(woken.events[0].room.history, [{ sender: '老朱同志', text: '大家好，评审开始' }]);
+  const reply = { account_id: 'other', conversation_id: woken.events[0].conversation_id, reply_to: woken.events[0].event_id };
+  const store = openStore(join(directory, 'turns.sqlite'));
+  const calls = [];
+  const worker = {
+    store, channel: (tool, input) => channel.invoke(roomHost, tool, input),
+    targets: new Map(woken.events[0].room.mentions.map(name => [name, {
+      name, kind: 'http-session-events', endpoint: 'http://127.0.0.1:12345', sessionId: name
+    }])),
+    ask: async (target, input) => {
+      calls.push(target.name);
+      assert.deepEqual(JSON.parse(input.slice(input.indexOf('\n') + 1)).history, woken.events[0].room.history);
+      return target.name + '的意见';
+    }
+  };
+  try {
+    await answerRoomTurn(woken.events[0], worker);
+    await answerRoomTurn(woken.events[0], worker);
+    assert.deepEqual(calls, ['文档助手', '分析助手']);
+  } finally { store.close(); }
   await drainAll();
-  assert.equal(sentB.at(-1), '小桥总结：需求评审已通过。');
-  assert.equal(sentA.at(-1), '小桥总结：需求评审已通过。');
-  // Rename and dissolve room.
-  channel.commitBatch('training', 'a-4', 'a-5', [{ ...message('a5'), text: '改房名 终审会' }]);
+  for (const sent of [sentA, sentB]) {
+    assert.deepEqual(sent.slice(-2), ['【项目评审 · 文档助手】\n文档助手的意见', '【项目评审 · 分析助手】\n分析助手的意见']);
+  }
+  await channel.waitForEvents(roomHost, { account_id: 'other', window_id: 'personal-b', window_title: 'B线路', wait_ms: 10 },
+    AbortSignal.timeout(1000));
+  channel.commitBatch('other', 'b-4', 'b-private', [{ ...message('b-private', 'person-b'), text: '切到 B线路' }]);
+  const settings = new DatabaseSync(file);
+  try {
+    const register = { action: 'register_personal_assistant', name: 'B助手', route_key: 'personal-b' };
+    assert.equal(managePersonalAssistant(settings, roomRow, channel.account('training'), register).code, 'personal_route_required');
+    assert.equal(managePersonalAssistant(settings, roomRow, channel.account('other'), register).ok, true);
+    const { authorization_id } = settings.prepare('SELECT authorization_id FROM room_personal_assistants WHERE room_id=?').get(roomRow.room_id);
+    const approve = { action: 'approve_personal_assistant', authorization_id };
+    assert.equal(managePersonalAssistant(settings, roomRow, channel.account('other'), approve).ok, false);
+    assert.equal(managePersonalAssistant(settings, roomRow, channel.account('training'), approve).ok, true);
+    channel.commitBatch('training', 'a-4', 'a-delegated', [{ ...message('a-delegated'), text: '@B助手 请复核' }]);
+    const personalAddress = { account_id: 'other', window_id: 'personal-b' };
+    const turn = channel.invoke(roomHost, 'weixin_read_events', personalAddress).events[0];
+    assert.equal(turn.content.text, '@B助手 请复核');
+    assert.equal(turn.room.delegated, true);
+    assert.deepEqual(turn.room.mentions, ['B助手']);
+    assert.ok(turn.room.history.some(m => m.text === '文档助手的意见'));
+    assert.deepEqual(channel.invoke(roomHost, 'weixin_read_events', { account_id: 'training', window_id: room.route_key }).events, []);
+    await drainAll();
+    const bCount = sentB.length;
+    const send = { account_id: 'other', conversation_id: turn.conversation_id, request_id: 'b-room-reply',
+      reply_to: turn.event_id, room_assistant: 'B助手', content: { type: 'text', text: '已复核。' } };
+    const receipt = channel.invoke(roomHost, 'weixin_send_message', send);
+    assert.equal(channel.invoke(roomHost, 'weixin_send_message', send).delivery_id, receipt.delivery_id);
+    await drainAll();
+    assert.equal(sentA.at(-1), '【项目评审 · B助手】\n已复核。');
+    assert.equal(sentB.length, bCount);
+    assert.equal(channel.invoke(roomHost, 'weixin_delivery_status', { account_id: 'other', delivery_id: receipt.delivery_id }).state, 'accepted');
+    assert.equal(managePersonalAssistant(settings, roomRow, channel.account('training'), {
+      action: 'register_personal_assistant', name: 'A助手', route_key: 'personal-a'
+    }).ok, true);
+    channel.commitBatch('training', 'a-delegated', 'a-two', [{ ...message('a-two'), text: '@A助手 @B助手 都说说' }]);
+    const aTurn = channel.invoke(roomHost, 'weixin_read_events', { account_id: 'training', window_id: 'personal-a' }).events.at(-1);
+    const bTurn = channel.invoke(roomHost, 'weixin_read_events', personalAddress).events.at(-1);
+    assert.deepEqual(aTurn.room.mentions, ['A助手']);
+    assert.deepEqual(bTurn.room.mentions, ['B助手']);
+    assert.deepEqual(aTurn.room.history, bTurn.room.history);
+    assert.equal(managePersonalAssistant(settings, roomRow, channel.account('other'),
+      { action: 'remove_personal_assistant', authorization_id }).ok, true);
+    assert.throws(() => channel.invoke(roomHost, 'weixin_send_message', { ...send, request_id: 'revoked' }), /not_found/u);
+  } finally { settings.close(); }
+  channel.commitBatch('training', 'a-two', 'a-help', [{ ...message('a-help'), text: '群聊帮助' }]);
   await drainAll();
-  assert.match(sentA.at(-1), /已将房间改名为「终审会」/u);
-  channel.commitBatch('training', 'a-5', 'a-6', [{ ...message('a6'), text: '解散房间' }]);
+  const help=sentA.at(-1);
+  for(const cmd of ['「群成员」','「成员」','「工作台」','「继续」','「补看」','「协作状态」','@协作 @','5 分钟内','@小桥 看图片','@小桥 读文件','「拉人 称呼」','「改群名 新名称」','「解散群聊」','「确认解散」'])assert.ok(help.includes(cmd),cmd);
+  assert.equal(help.split('\n\n').length,6);
+  assert.ok(help.split('\n').every(line=>line.length<=22));
+  assert.match(help,/【群主专用】[\s\S]*「确认解散」$/u);
+  channel.commitBatch('training', 'a-help', 'a-members', [{ ...message('a-members'), text: '/group members' }]);
   await drainAll();
-  assert.match(sentA.at(-1), /已解散房间「终审会」/u);
+  assert.match(sentA.at(-1), /群主/u);
+  assert.match(sentA.at(-1), /AI 助手 · @小桥.*@A助手/u);
+  channel.commitBatch('training', 'a-members', 'a-5', [{ ...message('a5'), text: '改群名 终审会' }]);
+  await drainAll();
+  assert.match(sentA.at(-1), /已将群聊改名为「终审会」/u);
+  channel.commitBatch('training', 'a-5', 'a-6', [{ ...message('a6'), text: '解散群聊' }]);
+  await drainAll();
+  assert.match(sentA.at(-1), /回复「确认解散」/u);
+  channel.commitBatch('training', 'a-6', 'a-7', [{ ...message('a7'), text: '确认解散' }]);
+  await drainAll();
+  assert.match(sentA.at(-1), /已解散群聊「终审会」/u);
+  assert.throws(() => channel.invoke(roomHost, 'weixin_send_message', {
+    ...reply, request_id: 'late-answer', content: { type: 'text', text: '迟到回复' }
+  }), /not_found/u);
 });
 
 test('房间内图片和文件由微信桥下载后零额度转给在场成员，AI 回复的图片同步全员', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-room-media-'));
+  let fileReads=0;
   const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('room-image')]);
-  const channel = openChannel(join(directory, 'channel.sqlite'), {
+  const file = join(directory, 'channel.sqlite');
+  const channel = openChannel(file, {
     currentChat: true,
-    fetchAttachment: async attachment => attachment.type === 'image' ? png : Buffer.from('文件内容')
+    fetchAttachment: async attachment => attachment.type === 'image' ? png : (++fileReads, Buffer.from('文件内容'))
   });
   channel.bind('training', 'bot-a', 'person-a');
   channel.bind('other', 'bot-b', 'person-b');
@@ -1090,12 +1317,19 @@ test('房间内图片和文件由微信桥下载后零额度转给在场成员�
   };
   channel.commitBatch('training', '', 'a-1', [{ ...message('a1'), text: '称呼 老朱同志' }]);
   channel.commitBatch('other', '', 'b-1', [{ ...message('b1', 'person-b'), text: '称呼 猪猪侠' }]);
-  channel.commitBatch('training', 'a-1', 'a-2', [{ ...message('a2'), text: '建房 评审' }]);
-  channel.commitBatch('training', 'a-2', 'a-3', [{ ...message('a3'), text: '拉人 猪猪侠' }]);
-  channel.commitBatch('other', 'b-1', 'b-2', [{ ...message('b2', 'person-b'), text: '选 1' }]);
+  const hostedGroup = newGroupFromHost(file, channel.account('training'), '评审');
+  channel.commitBatch('training', 'a-1', 'a-3', [{ ...message('a3'), text: '拉人 猪猪侠' }]);
+  channel.commitBatch('other', 'b-1', 'b-2', [
+    { ...message('b-accept', 'person-b'), text: '进房 评审' },
+    { ...message('b2', 'person-b'), text: '选 1' }
+  ]);
   await drainAll();
+  assert.throws(() => channel.invoke(host, 'weixin_read_events', {
+    account_id: 'other', window_id: hostedGroup.route_key
+  }), /not_found/u);
   sentA.length = 0; sentB.length = 0;
-  channel.commitBatch('training', 'a-3', 'a-4', [{ ...message('a4'), text: '', attachments: [
+  const sharedAt=Date.now()+1;
+  channel.commitBatch('training', 'a-3', 'a-4', [{ ...message('a4'),time:sharedAt, text: '', attachments: [
     { type: 'image', fullUrl: 'x', query: 'x' }, { type: 'file', name: '方案.txt', fullUrl: 'y', query: 'y' }] }]);
   assert.equal(await channel.relayRoomMedia('training'), 2);
   assert.equal(await channel.relayRoomMedia('training'), 0); // Already relayed, no duplicates.
@@ -1105,5 +1339,411 @@ test('房间内图片和文件由微信桥下载后零额度转给在场成员�
   assert.deepEqual(kinds.sort(), ['file', 'image', 'text']);
   assert.ok(sentB.find(item => item.attachment?.type === 'image').attachment.data.equals(png));
   assert.equal(sentB.find(item => item.attachment?.type === 'file').attachment.name, '方案.txt');
+  channel.commitBatch('other','b-2','b-3',[{...message('no-picture','person-b'),time:sharedAt+1,text:'@小桥 看图'}]);
+  const wrong = channel.groupQueueEvent(host, hostedGroup.room_id, 0);
+  const sharedContext=await channel.roomImageContext(host,wrong);
+  assert.match(sharedContext,/view_image/);
+  assert.doesNotMatch(sharedContext,/方案.txt/);
+  const lookup=new DatabaseSync(file);
+  lookup.prepare("UPDATE deliveries SET state='failed' WHERE account_id='other' AND json_extract(body,'$.type')='image'").run();
+  assert.match(await channel.roomImageContext(host,wrong), /重新发图/);
+  lookup.close();
+  channel.commitBatch('training','a-4','a-5',[{...message('image-question'),time:sharedAt+2,text:'@小桥 看图片'}]);
+  const right = channel.groupQueueEvent(host,hostedGroup.room_id,wrong.seq);
+  const context = await channel.roomImageContext(host,right);
+  assert.match(context,/view_image/);
+  assert.deepEqual(await readFile(JSON.parse(context.split('\n').at(-1))[0]),png);
+  assert.doesNotMatch(context,/方案.txt/);
+  channel.commitBatch('training','a-5','a-doc',[{...message('doc-question'),time:sharedAt+3,text:'@小桥 读文件'}]);
+  const doc = channel.groupQueueEvent(host,hostedGroup.room_id,right.seq);
+  const priorReads=fileReads;
+  const [docContext,duplicate]=await Promise.all([channel.roomImageContext(host,doc),channel.roomImageContext(host,doc)]);
+  assert.equal(duplicate,docContext);
+  assert.equal(fileReads,priorReads+1);
+  channel.commitBatch('other','b-3','b-file',[{...message('shared-file','person-b'),time:sharedAt+4,text:'@小桥 识别文件'}]);
+  const sharedFile=channel.groupQueueEvent(host,hostedGroup.room_id,doc.seq);
+  assert.match(await channel.roomImageContext(host,sharedFile),/文件内容/);
+  const receiptDb=new DatabaseSync(file);
+  receiptDb.prepare("UPDATE deliveries SET state='failed' WHERE account_id='other' AND json_extract(body,'$.type')='file'").run();
+  receiptDb.close();
+  assert.doesNotMatch(await channel.roomImageContext(host,sharedFile),/文件内容/);
+  assert.match(docContext,/方案\.txt/);
+  assert.doesNotMatch(docContext,/view_image/);
+  assert.match(docContext,/文件内容/);
+  channel.commitBatch('training','a-doc','a-6',[{...message('expired'),time:sharedAt+300001,text:'@小桥 识别图片'}]);
+  assert.match(await channel.roomImageContext(host,channel.groupQueueEvent(host,hostedGroup.room_id,sharedFile.seq)),/重新发图/);
   assert.deepEqual(channel.invoke(host, 'weixin_read_events', { account_id: 'training' }).events, []);
+});
+
+test('desktop Queue resumes the registered personal cursor without replay and stops on unlink', async t => {
+  const { registerQueue, watchDesktopQueues } = await load('adapters/conversation/desktop-queue.mjs');
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-queue-'));
+  const path = join(directory, 'channel.sqlite');
+  const channel = openChannel(path, { currentChat: true });
+  const db = new DatabaseSync(path);
+  const stop = new AbortController();
+  let running;
+  t.after(async () => {
+    stop.abort(); await running; db.close(); channel.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  channel.bind('training', 'bot-a', 'person-a');
+  channel.setStatus('training', 'online');
+  const target = { kind: 'codex-queue', sessionId: 'personal-id', name: 'Personal', command: 'test', workspace: directory };
+  const args = { account_id: 'training', window_id: target.sessionId, window_title: target.name };
+  registerQueue(db, channel.account('training'), target);
+  channel.commitBatch('training', '', 'one', [message('1')]);
+  const old = channel.invoke(training, 'weixin_read_events', args);
+  channel.invoke(training, 'weixin_ack_events', { ...args, cursor: old.next_cursor });
+  const seen = [], sent = [];
+  const {desktopTitleReader}=await load('adapters/conversation/provider.mjs');
+  const index=join(directory,'session_index.jsonl');
+  await writeFile(index,JSON.stringify({id:target.sessionId,thread_name:'Personal'}));
+  running = watchDesktopQueues({ directory, channel, grant: training, signal: stop.signal,
+    titleReader:t=>desktopTitleReader(t,directory),
+    resolveTarget: async id => { assert.equal(id, target.sessionId); return target; },
+    ask: async (to, text) => { seen.push([to.sessionId, text]); return 'QUEUE_TEST_OK'; } });
+  await delay(100);
+  await writeFile(index,[{id:target.sessionId,thread_name:'Personal'},{id:target.sessionId,thread_name:'猪猪侠的微信聊天'},{id:'another',thread_name:'其他聊天'}].map(x=>JSON.stringify(x)).join('\n')+'\n{');
+  const label=()=>db.prepare('SELECT label FROM chat_routes WHERE route_key=?').get(target.sessionId)?.label;
+  for(let n=0;n<50&&label()!=='Codex · 猪猪侠的微信聊天';n++)await delay(100);
+  assert.equal(label(),'Codex · 猪猪侠的微信聊天');
+  assert.equal(db.prepare('SELECT title FROM codex_queue_routes WHERE route_key=?').get(target.sessionId).title,'猪猪侠的微信聊天');
+  channel.commitBatch('training', 'one', 'two', [{ ...message('2'), text: 'second message' }]);
+  for (let i = 0; i < 60 && !JSON.stringify(sent).includes('QUEUE_TEST_OK'); i++) {
+    await delay(75);
+    await channel.drain('training', { send: async item => { sent.push(item); return 'accepted'; } }, grants);
+  }
+  assert.deepEqual(seen, [[target.sessionId, 'second message']]);
+  assert.match(JSON.stringify(sent), /QUEUE_TEST_OK/);
+  assert.match(JSON.stringify(sent), /猪猪侠的微信聊天/);
+  assert.equal(db.prepare('SELECT ack FROM route_subscriptions WHERE route_key=?').get(target.sessionId).ack, 2);
+  db.prepare('DELETE FROM personal_routes WHERE route_key=?').run(target.sessionId);
+  assert.equal(db.prepare('SELECT count(*) n FROM codex_queue_routes').get().n, 0);
+});
+
+const generatedPng=Buffer.from('89504e470d0a1a0a','hex');
+test('生成图只取该窗口该轮完成的图片，拒绝其他路径、输入附件和混合轮次',async t=>{
+  const {generatedTurnImages}=await load('adapters/conversation/provider.mjs');
+  const home=await mkdtemp(join(tmpdir(),'wxbr-generated-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const session='11111111-2222-3333-4444-555555555555',id='exec-'+session;
+  const dir=join(home,'generated_images',session);
+  await mkdir(dir,{recursive:true});
+  const savedPath=join(dir,id+'.png');
+  await writeFile(savedPath,generatedPng);
+  const image={type:'imageGeneration',id,savedPath,status:'completed'},user={type:'userMessage'};
+  const read=(...items)=>generatedTurnImages(session,{status:'completed',items:[user,...items]},home);
+  assert.deepEqual(read(image),[generatedPng]);
+  assert.deepEqual(read({...image,savedPath:join(home,'other.png')},{...image,status:'failed'},{...image,type:'imageView'}),[]);
+  assert.deepEqual(read(user,image),[]);
+});
+test('Codex 群聊队列接收群主和成员的点名，只回群一次，忽略普通消息',async t=>{
+  const {registerGroupQueue,watchDesktopQueues}=await load('adapters/conversation/desktop-queue.mjs');
+  const directory=await mkdtemp(join(tmpdir(),'wxbr-group-'));
+  const file=join(directory,'channel.sqlite'),channel=openChannel(file,{currentChat:true});
+  const db=new DatabaseSync(file), stop=new AbortController();
+  const grant={...training,accounts:['training','other'],mediaDirectory:directory},sent=[],seen=[];
+  let running;
+  t.after(async()=>{stop.abort();await running;db.close();channel.close();await rm(directory,{recursive:true,force:true});});
+  channel.bind('training','bot-a','person-a');channel.bind('other','bot-b','person-b');
+  const owner=channel.account('training'),room=newGroupFromHost(file,owner,'开心农场');
+  const target={kind:'codex-queue',sessionId:'dedicated-group-chat',command:'test',workspace:directory};
+  registerGroupQueue(db,owner,room.room_id,target);
+  db.prepare('INSERT INTO room_members VALUES (?,?,?,?)').run(room.room_id,'other','member',Date.now());
+  db.prepare('INSERT OR REPLACE INTO active_windows VALUES (?,?,?,?)').run(channel.account('other').epoch,room.route_key,room.name,Date.now());
+  channel.commitBatch('training','','a',[{...message('a'),time:Date.now()+1,text:'@小桥 在吗亲'}]);
+  channel.commitBatch('other','','b',[{...message('b','person-b'),text:'大家好'},{...message('c','person-b'),text:'@小桥 天气不好'}]);
+  registerGroupQueue(db,owner,room.room_id,target);
+  running=watchDesktopQueues({channel,grant,directory,signal:stop.signal,resolveTarget:async id=>{assert.equal(id,target.sessionId);return target;},
+    ask:async(to,input,opts)=>{seen.push([input,opts.eventId]);opts.onQueued();if(seen.length===1){opts.onGeneratedImage(generatedPng);opts.onGeneratedImage(generatedPng);}return '收到'+seen.length;}});
+  for(let i=0;i<40 && seen.length<2;i++) await delay(100);
+  assert.equal(seen.length,2); assert.match(seen[0][0],/只读公开联网搜索/);assert.match(seen[0][0],/在吗亲/u);assert.match(seen[1][0],/天气不好/u);
+  assert.ok(seen[0][1] && seen[0][1]!==seen[1][1]);
+  for(const id of grant.accounts){
+    const got=[],images=[];await channel.drain(id,{send:async item=>{if(item.attachment)images.push(item.attachment.data);else got.push(item.body);return 'accepted';}},new Map([[grant.id,grant]]));
+    assert.deepEqual(images,[generatedPng]);assert.deepEqual(got.filter(x=>x.startsWith('【开心农场')),['【开心农场 · 小桥】\n收到1','【开心农场 · 小桥】\n收到2']);
+  }
+  assert.equal(db.prepare('SELECT cursor FROM codex_group_queues').get().cursor,3);
+});
+test('微信内登记个人 AI、审批、群聊点名与撤销，无工作台也可用', async t => {
+  const {registerQueue, watchDesktopQueues} = await load('adapters/conversation/desktop-queue.mjs');
+  const directory = await mkdtemp(join(tmpdir(),'wxbr-register-'));
+  const file = join(directory,'channel.sqlite');
+  const channel = openChannel(file,{currentChat:true});
+  const db = new DatabaseSync(file), stop = new AbortController();
+  const grant = {...training,accounts:['training','other'],mediaDirectory:directory}, sent = {training:[],other:[]}, seen=[];
+  let running;
+  t.after(async()=>{stop.abort();await running;db.close();channel.close();await rm(directory,{recursive:true,force:true});});
+  channel.bind('training','bot-a','person-a');channel.bind('other','bot-b','person-b');
+  let rejectPeer = false;
+  const peerPackets=[];
+  const drain = async()=>{ for (const id of grant.accounts) await channel.drain(id,{send:async item=>{if(rejectPeer && id==='training' && item.body.startsWith('【开心农场')) {peerPackets.push(item.body);return 'failed';}sent[id].push(item.body);return 'accepted';}},new Map([[grant.id,grant]])); };
+  let i=0;
+  const send=async(id,text)=>{
+    const item={...message(String(++i),id==='training'?'person-a':'person-b'),time:Date.now()+i,text};
+    channel.commitBatch(id,channel.account(id).cursor,String(i),[item]);
+    await drain();return sent[id].at(-1);
+  };
+  const target = id=>({name:id,sessionId:id,kind:'codex-queue',command:'test',workspace:directory});
+  for(const id of grant.accounts) {
+    const key=id+'-private';
+    registerQueue(db,channel.account(id),target(key));
+    await channel.waitForEvents(grant,{account_id:id,window_id:key,window_title:key,wait_ms:10},AbortSignal.timeout(1000));
+  }
+  assert.match(await send('other','登记我的AI'),/切换/);
+  const room = newGroupFromHost(file,channel.account('training'),'开心农场');
+  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','选 1');
+  const before=sent.other.length;
+  assert.match(await send('training','登记我的AI'),/training-private/);
+  assert.equal(sent.other.length,before);
+  assert.match(await send('training','登记我的AI 1 老朱助手'),/公开到群里/);
+  assert.equal(db.prepare('select count(*) n from room_personal_assistants').get().n,0);
+  assert.match(await send('training','确认登记AI'),/已加入/);
+  assert.match(await send('other','登记我的AI'),/other-private/);
+  assert.match(await send('other','登记我的AI 1 小桥'),/不能叫小桥/);
+  assert.match(await send('other','登记我的AI 1 猪猪助手'),/公开到群里/);
+  assert.match(await send('other','确认登记AI'),/等待群主/);
+  assert.match(sent.training.at(-1),/批准AI 猪猪助手/);
+  assert.match(await send('other','批准AI 猪猪助手'),/只有群主/);
+  assert.match(await send('training','批准AI 猪猪助手'),/已批准/);
+  assert.match(await send('other','群成员'),/@猪猪助手/);
+  await send('training','@猪猪助手 你好');
+  running=watchDesktopQueues({channel,grant,directory,signal:stop.signal,resolveTarget:async id=>target(id),
+    collaborationWaitMs:200,
+    ask:async(to,input,opts)=>{seen.push([to.sessionId,input]);
+      if (input.includes('你是协作助手')) {
+        if (input.includes('超时用例') && to.sessionId==='other-private') { opts.onQueued();return new Promise(()=>{}); }
+        return '草稿-'+to.sessionId;
+      }
+      opts.onQueued();
+      if(input.includes('你主持本轮协作') && input.includes('汇总失败演练'))throw Error('host_turn_failed');
+      if(input.includes('你主持本轮协作'))return '最终方案';
+      if(seen.length===1)opts.onGeneratedImage(generatedPng);return '大家好';}});
+  for(let j=0;j<35 && !sent.other.at(-1)?.includes('大家好');j++){await delay(100);await drain();}
+  assert.equal(seen.length,1);assert.equal(seen[0][0],'other-private');assert.equal(db.prepare("SELECT count(DISTINCT account_id) n FROM deliveries WHERE request_id LIKE 'room-image-%' AND state='accepted'").get().n,2);
+  assert.match(seen[0][1],/允许使用宿主提供的只读公开联网搜索和天气工具/);
+  assert.match(seen[0][1],/禁止访问或引用个人聊天和私有文件/);
+  assert.doesNotMatch(seen[0][1],/不执行工具操作/);
+  assert.match(seen[0][1],/开心农场/);assert.doesNotMatch(seen[0][1],/确认登记AI/);
+  for(const id of grant.accounts) assert.equal(sent[id].at(-1),'【开心农场 · 猪猪助手】\n大家好');
+  const {registerGroupQueue}=await load('adapters/conversation/desktop-queue.mjs');
+  registerGroupQueue(db,channel.account('training'),room.room_id,target('dedicated-group-chat'));
+  rejectPeer=true;
+  await send('other','@ 所有 @猪猪助手 @小桥 在吗');
+  for(let j=0;j<55 && seen.length<4;j++){await delay(100);await drain();}
+  assert.deepEqual(seen.slice(1).map(x=>x[0]).sort(),['dedicated-group-chat','other-private','training-private']);
+  await delay(120);await drain();
+  assert.equal(peerPackets.length,1);
+  for(const who of ['小桥','猪猪助手','老朱助手'])assert.ok(peerPackets[0].includes('【开心农场 · '+who+'】'));
+  assert.equal(sent.other.filter(x=>x.includes('有 AI 回复未送达')).length,1);
+  rejectPeer=false;
+  const missed=await send('training','补看');
+  for(const who of ['小桥','猪猪助手','老朱助手'])assert.ok(missed.includes('【开心农场 · '+who+'】'));
+  assert.match(await send('training','补看'),/暂无/);
+  const shared=await send('other','群聊记录');
+  assert.equal(await send('training','群聊记录'),shared);
+  for(const who of ['小桥','猪猪助手','老朱助手'])assert.ok(shared.includes('【'+who+'】大家好'));
+  assert.match(await send('other','@协作'),/小桥统一回复/);
+  for (const question of ['@ 协作 降低成本','@collab 超时用例']) {
+    const before=seen.length;
+    await send('other',question);
+    for(let n=0;n<45 && seen.length<before+3;n++){await delay(75);await drain();}
+    await drain();
+    assert.equal(seen.length,before+3);
+    const [session,prompt]=seen.at(-1);
+    assert.equal(session,'dedicated-group-chat');
+    assert.match(prompt,/草稿-training-private/);
+    if(question.includes('超时')) assert.doesNotMatch(prompt,/草稿-other-private/);
+    else assert.match(prompt,/草稿-other-private/);
+    for(const id of grant.accounts) {
+      const body=sent[id].at(-1);
+      assert.match(body,/本轮分工\n小桥 · 主持讨论/);
+      assert.match(body,/协作汇总\n最终方案/);
+      for(const [key,input] of seen.slice(before,before+2)){
+        const name=key==='training-private'?'老朱助手':'猪猪助手';
+        const role=input.split('你是协作助手「'+name+'」。')[1].split('。')[0];
+        assert.ok(body.includes(name+' · '+role+'（'));
+      }
+      assert.match(body,/最终方案/);
+      if(question.includes('超时')) assert.match(body,/猪猪助手.*已入队，等待超时/);
+      assert.ok(!sent[id].some(s=>s?.includes('草稿-')));
+    }
+  }
+  const count=seen.length;
+  assert.match(await send('other','@协作 @不存在 问题'),/已批准/);
+  const start=await send('other','@协作 @老朱助手 汇总失败演练');
+  assert.match(start,/协作开始/);
+  assert.doesNotMatch(start,/猪猪助手/);
+  for(let n=0;n<55 && !sent.other.at(-1).includes('未经小桥汇总');n++){await delay(75);await drain();}
+  assert.equal(seen.length,count+2);
+  assert.match(sent.other.at(-1),/模型执行失败[\s\S]*草稿-training-private/);
+  assert.doesNotMatch(sent.other.at(-1),/草稿-other-private/);
+  const prior=sent.training.length;
+  assert.match(await send('other','协作状态'),/汇总失败/);
+  assert.equal(sent.training.length,prior);
+  assert.match(await send('other','撤销AI 猪猪助手'),/已撤销/);
+  assert.doesNotMatch(await send('training','群成员'),/@猪猪助手/);
+});
+test('群聊全体点名与 Markdown 只读预览', async t => {
+  const {roomMentions}=await load('core/chat-commands.mjs');
+  const {groupDocument}=await load('core/group-document.mjs');
+  for(const text of ['@ 所有 chatgpt6.3 更新了什么？','＠　所有，读图','@  all help','@所有 读文件','＠所有，看图片','@all @A read this file'])
+    assert.deepEqual(roomMentions(text,['A','B']),['小桥','A','B']);
+  assert.deepEqual(roomMentions('＠ 协作 @所有 读图',['A']),['小桥']);
+  assert.deepEqual(roomMentions('@协作社 你好',['A']),[]);
+  assert.deepEqual(roomMentions('@ 严小M 为什么',['严小M']),['严小M']);
+  assert.deepEqual(roomMentions('a@ 所有 你好',['A']),[]);
+  assert.deepEqual(roomMentions('@所有人类 你好',['A']),[]);
+  const dir=await mkdtemp(join(tmpdir(),'wxbr-md-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,'计划.md');
+  await writeFile(path,'# 项目计划\n正文'.repeat(1000));
+  const preview=await groupDocument([path]);
+  assert.match(preview,/# 项目计划/);
+  assert.match(preview,/"truncated":true/);
+  assert.ok(!preview.includes(dir));
+});
+
+
+test('群额度按账号暂停，重启不重投，继续私下恢复，拒收后等新上下文',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'wxbr-budget-'));
+  const file=join(dir,'channel.sqlite');
+  const open=()=>openChannel(file,{currentChat:true,packetLimit:3});
+  let ch=open();
+  const db=new DatabaseSync(file);
+  t.after(async()=>{db.close();ch.close();await rm(dir,{recursive:true,force:true});});
+  ch.bind('training','bot-a','person-a');ch.bind('other','bot-b','person-b');
+  const room=newGroupFromHost(file,ch.account('training'),'额度测试');
+  db.prepare('INSERT INTO room_members VALUES (?,?,?,?)').run(room.room_id,'other','member',Date.now());
+  db.prepare('INSERT OR REPLACE INTO active_windows VALUES (?,?,?,?)').run(ch.account('other').epoch,room.route_key,room.name,Date.now());
+  let i=0;
+  function send(id,text){
+    const m=message(String(++i),id==='other'?'person-b':'person-a');
+    ch.commitBatch(id,ch.account(id).cursor,String(i),[{...m,time:Date.now()+100,text}]);
+  }
+  const sent=[];
+  const drain=(reject=false)=>ch.drain('other',{send:async item=>{
+    sent.push(item.body);if(reject){item.onRejected(-2);return 'failed';}return 'accepted';
+  }},new Map());
+  send('other','在吗');
+  for(let n=1;n<=5;n++)send('training','测试'+n);
+  await drain();assert.equal(sent.length,3);assert.match(sent[1],/继续/);assert.match(sent[2],/上限/);
+  ch.close();ch=open();await drain();assert.equal(sent.length,3);
+  send('other','继续');await drain();assert.equal(sent.length,5);
+  assert.match(sent.at(-1),/测试5/);
+  assert.equal(db.prepare("SELECT count(*) n FROM room_messages WHERE body='继续'").get().n,0);
+  send('other','新轮次');send('training','遭拒');send('training','暂存');
+  await drain(true);assert.equal(sent.length,6);
+  await drain();assert.equal(sent.length,6);
+  send('other','继续');await drain();
+  assert.equal(sent.filter(x=>x.includes('暂存')).length,1);
+  assert.equal(sent.filter(x=>x.includes('漏发消息')&&x.includes('遭拒')).length,1);
+});
+test('入队确认前暂时断开只重试一次，提交后只查询原回合',async()=>{
+  const {reliableAsk}=await load('adapters/conversation/group-delivery.mjs');
+  for(const dispatch of [false,true]){
+    let calls=0;
+    const value=await reliableAsk(async(_t,_i,o)=>{
+      if(!calls++){if(dispatch)o.onDispatch();throw Error('host_disconnected');}
+      assert.equal(o.recover,dispatch);return 'ok';
+    },{},'test',{});
+    assert.equal(value,'ok');assert.equal(calls,2);
+  }
+});
+test('群转发用最新凭据，拒收后成员发言私下补看，不重复发送',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'wxbr-missed-'));
+  const file=join(dir,'channel.sqlite'), channel=openChannel(file,{currentChat:true});
+  const db=new DatabaseSync(file);
+  t.after(async()=>{db.close();channel.close();await rm(dir,{recursive:true,force:true});});
+  channel.bind('training','bot-a','person-a');channel.bind('other','bot-b','person-b');
+  const room=newGroupFromHost(file,channel.account('training'),'联调');
+  db.prepare('INSERT INTO room_members VALUES (?,?,?,?)').run(room.room_id,'other','member',Date.now());
+  db.prepare('INSERT OR REPLACE INTO active_windows VALUES (?,?,?,?)').run(channel.account('other').epoch,room.route_key,room.name,Date.now());
+  let i=0;
+  function send(id,text) {
+    const m=message(String(++i),id==='other'?'person-b':'person-a');
+    channel.commitBatch(id,channel.account(id).cursor,String(i),[{...m,time:Date.now()+100,text}]);
+    return m.token;
+  }
+  const sent=[];
+  const drain=state=>channel.drain('other',{send:async item=>{sent.push(item);return state;}},new Map());
+  send('other','你好');send('training','消息一');
+  const latest=send('other','继续');
+  await drain('failed');
+  assert.equal(sent.at(-1).token,latest);
+  send('training','消息二');await drain('unknown');
+  const token=send('other','在吗');
+  await drain('accepted');
+  assert.equal(sent.at(-1).token,token);
+  assert.match(sent.at(-1).body,/漏发消息.*\n.*消息一/u);
+  assert.doesNotMatch(sent.at(-1).body,/消息二/u);
+  send('other','补看');await drain('accepted');
+  assert.match(sent.at(-1).body,/暂无/u);
+  send('training','消息三');await drain('failed');
+  send('other','补看');await drain('accepted');
+  assert.match(sent.at(-1).body,/消息三/u);
+  for (const tag of ['甲','乙','丙']) send('training',tag.repeat(620));
+  await drain('failed');
+  const start=sent.length;
+  send('other','我没看到');await drain('accepted');
+  const packets=sent.slice(start).map(item=>item.body);
+  assert.equal(packets.length,3);
+  for(const tag of ['甲','乙','丙'])assert.equal(packets.filter(body=>body.includes(tag.repeat(620))).length,1);
+  send('other','补看');await drain('accepted');
+  assert.match(sent.at(-1).body,/暂无/u);
+});
+
+test('群成员回群收取图文、文件与 AI 回复，附件拒收等新来信，退群后不补发',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'wxbr-all-'));
+  const file=join(dir,'channel.sqlite');
+  const channel=openChannel(file,{currentChat:true,fetchAttachment:async a=>a.type==='file'?Buffer.from('text'):Buffer.from('89504e470d0a1a0a','hex')});
+  const db=new DatabaseSync(file);
+  t.after(async()=>{db.close();channel.close();await rm(dir,{recursive:true,force:true});});
+  channel.bind('training','bot-a','person-a'); channel.bind('other','bot-b','person-b');
+  const room=newGroupFromHost(file,channel.account('training'),'同步');
+  const epoch=channel.account('other').epoch;
+  const joinRoom=()=>db.prepare('INSERT INTO room_members VALUES (?,?,?,?)').run(room.room_id,'other','member',Date.now());
+  joinRoom();
+  function focus(route){ db.prepare('INSERT OR REPLACE INTO active_windows VALUES (?,?,?,?)').run(epoch,route,route,Date.now()); }
+  focus(room.route_key);
+  channel.commitBatch('other','','1',[{...message('b','person-b'),time:Date.now()}]);
+  focus('private');
+  channel.commitBatch('training','','1',[{...message('a'),text:'@小桥 看图片',time:Date.now(),attachments:[{type:'image',name:'image'},{type:'file',name:'test.md'}]}]);
+  const grant={...training,accounts:['training','other']};
+  const turn=channel.groupQueueEvent(grant,room.room_id,0);
+  channel.invoke(grant,'weixin_send_message',{account_id:'training',conversation_id:turn.conversation_id,request_id:'ai-answer',reply_to:turn.event_id,room_assistant:'小桥',content:{type:'text',text:'回复内容'}});
+  assert.equal(await channel.relayRoomMedia('training'),2);
+  const seen=[];
+  let reject=true;
+  const drain=()=>channel.drain('other',{send:async item=>{
+    seen.push(item.attachment?.type??item.body);
+    if(reject&&item.attachment?.type==='file'){item.onRejected('-2');return 'failed';}
+    return 'accepted';
+  }},new Map());
+  await drain();assert.deepEqual(seen,[]);
+  focus(room.route_key);await drain();
+  assert.equal(seen.length,4);assert.match(seen[0],/看图片/);assert.match(seen[1],/回复内容/);
+  assert.deepEqual(seen.slice(2),['image','file']);
+  reject=false;await drain();assert.equal(seen.length,4);
+  channel.commitBatch('other','1','2',[{...message('b2','person-b'),time:Date.now(),text:'继续'}]);
+  await drain();assert.deepEqual(seen.slice(4),['file']);
+  focus('private');
+  channel.commitBatch('training','1','2',[{...message('a2'),text:'仅限原成员'}]);
+  db.prepare('DELETE FROM room_members WHERE account_id=?').run('other');
+  joinRoom();focus(room.route_key);await drain();assert.equal(seen.length,5);
+});
+test('Excel 群文件提取工作表、数值和公式，损坏文件明确提示',async t=>{
+  const {homedir}=await import('node:os');
+  const py=join(homedir(),'.cache','codex-runtimes','codex-primary-runtime','dependencies','python','python.exe');
+  const dir=await mkdtemp(join(tmpdir(),'wxbr-workbook-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,'test.xlsx');
+  const make=spawnSync(py,['-I','-X','utf8','-c',"import openpyxl,sys; w=openpyxl.Workbook(); w.active.title='数据'; w.active.append([5,6,'=A1*B1']); w.create_sheet('汇总'); w.save(sys.argv[1])",path],{windowsHide:true});
+  if(make.error?.code==='ENOENT')return t.skip('Codex Python runtime unavailable');
+  assert.equal(make.status,0);
+  const {groupDocument}=await load('core/group-document.mjs');
+  const preview=await groupDocument([path]);
+  assert.match(preview,/数据、汇总/);assert.match(preview,/A1:5.*B1:6.*C1:=A1\*B1/);
+  await writeFile(path,'broken');assert.match(await groupDocument([path]),/Excel 解析失败/);
 });

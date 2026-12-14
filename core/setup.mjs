@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
@@ -108,6 +108,15 @@ export function readDefaultProfile(env = process.env) {
     throw new RequestError('setup_existing_profile');
   }
   return settings;
+}
+
+export async function initializeFreshProfile(env = process.env) {
+  const parent = dirname(defaultProfileDirectory(env));
+  mkdirSync(parent, { recursive: true });
+  const directory = mkdtempSync(join(parent, 'Weixin-Bridge-Fresh-'));
+  const { hostFile } = await configureDefaultProfile({ WX_MCP_DATA_DIR: directory });
+  return { state: 'initialized', profile_directory: directory, mcp_config_path: hostFile,
+    account_id: defaultAccount, next_action: 'load_mcp_config_then_connect' };
 }
 
 export function writeSetupState(directory, values) {

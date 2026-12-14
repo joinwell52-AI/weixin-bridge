@@ -18,7 +18,7 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.2.7 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.7/weixin-bridge-mcp-0.2.7.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.7)。
+- **离线安装包** — [下载 0.2.8 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.8/weixin-bridge-mcp-0.2.8.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.8)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -29,6 +29,12 @@
 [单独下载 Windows ZIP](https://github.com/joinwell52-AI/weixin-bridge/releases/download/codex-launcher-v0.1.0/Codex-MultiModel-Windows-x64.zip) · [使用说明与源码](tools/codex-multimodel-launcher/README.md)
 
 [Codex多模型启动器（CodexMM Launcher）· 独立开源仓库与新版 Windows 安装包](https://github.com/joinwell52-AI/CodexMM)
+
+## 0.2.8 更新
+
+- 个人线路和群聊线路分开管理。群内可用「成员」查看成员，用「@所有」分别提问，或用「@协作」让助手分工汇总。
+- 支持群内图片和文件转发，改进附件解析、回复分发与线路名称显示。
+- CodeFlowMu 专属线路保留任务授权和专属工作台。切到该线路后发「任务列表」或「工作台」，切回个人线路后再发「工作台」可打开微信桥个人入口。CodeFlowMu 独立安装的微信桥需单独升级。
 
 ## 选择接入方式
 
@@ -56,7 +62,7 @@
 | 图片和文件 | 宿主可在自己的授权目录收发图片和文件，单个附件上限 16 MiB。 |
 | 个人工作台 | 在原会话发送「工作台」或「我的工作台」，打开可切换的聊天线路列表和个人文件。支持在网页一键切换当前聊天线路，以及批量上传、重命名和下载个人文件。管理员授权的文件夹可查看和下载。[预览工作台](examples/workbench.html) |
 | 多账号和通用接入 | 一个桥进程可管理多个已授权的机器人账号，按宿主授权隔离。`weixin_connect` 可传 `account_id`（例如 `weixin2`）再扫一个微信号。其他应用可通过标准 MCP 工具复用微信收发、附件和投递状态查询。 |
-| 多人房间 | 已绑定的微信号可发「建房」「拉人」「进房」「退房」「改房名」「解散房间」「成员」。房间内普通消息由本机零额度转发，并带发信人称呼；「@小桥」才把该条交给当前聊天。工作台可查看成员和房间。 |
+| 群聊 | 在 Codex 等宿主中新开独立对话，连接微信时选择「群聊线路」并填写群名。微信工作台不能建群。微信里可以发「拉人」「加群」「退群」「改群名」「解散群聊」「群成员」。群聊内普通消息由本机转发，并带发信人称呼。 |
 
 <details>
 <summary>查看工作台实图</summary>
@@ -65,28 +71,29 @@
 
 </details>
 
-## 多账号接入与多人房间聊天
+## 多账号接入与群聊
 
-一个微信桥后台可同时接入多个微信号，并把「**每人一条私人线路**」与「**公用多人房间**」清晰分开：
+一个微信桥后台可同时接入多个微信号，并把「**每人一条私人线路**」与「**群聊线路**」清晰分开：
 
 1. **多账号一键扫码接入**：在 MCP 宿主调用 `weixin_connect` 时可传 `account_id`（例如 `weixin2` 或 `"new"` 自动分配新编号），直接弹窗扫码加入第二个微信号，后台热加载生效、无需重启主服务。若本机已存在绑定账号且未指定目标，宿主会先列出已有账号供确认，避免误绑。
-2. **私人线路 vs 公用房间**：每个人平日在自己的私人聊天线路与 AI 单独对话，上下文完全隔离；需要多人协作时，创建一个公用房间线路并拉入其他已绑定成员。成员在微信发送「线路」仅可见「本人私有线路 + 自己加入的房间」，回「选 序号」即可在私人窗口与多人房间之间自由切换。
-3. **日常聊天 0 额度本地直转（文字 / 图片 / 文件）**：进入同一房间且已激活微信会话的成员之间，发送普通文字、图片或文件时，由本机微信桥直接下载并带 `[称呼]：` 标识转发给房内其他在场成员，**不唤醒 AI、消耗 0 模型额度**。
-4. **`@小桥` 按需唤醒 AI 并全员同步**：只有当消息中包含 `@小桥`（或 `@xiaoqiao`，或在工作台将房间设为全程模式）时，才会唤醒当前房间的 AI 聊天窗口；AI 只需调用一次 `weixin_send_message` 回复（文字、图片或文件），微信桥会自动同步分发给房内其他在场成员。
-5. **工作台「成员与房间」面板**：在微信发送「工作台」打开手机页面，可直接查看所有已接入成员、一键建房、切换房间 AI 唤醒模式、拉人进房或解散房间。
+2. **个人线路与群聊线路**。同一微信号可以绑定多个个人话题，每个话题有独立的对话记录。群聊只能在新对话中创建，同名群聊也各自独立。先选线路类型，再选微信账号或扫码，扫码不属于线路类型。每个人平日在自己的私人聊天线路与 AI 单独对话，上下文完全隔离；需要多人协作时，创建一个群聊线路并拉入其他已绑定成员。成员在微信发送「线路」仅可见「本人私有线路 + 自己加入的群聊」，回「选 序号」即可在私人窗口与群聊之间自由切换。
+3. **日常聊天 0 额度本地直转（文字 / 图片 / 文件）**：进入同一群聊且已激活微信会话的成员之间，发送普通文字、图片或文件时，由本机微信桥直接下载并带 `[群名][称呼]：` 标识转发给群内其他在场成员，并回显给发信人自己，**不唤醒 AI、消耗 0 模型额度**。
+4. **点名群聊 AI**：用 `@小桥` 或 `@xiaoqiao` 叫默认 AI。配置额外助手后，也可用 `@文档助手` 等名称点名。多个助手可读同一段群聊上下文，署名回复发给在场成员。[配置及运行说明](docs/multi-account-room-spec.md#本地运行方式)
+5. **工作台「成员与群聊」面板**：管理已有群聊，邀请成员、配置群聊助手或确认解散群聊。个人线路保留自己独立的聊天记录。
 
-| 微信端房间指令 | 英文 / 斜杠别名 | 说明 |
+| 微信端群聊命令 | 英文 / 斜杠别名 | 说明 |
 | --- | --- | --- |
+| `群聊帮助` | `/group help` | 查看群聊命令 |
 | `称呼 <名字>` | `Call me <name>` | 设置本账号显示称呼（支持无空格写法，如 `称呼猪猪侠`） |
-| `建房 <房间名>` | `/room create <name>` | 将当前线路创建为多人房间（默认 `@小桥` 唤醒 AI） |
-| `拉人 <称呼或账号>` | `/invite <name>` | 房主邀请其他已绑定微信号加入当前房间并发送进房通知 |
-| `进房 <房间名>` | `/join <name>` | 加入指定房间并切换过去（也可通过 `线路` → `选 序号` 进入） |
-| `退房` | `/leave` | 退出当前房间 |
-| `改房名 <新名称>` | `/room rename <name>` | 房主修改当前房间名称 |
-| `解散房间` | `/room dissolve` | 房主解散当前房间 |
-| `成员` | `/members` | 查看当前房间成员与称呼列表 |
+| `建群 <群名>` | `/group create <name>` | 仅提示在宿主中新开独立对话并选择群聊线路 |
+| `拉人 <称呼或账号>` | `/group invite <name>` | 群主邀请其他已绑定微信号加入当前群聊并发送加群通知 |
+| `加群 <群名或邀请编号>` | `/group join <name or invite ID>` | 接受有效邀请，再通过 `线路` → `选 序号` 进入 |
+| `退群` | `/group leave` | 退出当前群聊 |
+| `改群名 <新名称>` | `/group rename <name>` | 群主修改当前群名称 |
+| `解散群聊` → `确认解散` | `/group dissolve` → `/group dissolve confirm` | 群主两步解散当前群聊 |
+| `群成员` | `/group members` | 查看群主、成员与已登记的 AI |
 
-> **提示**：未发送过入站消息的微信号处于未激活状态，无法接收微信主动下发；新接入成员需先在微信向机器人发送任意一句话激活会话，再接收房间邀请与直转消息。详见 [多账号与多人房间设计文档](docs/multi-account-room-spec.md)。
+> **提示**：未发送过入站消息的微信号处于未激活状态，无法接收微信主动下发；新接入成员需先在微信向机器人发送任意一句话激活会话，再接收群聊邀请与直转消息。详见 [多账号与群聊设计文档](docs/multi-account-room-spec.md)。
 
 ## 插件如何分工
 
@@ -102,13 +109,17 @@
 
 在 MCP 宿主（Antigravity IDE、Cursor、Codex 等）内可直接连接微信。登记 `weixin-bridge-mcp` 时，首次安装可省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`。在宿主聊天里调用 `weixin_connect`，微信桥会打开本机扫码页；手机确认后，微信收发在后台运行。微信要求配对码时，直接在扫码页输入。已经绑定的账号会继续使用原配置，多开聊天窗口共享同一个后台通道，并各自以独立聊天线路在线等待、互不冲突。
 
+新聊天接入时先选 **个人线路**或 **群聊线路**。个人线路仅绑定一个微信。群聊线路需要群聊名称和独立聊天，创建者成为群主。已授权的微信可复用，首次扫码后在宿主完成线路登记。
+
 新建默认配置时，手机确认扫码授权后，在原微信会话发一条「你好」。小桥会回复欢迎语并询问怎么称呼你。微信桥会用随 npm 包安装的即页开通工作台，通过模式 `0` 把入口发回同一会话。Windows x64 找不到 `cloudflared` 时会下载并校验官方客户端。临时转发不可用时，可继续收发微信文字，稍后在微信里发「工作台」重试。已有手工配置继续使用自己的发布服务和转发模式。
 
 也可运行 `weixin-bridge-service setup` 创建默认本机配置并打开扫码页。微信桥会自动分配并保存端口，生成可导入宿主的 `mcp_config.json`。授权失效后，在宿主里重新调用 `weixin_connect`，或运行 `weixin-bridge-service setup --repair` 用同一个微信重新绑定。AI 会话接入和手机表单分别按下文配置。
 
+**从零开始或测试首次安装**时，在本机 MCP 调用 `weixin_initialize`。它创建独立的空白配置，保留原有绑定、线路和文件。用返回的 `mcp_config_path` 替换宿主中的微信桥配置条目（包括环境变量），重新加载后调用 `weixin_connect` 扫码。扫码后在手机发「你好」。
+
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.7) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.8) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -116,7 +127,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.7'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.8'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

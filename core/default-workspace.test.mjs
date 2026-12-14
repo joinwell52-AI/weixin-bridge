@@ -212,3 +212,58 @@ test('默认工作台服务遍历 grant.accounts 全量账号，新增账号 wei
     { path: '/v1/files/open', account_id: 'weixin2' }
   ]);
 });
+
+for (const [reason, expected] of [['relay_rate_limited', /限流.*自动发送/u], ['relay_unavailable', /暂不可用.*自动发送/u]])
+test(reason + ' 期间逐条回复口令，恢复后补发链接', { timeout: 7000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-notices-'));
+  const grant = { id: 'local', accounts: ['weixin'], origins: [] };
+  const channelConfig = join(directory, 'channel.json');
+  await writeFile(channelConfig, JSON.stringify({ autoWorkspace: true, hosts: [grant] }));
+  const progress = join(directory, 'workspace-progress.json');
+  await writeFile(progress, JSON.stringify({ epoch: 'a', welcomed: true, cursor: 1 }));
+  const events = [{ seq: 1, id: 'old', command: 'workbench', text: '工作台' },
+    { seq: 2, id: 'first', command: 'workbench', text: '工作台' }];
+  const notices = [];
+  const channel = {
+    account: () => ({ epoch: 'a', conversation: 'chat' }),
+    workspaceEvents: (_, after = 0) => events.filter(e => e.seq > after),
+    invoke: (_, name, args) => notices.push(args)
+  };
+  const stop = new AbortController();
+  const options = { channel, grant, directory, channelConfig, signal: stop.signal };
+  const service = runDefaultWorkspace(options, {
+    async openTunnel() { throw new Error(reason); }
+  });
+  const restart = new AbortController();
+  t.after(async () => {
+    stop.abort();
+    restart.abort();
+    await service;
+    await rm(directory, { recursive: true, force: true });
+  });
+  await delay(150);
+  events.push({ seq: 3, id: 'chat', text: '你好' },
+    { seq: 4, id: 'second', command: 'workbench', text: '工作台' },
+    { seq: 5, id: 'file', command: 'files', text: '我的文件' });
+  await delay(1100);
+  stop.abort();
+  await service;
+  assert.deepEqual(notices.map(n => n.reply_to), ['first', 'second', 'file']);
+  assert.match(notices[1].content.text, expected);
+  assert.match(notices[2].content.text, /我的文件/u);
+  assert.equal(JSON.parse(await readFile(progress, 'utf8')).cursor, 1);
+  const links = [];
+  await runDefaultWorkspace({ ...options, signal: restart.signal }, {
+    async openTunnel(_, port, signal) {
+      return { origin: 'https://test.trycloudflare.com', closed: once(signal, 'abort'), close() {} };
+    },
+    async startPublisher(config, secret, { signal, onReady }) { onReady(); await once(signal, 'abort'); },
+    async checkPublic() {},
+    async call(port, secret, path) {
+      links.push(path);
+      if (links.length === 3) restart.abort();
+      return { data: { state: 'accepted' } };
+    }
+  });
+  assert.deepEqual(links, ['/v1/workbench/open', '/v1/workbench/open', '/v1/files/open']);
+});

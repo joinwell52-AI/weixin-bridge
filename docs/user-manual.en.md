@@ -99,3 +99,19 @@ The same server provides four CodeFlowMu task tools. Use `weixin_cfm_get_task_co
 - If the QR code expires, start a fresh pairing attempt. The terminal shows whether WeChat accepted the welcome message.
 - If a form link fails, check the expiry, HTTPS relay and form publisher. Ask the host to retrieve the saved result or issue a new link.
 - If tool descriptions still use the previous language, reconnect that MCP server so the host discovers the new descriptions.
+
+## Images and files in group chats
+
+Post an image or file, then send “@xiaoqiao read this image” or “@xiaoqiao read this file” in the same group within 5 minutes. Add a question or mention multiple assistants by name from /members. Senders and recipients may ask about the latest shared group image or file. Send /group missed to check missed messages privately. TXT, MD, CSV, TSV, JSON, PDF, DOCX, XLSX and PPTX can be passed to the assistant. Reading them depends on its document tools.
+In a group connected to the Codex desktop queue, send “@collab How can we reduce car rental costs?” Approved personal assistants work in parallel. Xiaoqiao waits up to 90 seconds for their input and posts one synthesis with each assistant’s assignment and response status. Assignments vary by task, including document review, voting, and general analysis. With no personal assistants, Xiaoqiao answers alone. If synthesis fails, authorized public excerpts appear in one fallback reply. Use “@all” for separate answers.
+
+Use “@all read this file” or “@all read this image” for Xiaoqiao and all approved group assistants. UTF-8 text previews cover up to 6,000 characters in total. Windows hosts with Codex bundled Poppler can preview up to three PDF pages.
+
+Group messages, images, files, questions and AI replies go to all members. Mentions select responders only. Messages wait while a member uses another route and resume on return. Leaving cancels pending deliveries. Attachments explicitly rejected by the platform wait up to 24 hours for a new incoming message from the recipient.
+Use /group history for the latest answered group question and /group history 2 for the previous one. Only public turns since joining are shown. Short @all answers may be combined for other members with individual names, waiting up to 8 seconds. Codex Python with openpyxl reads visible XLSX cells and formula text without running formulas or macros.
+
+### Group collaboration and delivery
+
+Send “@collab @Alice @Bob Which plan should we choose?” to invite only those approved assistants. Send /members to check names and /collab status for a private progress report. The workbench shows owners, recent assignments, queued deliveries and your estimated allowance.
+
+WX_GROUP_PACKET_LIMIT defaults to 10 packets per recipient and inbound context. Set it to 2–100 in the channel environment and restart the service. This local estimate cannot change provider limits. Group replies are batched and the last two text packets carry a reminder. At the threshold or after rejection -2, later messages wait for fresh inbound activity. Send /group continue in that group to resume or /group missed to check confirmed failures. Media may expire. Unknown deliveries are never blindly replayed. Acceptance does not prove receipt on the phone.

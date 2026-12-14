@@ -1,16 +1,21 @@
 #!/usr/bin/env node
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createChannelClient } from './http.mjs';
 import { RequestError } from './channel.mjs';
 import { listTools, validArguments } from './tools.mjs';
 import { localize, readLanguage } from './language.mjs';
-import { defaultAccount, readDefaultProfile, readSetupState } from './setup.mjs';
+import { defaultAccount, initializeFreshProfile, readDefaultProfile, readSetupState } from './setup.mjs';
 import { hasDefaultBinding, launchDefaultSetup } from './setup-launcher.mjs';
 import { defaultWorkspaceEnabled, readWorkspaceRuntime, workspaceRelayStarting } from './default-workspace.mjs';
 import { confirmedConversationModel, conversationLabel, conversationModelPattern, validConversationName } from '../adapters/conversation/config.mjs';
 import { runWindowTool } from '../adapters/conversation/window-queue.mjs';
+import { createHostGroup, reservePersonalRoute } from '../adapters/conversation/workbench-rooms.mjs';
+import { validGroupName } from './chat-commands.mjs';
 import {
   createFormsToolCaller,
   formatToolResult,
@@ -18,6 +23,8 @@ import {
   listFormTools,
   readFormsConnection
 } from '../adapters/conversation/forms-mcp.mjs';
+import { desktopQueueTarget } from '../adapters/conversation/provider.mjs';
+import { registerGroupQueue, registerQueue } from '../adapters/conversation/desktop-queue.mjs';
 import packageInfo from '../package.json' with { type: 'json' };
 
 const language = readLanguage();
@@ -54,21 +61,32 @@ const windowTools = windowId && process.env.WX_CONVERSATION_CONFIG ? [{
   } }
 }] : [];
 const routerOnlyTools = new Set(['weixin_read_events', 'weixin_ack_events', 'weixin_send_message']);
+const chatIdPattern = /^[A-Za-z0-9_.-]{1,128}$/u;
 const connectTool = {
   name: 'weixin_connect',
   description: localize(language,
-    '连接微信并统一走扫码确认（默认不静默复用已有绑定；仅在明确复用在线通道时传 reuse: true）。支持通过 account_id（默认 weixin，如 weixin2）一键弹出浏览器二维码绑定多个微信号。推荐 current_chat（当前窗口按聊天线路收发），也可选择 cli_session（登记独立 CLI 会话，后台自动续聊）。',
-    'Connect WeChat with QR scan confirmation (does not silently reuse an existing binding by default; pass reuse: true only when explicitly reusing an online channel). Supports custom account_id (default: weixin, e.g. weixin2) for one-click multi-account browser QR pairing. Use current_chat for per-chat MCP messaging, or cli_session for automatic replies through a registered standalone CLI session.'),
+    '新对话先二选一，个人线路或群聊线路。选定线路后再选账号。复用微信授权传 account_id 和 reuse: true，新增微信传 account_id: new。每个新对话独立登记。Windows Codex 个人和群聊线路均自动走 Queue。',
+    'First select personal or group chat. Then select an existing WeChat account with account_id and reuse: true, or pair a new one with account_id: new. Each chat gets a distinct route.'),
   inputSchema: { type: 'object', properties: {
     account_id: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9_.-]+$',
       description: localize(language, '可选，微信账号别名，默认 weixin；新增第二个微信号可传 weixin2。',
         'Optional WeChat account alias (default: weixin). Pass e.g. weixin2 to pair an additional WeChat account.') },
     repair: { type: 'boolean' },
     reuse: { type: 'boolean', description: localize(language, '仅在明确要求复用已有在线绑定而不扫码确认时设为 true。', 'Set true only to explicitly reuse an existing online binding without QR confirmation.') },
+    route_type: { enum: ['personal', 'group'], description: localize(language, '新聊天接入必选：个人线路或群聊线路。', 'Select a personal or group chat route when connecting a new chat.') },
+    window_id: { type: 'string', pattern: chatIdPattern.source, description: localize(language, '宿主提供的真实、稳定聊天 ID。', 'The real, stable chat ID supplied by the host.') },
+    group_name: { type: 'string', minLength: 1, maxLength: 60, description: localize(language, '群聊线路必填，由创建者指定的群聊名称。', 'Required for a group chat route. The creator names the group.') },
     mode: { enum: ['current_chat', 'cli_session'],
       description: localize(language, '由用户选择。扫码授权本身不会把消息自动推到当前 IDE 窗口。',
         'Choose with the user. QR authorization alone does not push messages into the current IDE chat.') }
   }, additionalProperties: false }
+};
+const initializeTool = {
+  name: 'weixin_initialize',
+  description: localize(language,
+    '按用户要求初始化一套独立、未绑定的本机微信桥配置，用于从零开始或测试。生成可导入的 MCP 配置，保留旧配置和数据。普通扫码与修复绑定使用 weixin_connect。',
+    'When the user requests a fresh setup or test, create an independent, unpaired Weixin Bridge profile and importable MCP config. Keep existing profiles and data. Use weixin_connect for ordinary pairing or repair.'),
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false }
 };
 let forms;
 const formsEnv = process.env.WX_CONVERSATION_FORMS_ENV;
@@ -89,22 +107,29 @@ if (useDefaultProfile && !forms) {
   try { autoWorkspace = defaultWorkspaceEnabled(readDefaultProfile()?.WX_MCP_CONFIG); }
   catch { /* Leave profile diagnostics to the existing connection tools. */ }
 }
-const tools = [...(useDefaultProfile ? [connectTool] : []),
+const tools = [...(useDefaultProfile ? [connectTool, initializeTool] : []),
   ...baseTools.filter(tool => !windowTools.length || !routerOnlyTools.has(tool.name)), ...windowTools,
   ...(forms?.tools ?? (autoWorkspace ? listFormTools(language) : []))];
 const instructions = localize(language, [
-  '微信桥把微信接到宿主。扫码只授权微信收发。当前 IDE 对话通过 MCP 按需收发，自动回复需要另行登记支持续聊的会话。当用户要求「连接微信 / 绑定微信」时，必须先调 weixin_channel_status 检查本机已接入账号：若用户已明确指明具体账号或要求扫码加新号，直接按指定执行；若本机尚无已绑定账号，直接调 weixin_connect 弹窗扫码；若本机已有 1 个或多个已接入账号且用户未明确指定，严禁擅自默认绑定，必须先列出已接入的账号清单并询问用户选择「接入哪个已绑定账号」还是「扫码接入全新微信号（传入新 account_id 如 weixin2/weixin3 调 weixin_connect）」。',
+  '先用 weixin_channel_status 查账号，再用无参 weixin_connect 获取线路选项。用户未明确类型时原样展示 choices，第一步只有个人线路和群聊线路，禁止把扫码、复用账号、CLI 模式列成线路。第二步再选微信账号，按 choices.label 展示称呼、账号和状态，严禁擅自默认绑定。同一个微信号可有多个个人线路，每个话题对应独立聊天。群聊只能新建，必须提供独立新对话和群名。只选择群主微信号，禁止提供复用群聊选项。Codex 返回 codex-queue 时自动续聊，禁止另挂等待或重复回包。',
   '回复微信时，用原消息的账号、会话和 event_id 作为 reply_to。微信桥自动给文字回复加宿主署名。只有用户要求原样回复时，才传 verbatim: true。新安装扫码后，请用户在手机发「你好」。默认当前窗口模式下，微信桥处理欢迎语、帮助、线路、工作台、我的文件和称呼口令。',
   '如果投递仍在排队，可用 weixin_delivery_status 查回执。只有消息已处理后，才用 weixin_ack_events 确认连续处理完成的游标。单纯查收时，不要确认未处理的消息。accepted 表示微信平台受理，手机实收需要核对。',
-  '用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。严禁用 AI 模型或子代理循环空等 weixin_read_events（会消耗模型额度）；支持后台命令的宿主必须运行内置零额度等待命令 weixin-bridge-service wait --title "<当前对话真实标题>" --host "<宿主名>"（底层使用 wait_ms 最长 20000 毫秒长轮询，绝不编造别称、不省略标题裸轮询），空结果在本地进程内静默循环（0 额度），仅在收到非空事件打印 JSON 并退出时唤醒主对话。多个聊天同时等待互不冲突，微信发「线路」按真实窗口名称列出、「选 1」切换，工作台也可点选切换；窗口主动断开时自动移除线路。收到消息则处理、回复原微信（通过 current_chat 传真实窗口名与模型名，正文不要重复手写抬头），并必须在当前聊天窗口同步展示收到的微信消息原文与回复内容（不可只藏在后台或折叠工具调用中），确认游标后再重新拉起本地等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
-  '用户发「工作台」时调用 weixin_open_workbench。若转发不可用，明确告知链接尚未发出。'
+  '仅其他窗口模式下，用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。严禁用 AI 模型或子代理循环空等 weixin_read_events（会消耗模型额度）；支持后台命令的宿主必须运行内置零额度等待命令 weixin-bridge-service wait --title "<当前对话真实标题>" --host "<宿主名>"（底层使用 wait_ms 最长 20000 毫秒长轮询，绝不编造别称、不省略标题裸轮询），空结果在本地进程内静默循环（0 额度），仅在收到非空事件打印 JSON 并退出时唤醒主对话。多个聊天同时等待互不冲突，微信发「线路」按真实窗口名称列出、「选 1」切换，工作台也可点选切换；窗口主动断开时自动移除线路。收到消息则处理、回复原微信（通过 current_chat 传真实窗口名与模型名，正文不要重复手写抬头），并必须在当前聊天窗口同步展示收到的微信消息原文与回复内容（不可只藏在后台或折叠工具调用中），确认游标后再重新拉起本地等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
+  '用户发「工作台」时调用 weixin_open_workbench。若转发不可用，明确告知链接尚未发出。',
+  '消息带 room 时，这是群聊消息。room.history 是共享记录，room.mentions 是被点名的助手。若 room.delegated 为 true，由本聊天直接回答，可分析群内公开资料并使用只读公开联网搜索或天气工具。仅搜索必要的公开关键词，不向外部发送群名、成员身份、聊天原文或文件。勿读取或引用个人聊天、私有文件，勿执行命令或改动文件。用原消息的 reply_to 和 room_assistant 回传公开答复。每条答复使用独立 request_id。'
 ].join('\n'), [
-  'Weixin Bridge connects WeChat to the host. Pairing authorizes messaging. The current IDE chat uses MCP on demand. Automatic replies require a separately registered session that supports resumption. When the user asks to connect or bind WeChat, always call weixin_channel_status first: if the user explicitly named an account or asked to scan a new WeChat, proceed directly; if no account is bound yet, call weixin_connect for QR pairing; if one or more accounts are already bound and the user did not specify which one, never bind a default account silently—list the bound accounts and ask whether to attach to an existing account or scan a brand-new WeChat account (passing a new account_id such as weixin2/weixin3 to weixin_connect).',
+  'Check weixin_channel_status, then call weixin_connect without arguments for the two route choices. Unless specified, show only personal or group chat first. Ask about account reuse or QR pairing separately. Show account choice labels verbatim. Reusing authorization creates a distinct route, never a copy of an existing chat. Groups need a dedicated chat and name. In codex-queue mode never start a second listener or send duplicate replies.',
   'Reply using the original account, conversation and event_id as reply_to. Text replies are signed automatically. Set verbatim: true only when asked for an exact reply. After first-time pairing, ask the user to send “Hello” in WeChat. In the default current-chat setup, Weixin Bridge handles welcome, help, sessions, workspace, My files and preferred-name commands.',
   'If a delivery is queued, use weixin_delivery_status to check it. Use weixin_ack_events only after processing all messages through that cursor. When only checking messages, do not acknowledge unprocessed events. Accepted means WeChat accepted delivery. Confirm device receipt separately.',
-  'When the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. Never loop empty weixin_read_events calls with an AI model or subagent (that burns model quota); if the host can run background shell commands, run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` (long-polling with wait_ms up to 20000 ms; always read the real chat title from the host — never invent an alias or poll without a title). It loops locally with zero token usage and prints JSON and exits only when events arrive; actively disconnecting removes the route immediately. When a message arrives, handle it, reply in the original WeChat conversation (passing the real title and model in current_chat without duplicating the header in the body), always display both the received WeChat message and your reply visibly in the current chat transcript, acknowledge the event, then start the waiter again. If the host cannot keep a task running, report that messaging is on demand.',
-  'For a workspace request, call weixin_open_workbench. If the relay is unavailable, say that no link was sent.'
-].join('\n')) + (windowTools.length ? '\n' + localize(language,
+  'Only for non-Queue windows, when the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. Never loop empty weixin_read_events calls with an AI model or subagent (that burns model quota); if the host can run background shell commands, run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` (long-polling with wait_ms up to 20000 ms; always read the real chat title from the host — never invent an alias or poll without a title). It loops locally with zero token usage and prints JSON and exits only when events arrive; actively disconnecting removes the route immediately. When a message arrives, handle it, reply in the original WeChat conversation (passing the real title and model in current_chat without duplicating the header in the body), always display both the received WeChat message and your reply visibly in the current chat transcript, acknowledge the event, then start the waiter again. If the host cannot keep a task running, report that messaging is on demand.',
+  'For a workspace request, call weixin_open_workbench. If the relay is unavailable, say that no link was sent.',
+  'An event with room is a room turn. Use room.history as shared context and room.mentions to identify requested assistants. If room.delegated is true, answer in this chat using shared room information and read-only public web or weather searches. Search only public keywords. Never transmit chat text, identities or files, access private conversations or files, run commands or modify files. Return public answers using the original reply_to and room_assistant. Give each answer its own request_id.'
+].join('\n')) + (useDefaultProfile ? '\n' + localize(language,
+  '用户明确要求初始化或从零测试时，用 weixin_initialize 创建独立配置。载入返回的配置后再扫码。',
+  'Use weixin_initialize when the user explicitly asks for a fresh setup or test. Load the returned config before pairing.') + '\n' + localize(language,
+  '新聊天接入前先请用户选择个人线路或群聊线路。用真实 window_id；群聊还要请群主给群聊取名。微信已授权且用户选择该账号时传 reuse: true。扫码完成后以同样的线路参数和已确认的 account_id 重新调用一次，传 reuse: true 完成登记。若返回 codex-queue，禁止另起 wait。其他模式收到 listener_window_id 后用它启动 wait --window-id，并用返回的 account_id 启动 wait --account。群聊等待必须传 --profile-dir "<返回的 listener_profile_dir>"，标题使用返回的 group_name。',
+  'Before connecting a new chat, ask the user to choose a personal or group chat route. Use the real window_id and ask the group owner to name the group. Set reuse: true for an authorized account the user selected. After scanning, repeat the same route arguments with the confirmed account_id and reuse: true to register. Never start wait for codex-queue. For other modes start wait with the returned listener_window_id and account_id. For group listeners pass --profile-dir "<listener_profile_dir>" and use group_name as the title.') : '') +
+  (windowTools.length ? '\n' + localize(language,
   '当前宿主已配置为窗口线路。仅用 weixin_window_receive 取得已分发给本窗口的微信消息，再用 weixin_window_reply 回传答复。原始收发游标由中央路由处理。',
   'This host is configured as a window route. Use weixin_window_receive for messages assigned to this window, then weixin_window_reply for answers. The central router owns the raw messaging cursor.') : '');
 const server = new Server({ name: 'weixin-bridge-mcp', version: packageInfo.version }, { capabilities: { tools: {} }, instructions });
@@ -124,11 +149,53 @@ function displayHost() {
   return typeof identity === 'string' && /^[\p{L}\p{M}\p{N} ._-]{1,80}$/u.test(identity) ? identity : 'MCP';
 }
 
+// Reject incompatible chats before launching a QR flow. The write transaction
+// checks again in case another window registers while pairing is under way.
+function checkExistingChat(args) {
+  const settings = readDefaultProfile();
+  if (!settings || !existsSync(join(settings.WX_MCP_DATA_DIR, 'channel.sqlite'))) return;
+  const db = new DatabaseSync(join(settings.WX_MCP_DATA_DIR, 'channel.sqlite'), { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout=3000');
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_route_chat_ids'").get()) return;
+    const personal = db.prepare('SELECT account_id FROM personal_routes WHERE route_key=?').get(args.window_id);
+    const group = db.prepare('SELECT r.name FROM room_route_chat_ids c JOIN rooms r ON r.room_id=c.room_id WHERE c.window_id=?').get(args.window_id);
+    if ((group && args.route_type === 'personal') || (personal && args.route_type === 'group')) {
+      throw new RequestError('route_type_conflict');
+    }
+    if (group && group.name !== validGroupName(args.group_name)) throw new RequestError('group_chat_already_bound');
+    if (personal && args.account_id && personal.account_id !== args.account_id) throw new RequestError('personal_route_already_bound');
+  } finally { db.close(); }
+}
+
+function registerConnectedRoute(args, accountId, queueTarget) {
+  const profile = readDefaultProfile();
+  const db = new DatabaseSync(join(profile.WX_MCP_DATA_DIR, 'channel.sqlite'));
+  try {
+    db.exec('PRAGMA busy_timeout=3000');
+    const account = db.prepare('SELECT id, epoch FROM accounts WHERE id=? AND active=1').get(accountId);
+    if (!account) throw new RequestError('not_bound');
+    if (args.route_type === 'personal') {
+      const error = reservePersonalRoute(db, accountId, args.window_id);
+      if (error) throw new RequestError(error);
+      if (queueTarget) registerQueue(db, account, queueTarget);
+      return { route_type: 'personal', listener_window_id: args.window_id };
+    }
+    const room = createHostGroup(db, account, {
+      name: validGroupName(args.group_name), windowId: args.window_id
+    }, language);
+    if (!room.ok) throw new RequestError(room.code);
+    if (queueTarget) registerGroupQueue(db, account, room.room_id, queueTarget);
+    return { route_type: 'group', listener_profile_dir: profile.WX_MCP_DATA_DIR, listener_window_id: room.route_key, group_name: room.name,
+      group_id: room.room_id, group_role: 'owner' };
+  } finally { db.close(); }
+}
+
 function signedReply(args) {
   const { current_chat: chat = {}, verbatim = false, ...message } = args;
   if (!validArguments('weixin_send_message', message) || typeof verbatim !== 'boolean') throw new RequestError('invalid_arguments');
   const textReply = message.reply_to && message.content.type === 'text';
-  if (!textReply || verbatim) return message;
+  if (!textReply || verbatim || message.room_assistant !== undefined) return message;
   if (!chat || typeof chat !== 'object' || Array.isArray(chat) ||
       Object.keys(chat).some(key => !['title', 'model'].includes(key))) throw new RequestError('invalid_arguments');
   for (const [field, validate] of [['title', validConversationName], ['model', confirmedConversationModel]]) {
@@ -188,17 +255,23 @@ async function handleWindow(name, args, signal) {
 }
 
 async function callDefault(name, args, signal) {
+  const unbound = { accounts: [{ account_id: defaultAccount, state: 'unbound' }],
+    link_format: 'text', receive_types: ['text'], send_types: ['text', 'link'] };
   const settings = readDefaultProfile();
   if (!settings) {
     if (name !== 'weixin_channel_status') throw new RequestError('connector_unavailable');
-    return { accounts: [{ account_id: defaultAccount, state: 'unbound' }],
-      link_format: 'text', receive_types: ['text'], send_types: ['text', 'link'] };
+    return unbound;
   }
   const invoke = createChannelClient({ port: settings.WX_MCP_PORT, secret: settings.WX_MCP_TOKEN });
   try { return await invoke(name, args, signal); }
   catch (error) {
-    if (!(error instanceof RequestError) || error.message !== 'channel_unavailable' || !hasDefaultBinding(settings)) throw error;
-    if (readSetupState(settings.WX_MCP_DATA_DIR)?.state === 'expired') throw new RequestError('wechat_authorization_expired');
+    if (!(error instanceof RequestError) || error.message !== 'channel_unavailable') throw error;
+    const state = readSetupState(settings.WX_MCP_DATA_DIR)?.state;
+    if (!hasDefaultBinding(settings)) {
+      if (!state && name === 'weixin_channel_status') return unbound;
+      throw error;
+    }
+    if (state === 'expired') throw new RequestError('wechat_authorization_expired');
     await launchDefaultSetup({ resumeOnly: true });
     return invoke(name, args, signal);
   }
@@ -240,18 +313,63 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   try {
     if (windowTools.some(tool => tool.name === name)) {
       output = await handleWindow(name, args, signal);
+    } else if (useDefaultProfile && name === initializeTool.name) {
+      if (Object.keys(args).length) throw new RequestError('invalid_arguments');
+      output = { ...await initializeFreshProfile(), message: localize(language,
+        '请用生成的配置替换宿主的微信桥 MCP 条目（包括环境变量），重新加载后调用 weixin_connect 打开扫码页。扫码后在手机发「你好」。旧配置和数据已保留。',
+        'Replace the host’s Weixin Bridge MCP entry, including its environment variables, with the generated config. Reload it and call weixin_connect to open the scan page. After pairing, send “Hello” in WeChat. The old profile and data are preserved.') };
     } else if (useDefaultProfile && name === connectTool.name) {
-      if (Object.keys(args).some(key => !['account_id', 'repair', 'reuse', 'mode'].includes(key)) ||
+      if (Object.keys(args).some(key => !['account_id', 'repair', 'reuse', 'mode', 'route_type', 'window_id', 'group_name'].includes(key)) ||
           (args.account_id !== undefined && (typeof args.account_id !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(args.account_id))) ||
           (args.repair !== undefined && typeof args.repair !== 'boolean') ||
           (args.reuse !== undefined && typeof args.reuse !== 'boolean') ||
-          (args.mode !== undefined && !['current_chat', 'cli_session'].includes(args.mode))) {
+          (args.mode !== undefined && !['current_chat', 'cli_session'].includes(args.mode)) ||
+          (args.route_type !== undefined && !['personal', 'group'].includes(args.route_type)) ||
+          (args.window_id !== undefined && (typeof args.window_id !== 'string' || !chatIdPattern.test(args.window_id))) ||
+          (args.group_name !== undefined && (args.route_type !== 'group' || !validGroupName(args.group_name)))) {
         throw new RequestError('invalid_arguments');
       }
+      if (!args.route_type && !args.repair) {
+        return formatToolResult({ state: 'choose_route_type', message: localize(language,
+          '请选择新对话的线路类型。选好后再选择微信账号。', 'Choose the route type first. Select a WeChat account afterwards.'), choices: [
+          { route_type: 'personal', label: localize(language, '个人线路', 'Personal route') },
+          { route_type: 'group', label: localize(language, '群聊线路', 'Group chat route') }
+        ] }, false);
+      }
+      if (args.route_type && (!args.window_id || (args.route_type === 'group' && !args.group_name))) {
+        throw new RequestError('route_details_required');
+      }
+      if (args.route_type === 'group' && (windowTools.length || args.mode === 'cli_session')) {
+        throw new RequestError('group_requires_independent_chat');
+      }
+      if (args.route_type) checkExistingChat(args);
       if (args.mode === 'cli_session') await verifyCliSetup();
+      if (args.route_type && !args.repair && !args.account_id && !args.reuse) {
+        const settings = readDefaultProfile();
+        if (settings && hasDefaultBinding(settings)) {
+          const { accounts } = await callDefault('weixin_channel_status', {}, signal);
+          const existing = accounts.filter(a => a.state === 'online');
+          if (existing.length) return formatToolResult({
+            state: 'choose_account', route_type: args.route_type, window_id: args.window_id,
+            ...(args.group_name && { group_name: args.group_name }),
+            message: localize(language, '请选择微信账号。每个话题独立登记，群聊只能新建。', 'Choose an account. This chat gets a separate route.'),
+            choices: [...existing.map(a => ({ account_id: a.account_id, reuse: true, label: localize(language,
+              `${a.preferred_name || "未设置称呼"}（${a.account_id} · 在线）`,
+              `${a.preferred_name || "Name not set"} (${a.account_id} · online)`) })),
+              { account_id: 'new', reuse: false, label: localize(language, '扫码接入新微信号', 'Pair a new WeChat account') }]
+          }, false);
+        }
+      }
+      const desktopCodex = process.platform === 'win32' && displayHost() === 'Codex';
+      const nativeQueue = desktopCodex && ['personal', 'group'].includes(args.route_type) &&
+        args.mode !== 'cli_session' && !windowTools.length;
+      const target = nativeQueue ? await desktopQueueTarget(args.window_id).catch(() => {
+        throw new RequestError('codex_queue_target_unavailable');
+      }) : undefined;
+      const mode = nativeQueue || args.route_type === 'group' ? 'current_chat' : args.mode;
       output = await launchDefaultSetup({ accountId: args.account_id ?? defaultAccount,
-        repair: args.repair === true, reuse: args.reuse === true, hostName: pairingHostName(),
-        mode: args.mode === 'current_chat' && windowTools.length ? undefined : args.mode });
+        queueThread: args.route_type === 'personal' ? target?.sessionId : undefined, repair: args.repair === true, reuse: args.reuse === true, hostName: pairingHostName(),
+        mode: mode === 'current_chat' && windowTools.length ? undefined : mode });
       if (args.mode === 'current_chat') {
         output = { ...output, mode: args.mode, route_status: windowTools.length ? 'configured' : 'not_registered',
           next_action: output.state === 'online' ? 'wait_in_current_chat' : 'finish_wechat_pairing',
@@ -264,6 +382,24 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
         output.message = localize(language,
           '已复用微信授权，CLI 会话可以恢复。请启动或重启已登记的对话适配器，再发消息确认自动回复。',
           'Existing WeChat authorization was reused and the CLI session can resume. Start or restart its configured conversation adapter, then send a message to verify automatic replies.');
+      }
+      if (args.route_type && output.state === 'online') {
+        output = { ...output, ...registerConnectedRoute(args, output.account_id, target),
+          route_status: args.mode === 'cli_session' ? 'session_verified' : 'registered' };
+        if (args.route_type === 'group') {
+          output.next_action = 'wait_in_group_chat';
+          output.message = localize(language,
+            '群聊「' + output.group_name + '」已登记，你是群主。使用返回的 listener_profile_dir 作为 --profile-dir 启动独立聊天监听后，在微信发「群聊帮助」查看命令。',
+            'Group chat “' + output.group_name + '” is registered. You are its owner. Start the dedicated chat listener and send “/group help” in WeChat.');
+        }
+      } else if (args.route_type) {
+        output = { ...output, route_type: args.route_type, next_action: 'finish_wechat_pairing' };
+      }
+      if (target) {
+        const online = output.state === 'online';
+        output = { ...output, mode: 'codex-queue', next_action: online ? 'check_queue_listener' : 'finish_wechat_pairing',
+          message: localize(language, 'Codex 线路由微信桥通过 Queue 自动续聊，扫码后请在微信发「你好」。无需另挂静默等待。',
+            'The bridge handles this Codex chat through Queue. Send Hello after pairing. Do not start a second listener.') };
       }
     } else {
       if (windowTools.length && routerOnlyTools.has(name)) throw new RequestError('window_route_required');
@@ -281,6 +417,18 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
     isError = true;
     output = { code: error instanceof RequestError ? error.message : 'channel_unavailable' };
     if (error instanceof RequestError && error.field) output.field = error.field;
+    if (output.code === 'group_chat_already_bound') output.message = localize(language,
+      '该对话已绑定群聊。请在新对话中创建另一个群聊。',
+      'This conversation already has a group. Open a new chat to create another group.');
+    if (output.code === 'host_chat_required') output.message = localize(language,
+      '请在 Codex 新开独立对话，并使用该对话的真实 ID 建立群聊线路。',
+      'Open a dedicated Codex chat and use its real thread ID for the group route.');
+    if (output.code === 'route_details_required') output.message = localize(language,
+      '请提供此聊天的真实 ID；群聊线路还需填写群聊名称。',
+      'Provide the real chat ID and a group name for a group chat route.');
+    if (output.code === 'route_type_conflict') output.message = localize(language,
+      '此聊天已登记为另一种线路，请在独立聊天中创建新线路。',
+      'This chat already has another route type. Create the new route in a separate chat.');
     if (output.code === 'cli_conversation_not_configured') {
       output.message = localize(language,
         '请先选择已登录的独立 CLI 会话。用管理员工具 weixin_admin_list_preset_sessions 查会话，再用 weixin_admin_set_host_preset 登记。',
@@ -290,3 +438,18 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   return formatToolResult(output, isError);
 });
 await server.connect(new StdioServerTransport());
+// An initialized profile owns its queue registrations, independent of legacy CLI config.
+if (useDefaultProfile && !process.env.WX_CONVERSATION_CONFIG) {
+  try {
+    const settings = readDefaultProfile();
+    if (settings && hasDefaultBinding(settings)) {
+      const db = new DatabaseSync(join(settings.WX_MCP_DATA_DIR, 'channel.sqlite'), { readOnly: true });
+      try {
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_queue_routes'").get() &&
+            db.prepare('SELECT 1 FROM codex_queue_routes q JOIN accounts a ON a.id=q.account_id AND a.epoch=q.epoch WHERE a.active=1 LIMIT 1').get()) {
+          void launchDefaultSetup({ resumeOnly: true }).catch(() => console.error('codex_queue_resume_failed'));
+        }
+      } finally { db.close(); }
+    }
+  } catch { console.error('codex_queue_profile_unavailable'); }
+}

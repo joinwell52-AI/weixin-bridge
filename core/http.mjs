@@ -37,7 +37,12 @@ export function createChannelServer(channel, grants, shutdownSignal) {
         const signal = shutdownSignal ? AbortSignal.any([shutdownSignal, disconnect.signal]) : disconnect.signal;
         return send(200, await channel.waitForEvents(host, args, signal));
       }
-      send(200, await channel.invoke(host, name, args));
+      const result = await channel.invoke(host, name, args);
+      // Older clients reject additional properties in account status.
+      if (name === 'weixin_channel_status' && request.headers['x-wxbr-account-names'] !== '1') {
+        return send(200, { ...result, accounts: result.accounts.map(({ preferred_name, ...rest }) => rest) });
+      }
+      send(200, result);
     } catch (error) {
       if (error instanceof RequestError) return send(400, { code: error.message });
       if (error instanceof SyntaxError) return send(400, { code: 'invalid_arguments' });
@@ -58,7 +63,7 @@ export function createChannelClient({ port, secret }) {
     const signal = callerSignal ? AbortSignal.any([timeout, callerSignal]) : timeout;
     const response = await fetch('http://127.0.0.1:' + Number(port) + '/v1/tools', {
       method: 'POST', redirect: 'error', signal,
-      headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+      headers: { 'x-wxbr-account-names': '1', authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
       body: JSON.stringify({ name, args })
     }).catch(() => { throw new RequestError(callerSignal?.aborted ? 'event_wait_cancelled' : 'channel_unavailable'); });
     const result = await response.json().catch(() => { throw new RequestError('channel_unavailable'); });

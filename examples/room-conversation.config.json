@@ -1,0 +1,27 @@
+{
+  "roomId": "00000000-0000-0000-0000-000000000000",
+  "directory": "C:/Weixin-Bridge/room-state",
+  "targets": [
+    {
+      "name": "小桥",
+      "kind": "http-session-events",
+      "endpoint": "http://127.0.0.1:18766/api/v3",
+      "sessionId": "room-main-chat",
+      "tokenEnv": "WX_CONVERSATION_HTTP_ROOM_MAIN"
+    },
+    {
+      "name": "文档助手",
+      "kind": "http-session-events",
+      "endpoint": "http://127.0.0.1:18766/api/v3",
+      "sessionId": "room-docs-chat",
+      "tokenEnv": "WX_CONVERSATION_HTTP_ROOM_DOCS"
+    },
+    {
+      "name": "分析助手",
+      "kind": "http-session-events",
+      "endpoint": "http://127.0.0.1:18766/api/v3",
+      "sessionId": "room-analysis-chat",
+      "tokenEnv": "WX_CONVERSATION_HTTP_ROOM_ANALYSIS"
+    }
+  ]
+}
