@@ -2,6 +2,7 @@
   <img src="docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="340">
 </p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
+<p align="center"><strong>Use Weixin Bridge + CodexMM to chat with multiple AI models in WeChat. Ask one assistant, compare replies or get a joint answer.</strong></p>
 <p align="center">Connect personal WeChat to Antigravity IDE, Codex, Cursor, and other compatible AI hosts — one chat, one switchable route, right from your phone.</p>
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
@@ -10,9 +11,33 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
 </p>
 
-[简体中文](README.md) · **English** · [Where to find Weixin Bridge](#where-to-find-weixin-bridge) · [Quick start](#quick-start--installation) · [User guide and tools](docs/user-manual.en.md) · [Verification](#verification)
+[简体中文](README.md) · **English** · [Multi-model chat](#codexmm-group) · [Where to find Weixin Bridge](#where-to-find-weixin-bridge) · [Quick start](#quick-start--installation) · [User guide and tools](docs/user-manual.en.md) · [Verification](#verification)
 
 ![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
+
+<a id="codexmm-group"></a>
+
+## Weixin Bridge + CodexMM: Chat with multiple AI models in WeChat
+
+[CodexMM Launcher](https://github.com/joinwell52-AI/CodexMM) lets you choose a different model for each Codex conversation on your computer. Weixin Bridge brings those conversations to one WeChat ClawBot window. Switch between private chats or invite several assistants into a group.
+
+**Should a rental company lower weekend rates?** Suppose you use DeepSeek for an assistant named Finance and Doubao for one named Operations. Here are three ways to ask the group.
+
+| Send in WeChat | What happens |
+| --- | --- |
+| `@Finance If the daily rate drops from 150 to 135, how much must utilization rise to keep revenue flat?` | Only Finance answers. Everyone in the group can read the reply. |
+| `@all Should we cut weekend rates? Give one reason each.` | Xiaoqiao and approved assistants answer separately so you can compare models. |
+| `@collab @Finance @Operations Should we cut weekend rates? Calculate the break-even point and propose a pilot.` | The two assistants split the analysis. Xiaoqiao combines their findings. Send `/collab status` to check roles and progress. |
+
+### Bring two models into one group
+
+1. **Choose your models.** [Install CodexMM](https://github.com/joinwell52-AI/CodexMM/releases/latest), configure your model providers and [connect Weixin Bridge](#quick-start--installation) in CodexMM’s separate profile. Open two chats, choose a model for each and connect each as a personal route. You can reuse a linked WeChat account.
+2. **Create a group in a new chat.** Choose the group route when connecting WeChat, name the group and select the owner’s account. On your phone, send `/sessions` and then `select 2`, replacing 2 with the group’s number.
+3. **Register your assistants.** In the group, send `/group ai`, use the listed number in `/group ai 1 Finance`, then send `/group ai confirm`. Request the list again and repeat for Operations. If approval is needed, the owner can send `/group ai pending` and `/group ai approve Operations`. Check the roster with `/members`.
+
+> **Who can see what?** The group runs inside ClawBot through Weixin Bridge. Mentioned assistants receive the question and recent group messages. Members can see their replies. Switch to a personal route for private questions. Connect the group desktop queue for `@collab`. Keep the relevant desktop sessions online. Each provider’s usage terms apply.
+
+[Download CodexMM](https://github.com/joinwell52-AI/CodexMM/releases/latest) · [Group chat guide](docs/user-manual.en.md)
 
 ## Where to find Weixin Bridge
 

@@ -2,6 +2,7 @@
   <img src="docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="340">
 </p>
 <h1 align="center">微信桥 · Weixin Bridge MCP</h1>
+<p align="center"><strong>微信桥 + CodexMM，让多个 AI 模型在同一个微信窗口里聊天。点名提问、对比答案，或让小桥汇总大家的建议。</strong></p>
 <p align="center">把普通微信接到 Antigravity IDE、Codex、Cursor 和其他兼容的 AI 宿主——一个聊天一条线路，手机上随时切换、继续原来的对话。</p>
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
@@ -10,9 +11,33 @@
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
 </p>
 
-**简体中文** · [English](README.en.md) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [快速安装](#快速安装与连接) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
+**简体中文** · [English](README.en.md) · [多模型群聊](#codexmm) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [快速安装](#快速安装与连接) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
 
 ![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
+
+<a id="codexmm"></a>
+
+## 微信桥 + CodexMM｜在微信里和多个 AI 模型聊天
+
+[CodexMM 多模型启动器](https://github.com/joinwell52-AI/CodexMM) 让你在电脑上给不同的 Codex 对话选择不同模型。微信桥把这些对话接到手机上。你可以在同一个微信 ClawBot 窗口里切换私聊，也可以把几个助手请进同一个群，一起讨论。
+
+**比如，租车公司周末要不要降价？** 假设你用 DeepSeek 做「财务助手」，用豆包做「运营助手」。在微信桥群聊里，可以这样问：
+
+| 在微信里发送 | 谁来回答 |
+| --- | --- |
+| `@财务助手 日租金从 150 元降到 135 元，出租率要提高多少才能保住收入？` | 只请财务助手算账，群成员都能看到答案。 |
+| `@所有 周末要不要降价？各说一个理由。` | 小桥和群内已获准参与的助手分别回答，方便比较不同模型的判断。 |
+| `@协作 @财务助手 @运营助手 周末要不要降价？请算出保本条件，给出试点方案。` | 两位助手分工分析，小桥汇总成一份答复。发 `协作状态` 可查看分工和进度。 |
+
+### 把两个模型接进同一个群
+
+1. **在电脑上选模型。** [安装 CodexMM](https://github.com/joinwell52-AI/CodexMM/releases/latest)，配置要使用的模型服务，并在 CodexMM 独立配置中[接入微信桥](#快速安装与连接)。新开两个聊天，分别选择模型，各自连接为个人线路。已有微信账号可复用。
+2. **另开一个聊天建群。** 连接微信时选择「群聊线路」，填写群名并选择群主微信。手机上发 `线路`，按列表回复 `选 2` 进入群聊（以实际序号为准）。
+3. **把个人助手登记到群里。** 在群里发 `登记我的AI`，按返回的序号发 `登记我的AI 1 财务助手`，再发 `确认登记AI`。重新查看可选线路，登记「运营助手」。如需审批，群主发 `待审批AI`，再发 `批准AI 运营助手`。发 `成员` 核对名单。
+
+> **群聊范围**　这是微信桥在 ClawBot 中提供的群聊。被点名的助手会收到问题和近期群聊记录，答复会分享给群成员。想单独讨论，请切回个人线路。使用「@协作」需接通群聊的桌面队列。请保持对应的电脑会话在线，模型用量按各自服务商的规则计算。
+
+[下载 CodexMM](https://github.com/joinwell52-AI/CodexMM/releases/latest) · [微信桥群聊指南](docs/user-manual.md) · [旧版 Windows 便携工具](https://github.com/joinwell52-AI/weixin-bridge/tree/main/tools/codex-multimodel-launcher)
 
 ## 哪里可以找到微信桥
 
@@ -21,14 +46,6 @@
 - **离线安装包** — [下载 0.2.9 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.9/weixin-bridge-mcp-0.2.9.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.9)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
-
-## 独立工具 · 支持豆包和 DeepSeek 的 Codex 加载器
-
-这个 Windows x64 便携工具会打开已安装的官方 Codex，在原生模型下拉框中提供 **豆包（火山方舟）** 和 **DeepSeek**。打开项目后，可让模型调用 Codex 的本地工具读取、修改文件并运行验证命令。加载器使用独立的配置和聊天目录，可以单独使用。完整解压后，在同目录的 `.env` 填写凭据，再双击 `Start-Codex-MultiModel.cmd`。
-
-[单独下载 Windows ZIP](https://github.com/joinwell52-AI/weixin-bridge/releases/download/codex-launcher-v0.1.0/Codex-MultiModel-Windows-x64.zip) · [使用说明与源码](tools/codex-multimodel-launcher/README.md)
-
-[Codex多模型启动器（CodexMM Launcher）· 独立开源仓库与新版 Windows 安装包](https://github.com/joinwell52-AI/CodexMM)
 
 ## 0.2.9 更新
 
