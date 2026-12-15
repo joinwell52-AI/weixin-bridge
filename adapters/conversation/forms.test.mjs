@@ -1,3 +1,4 @@
+import {article} from './offline-article.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -241,6 +242,16 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     const html = (await visit(link, { cookie: session })).body;
     return html.split('<li><strong>' + filename + '</strong>')[1].match(/href="([^"?]+)"/u)[1];
   };
+  const raw='<html><script>alert(1)</script></html>';
+  await writeFile(join(root,a.userKey,'网页.html'),raw);
+  const htmlLink=await fileLink('网页.html');
+  const staticPreview=await visit(htmlLink,{cookie:session,range:'bytes=0-5'});
+  assert.equal(staticPreview.status,200);
+  assert.match(staticPreview.headers['content-security-policy'],/^sandbox; default-src 'none'/);
+  assert.equal(staticPreview.headers['content-type'],'text/html; charset=utf-8');
+  assert.equal((await visit(htmlLink)).status,403);
+  assert.match((await visit(htmlLink+'?download=1',{cookie:session})).headers['content-disposition'],/^attachment/);
+  await rm(join(root,a.userKey,'网页.html'));
   const archivedLink = await fileLink(saved.body.name);
   assert.equal((await rename(archivedLink, '资料.txt')).status, 409);
   assert.equal((await visit(archivedLink, { cookie: session })).body, '微信附件');
@@ -562,6 +573,7 @@ test('文件链接按原账号投递，图片可预览，文档只能下载，�
   const files = [
     { name: '照片.png', bytes: Buffer.from('89504e470d0a1a0a', 'hex'), mime: 'image/png', disposition: 'inline' },
     { name: '说明.md', bytes: Buffer.from('# 标题\n示例内容'), mime: 'text/plain; charset=utf-8', disposition: 'attachment' },
+    { name:'报告.html',bytes:article({title:'测试',sections:[{heading:'一',text:'正文'}]}),mime:'text/html; charset=utf-8',disposition:'inline' },
     { name: '资料.doc', bytes: Buffer.from('d0cf11e0a1b11ae1', 'hex'), mime: 'application/msword', disposition: 'attachment' },
     { name: '资料.docx', bytes: Buffer.from('504b0304', 'hex'),
       mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', disposition: 'attachment' }
@@ -618,6 +630,7 @@ test('文件链接按原账号投递，图片可预览，文档只能下载，�
     assert.ok(downloaded.headers['content-disposition'].startsWith(file.disposition + ';'));
     assert.match(downloaded.headers['content-disposition'], /filename\*=UTF-8''/u);
     assert.equal(downloaded.headers['x-content-type-options'], 'nosniff');
+    if(file.name.endsWith('.html'))assert.match(downloaded.headers['content-security-policy'],/^sandbox allow-scripts;.*script-src 'sha256-/);
     assert.deepEqual(downloaded.body, file.bytes);
     assert.equal((await visit(link.pathname, 'HEAD')).body.length, 0);
   }

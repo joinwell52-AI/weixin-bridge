@@ -1506,6 +1506,7 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
       opts.onQueued();
       opts.onEvidence({model:'Gemini 4 Neon',search:true});
       seen.push(to.sessionId);
+      if(input.includes('单文件 HTML 文章'))return JSON.stringify({title:'试算',sections:[{heading:'示例',text:'测试'}]});
       const match=input.match(/outputs\/wxbr-[a-f0-9]{64}/u);
       assert.ok(match);
       const path=join(directory,match[0],'报告.pdf');
@@ -1545,6 +1546,16 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
   assert.match(await send('other','/capabilities'),/AI能力/);
   assert.match(await send('other','@小桥 AI能力'),/AI能力/);
   assert.equal(seen.length,3);
+  const htmlFiles=()=>packets().filter(x=>JSON.parse(x.body).name==='试算.html');
+  enqueue('@小桥 生成 HTML 文章');
+  await wait(()=>htmlFiles().length===2);
+  enqueue('@小桥 再发一次 HTML');
+  await wait(()=>htmlFiles().length===4);
+  const htmlPackets=htmlFiles();
+  assert.equal(htmlPackets.length,4);
+  assert.equal(new Set(htmlPackets.map(x=>x.account_id)).size,2);
+  assert.equal(new Set(htmlPackets.map(x=>Buffer.from(x.data).toString())).size,1);
+  assert.equal(seen.length,4);
 });
 
 test('群聊迟到回复跨重启只查原回合，合并提醒，逐条投递并复核授权', async t => {

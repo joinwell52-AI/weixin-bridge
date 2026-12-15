@@ -1,3 +1,4 @@
+import { htmlType,previewPolicy,verifiedArticle } from './offline-article.mjs';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -51,6 +52,7 @@ const fileFormats = new Map([
   ['.png', imageFormat('image/png', '.png')], ['.jpg', jpeg], ['.jpeg', jpeg],
   ['.gif', imageFormat('image/gif', '.gif')], ['.webp', imageFormat('image/webp', '.webp')],
   ['.pdf', { mime: 'application/pdf', inline: true, matches: bytes => bytes.subarray(0, 5).toString('ascii') === '%PDF-' }],
+  ['.html', {mime:htmlType,inline:true}],
   ['.md', markdown], ['.markdown', markdown],
   ['.doc', { mime: 'application/msword', matches: bytes => bytes.subarray(0, wordBinary.length).equals(wordBinary) }],
   ['.docx', { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -141,8 +143,8 @@ export function listFormTools(language) {
     }
   }, {
     name: 'weixin_share_file_link',
-    description: t('将已放入此账号发件目录的图片、PDF、Markdown 或 Word 文件以限时 HTTPS 链接发回原微信会话。',
-      'Send an expiring HTTPS link for a staged image, PDF, Markdown or Word file to the original WeChat conversation. Stage it in the original account’s outgoing folder under the forms data directory.'),
+    description: t('将已放入此账号发件目录的图片、PDF、微信桥 HTML 文章、Markdown 或 Word 文件以限时 HTTPS 链接发回原微信会话。',
+      'Send an expiring HTTPS link for a staged image, PDF, WXBR HTML article, Markdown or Word file to the original WeChat conversation. Stage it in the original account’s outgoing folder under the forms data directory.'),
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['event', 'name'], properties: {
         event: { type: 'string', pattern: eventPattern },
@@ -213,6 +215,7 @@ function readSharedFile(directory, name) {
   let bytes;
   try { bytes = snapshotMedia(directory, name); }
   catch { throw error('file_unavailable'); }
+  if (format.mime===htmlType && !verifiedArticle(bytes)) throw error('unsupported_file_type');
   if (format.matches && !format.matches(bytes)) throw error('file_type_mismatch');
   return { bytes, extension, format };
 }
@@ -329,7 +332,7 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
     const encodedName = encodeURIComponent(name).replace(/[!'()*]/g, char => '%' + char.charCodeAt(0).toString(16));
     const disposition = format.inline ? 'inline' : 'attachment';
     res.writeHead(200, { ...headers, 'x-content-type-options': 'nosniff', 'content-type': format.mime,
-      'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'content-length': bytes.length,
+      'content-security-policy': format.mime===htmlType ? previewPolicy(bytes) : "default-src 'none'; frame-ancestors 'none'", 'content-length': bytes.length,
       'content-disposition': `${disposition}; filename="download${extension}"; filename*=UTF-8''${encodedName}` });
     return res.end(req.method === 'HEAD' ? undefined : bytes);
   }

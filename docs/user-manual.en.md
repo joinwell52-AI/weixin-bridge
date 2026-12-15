@@ -116,7 +116,11 @@ Send /capabilities in a group. Only the requester receives the group roster, que
 
 ### Generate and resend group files
 
-On a Codex or CodexMM queue route, ask “@小桥 Generate a PDF summary of this discussion” or mention a registered assistant. The host needs a document generation tool. Each assistant can return one PDF, DOCX, XLSX, PPTX, CSV, MD or TXT file per turn, up to 16 MiB. Delivery and allowances are tracked separately for each recipient.
+On a Codex or CodexMM queue route, ask “@小桥 Generate a PDF summary of this discussion” or mention a registered assistant. The host needs a document generation tool. Each assistant can return one HTML, PDF, DOCX, XLSX, PPTX, CSV, MD or TXT file per turn, up to 16 MiB. Delivery and allowances are tracked separately for each recipient.
+
+Ask “@小桥 Generate an HTML article with charts and a calculator”. The bridge formats the response as a standalone attachment for offline reading. Send “@小桥 Resend the HTML” to request another copy.
+
+My Files offers static HTML previews up to 16 MiB. Only a verified bridge article can run the built-in calculator. Scripts and external resources are disabled for ordinary previews. These restrictions do not apply after downloading the original. Only open trusted files.
 
 “@小桥 Resend the PDF” requests the most recent PDF that assistant shared through this feature in this group. Private files are excluded. Resending stops if the original changes, is moved or authorization expires.
 

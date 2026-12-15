@@ -1,3 +1,4 @@
+import { htmlType,previewPolicy } from './offline-article.mjs';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { closeSync, createReadStream, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync } from 'node:fs';
 import { link, open as openFile, unlink } from 'node:fs/promises';
@@ -35,7 +36,7 @@ const escape = value => String(value).replace(/[&<>"']/g, char => ({
 const visibleName = name => validFileName(name) && !name.startsWith('.') && name.isWellFormed();
 const typeByImage = { '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const textExtensions = new Set(['.txt', '.md', '.markdown', '.csv']);
-const previewExtensions = new Set([...Object.keys(typeByImage), '.jpeg', '.pdf', ...textExtensions]);
+const previewExtensions = new Set([...Object.keys(typeByImage), '.jpeg', '.pdf', '.html', '.htm', ...textExtensions]);
 
 const uploadScript = `
 const form = document.getElementById('upload');
@@ -177,6 +178,7 @@ function listedFiles(folder, namespace) {
 
 function previewType(fd, extension) {
   if (!previewExtensions.has(extension)) return;
+  if (extension==='.html'||extension==='.htm') return htmlType;
   if (textExtensions.has(extension)) return 'text/plain; charset=utf-8';
   const header = Buffer.alloc(16);
   readSync(fd, header, 0, header.length, 0);
@@ -205,6 +207,7 @@ function canPreview(folder, file, maxFile) {
   let fd;
   try {
     ({ fd } = openListedFile(folder, file, maxFile));
+    if (/[.]html?$/iu.test(file.name) && fstatSync(fd).size>mediaLimit) return false;
     return Boolean(previewType(fd, extension));
   } catch {
     return false;
@@ -228,6 +231,20 @@ function readableFile(req, res, folder, file, download, headers, maxFile) {
     const opened = openListedFile(folder, file, maxFile);
     const { path, info } = opened;
     fd = opened.fd;
+    // Preview one immutable snapshot so the policy cannot be reused on a different byte range.
+    if (!download && /[.]html?$/iu.test(file.name)) {
+      if(info.size>mediaLimit) return res.writeHead(413,headers).end();
+      const bytes=Buffer.alloc(info.size);
+      for(let pos=0;pos<bytes.length;){
+        const n=readSync(fd,bytes,pos,bytes.length-pos,pos);
+        if(!n)throw Error('file_changed');
+        pos+=n;
+      }
+      res.writeHead(200,{...headers,'content-type':htmlType,'content-disposition':'inline',
+        'content-length':bytes.length,'content-security-policy':previewPolicy(bytes),
+        'referrer-policy':'no-referrer','x-content-type-options':'nosniff','cache-control':'no-store'});
+      return res.end(req.method==='HEAD'?undefined:bytes);
+    }
     const etag = '"' + hash(JSON.stringify([info.dev, info.ino, info.size, info.mtimeMs])).slice(0, 32) + '"';
     const requested = req.headers['if-range'] && req.headers['if-range'] !== etag ? undefined : req.headers.range;
     const range = readRange(requested, info.size);

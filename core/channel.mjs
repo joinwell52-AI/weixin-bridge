@@ -1084,6 +1084,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@小桥 看图片',
           '@小桥 读文件',
           '@小桥 生成一份 PDF 报告',
+          '@小桥 生成 HTML 图文，带试算器',
           '@小桥 再发一次 PDF',
           '换成 @所有，让大家分别看',
           '群消息、附件和回答全群可见',
@@ -1125,6 +1126,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@xiaoqiao read this image',
           '@xiaoqiao read this file',
           '@xiaoqiao create a PDF report',
+          '@xiaoqiao create an HTML article with a calculator',
           '@xiaoqiao resend the PDF',
           'Use @all for separate reviews.',
           'Group messages, files and AI replies',
@@ -1184,6 +1186,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@小桥 看图片',
           '@小桥 读文件',
           '@小桥 生成一份 PDF 报告',
+          '@小桥 生成 HTML 图文，带试算器',
           '@小桥 再发一次 PDF',
           '',
           '【新建群聊】',
@@ -1215,6 +1218,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@xiaoqiao read this image',
           '@xiaoqiao read this file',
           '@xiaoqiao create a PDF report',
+          '@xiaoqiao create an HTML article with a calculator',
           '@xiaoqiao resend the PDF',
           '',
           'Create a group',
@@ -1315,7 +1319,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       return this.queueRoomMedia(host,turn,session,data);
     },
     queueRoomFile(host,turn,session,file,data) {
-      if(!validFileName(file) || !/\.(pdf|xlsx|docx|pptx|csv|md|txt)$/iu.test(file))fail('invalid_file');
+      if(!validFileName(file) || !/\.(html|pdf|xlsx|docx|pptx|csv|md|txt)$/iu.test(file))fail('invalid_file');
       return this.queueRoomMedia(host,turn,session,data,file);
     },
     queueRoomMedia(host, turn, session, data, file) {

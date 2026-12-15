@@ -32,4 +32,16 @@ test('group output handoff rejects traversal, hard links, unrelated rooms, fake 
   assert.equal(sent.length,2);
   assert.equal(request('不要发送 PDF'),undefined);
   assert.equal(request('读一下 PDF'),undefined);
+  const draft=request('@助手 生成一篇 HTML 文章');
+  const doc={title:'价格：怎么算？',sections:[{heading:'图示',text:'<script>alert(1)</script>',chart:[{label:'收入',value:9}]}],calculator:{label:'合计',terms:[{sign:1,factors:[{label:'金额',value:9}]}]}};
+  assert.match(draft.finish(JSON.stringify(doc)),/已加入/);
+  assert.match(sent[2][0],/html$/);
+  assert.match(sent[2][1],/<svg/);
+  assert.doesNotMatch(sent[2][1],/<script>alert/);
+  assert.match(sent[2][1],/data-calc/);
+  request('再发一次 HTML').reply();
+  assert.deepEqual(sent[2],sent[3]);
+  request('再发一次 HTML','other').reply();
+  draft.finish('<html>bad</html>');
+  assert.equal(sent.length,4);
 });
