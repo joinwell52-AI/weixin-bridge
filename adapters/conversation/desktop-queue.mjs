@@ -1,3 +1,4 @@
+import { observeGroup } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -98,7 +99,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
             return channel.invoke(grant,tool,args);
           },
           ask:(to,_input,options)=>ask(to,'',{...options,recover:true,checkOnce:true,stopSignal:signal,
-            eventId:id,language,sourceName:event.preferred_name,onGeneratedImage:data=>{
+            onEvidence:observeGroup(db,roomId,to,current),eventId:id,language,sourceName:event.preferred_name,onGeneratedImage:data=>{
               if (!current()) throw Error('route_disconnected');
               return channel.queueRoomImage(grant,event,session,data);
             }})
@@ -153,6 +154,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
               }, defer:deferTurn(event,row,target,Date.now()), targets: new Map([[name, target]]),
               ask: (to, input, options) => reliableAsk(ask,to, '这是公开群聊委托。只返回公开答复正文，由微信桥自动发回原群。\n' + input,
                 { ...options, stopSignal:signal, queueTimeoutMs:imageContext ? 300000 : 30000, groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
+                  onEvidence:observeGroup(db,event.room.room_id,to,active,imageContext),
                   onGeneratedImage: data => { if (!active()) throw Error('route_disconnected'); return channel.queueRoomImage(grant,event,to.sessionId,data); },
                   onQueued: () => options.onQueued({ eventId: event.event_id }) })
             });
@@ -197,6 +199,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
           },
           ask: (to, input, options) => reliableAsk(ask,to, '只返回要公开给全群的正文，微信桥自动发送。不要自行发送消息。\n' + input,
             { ...options, stopSignal:signal, queueTimeoutMs:plan ? 120000 : imageContext ? 300000 : 30000, groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
+              onEvidence:observeGroup(db,row.room_id,to,valid,imageContext),
               onGeneratedImage: data => { if (!valid() || (plan && !plan.stillAuthorized())) throw Error('route_disconnected'); return channel.queueRoomImage(grant,event,to.sessionId,data); },
               onQueued: () => options.onQueued({ eventId: event.event_id }) })
         });

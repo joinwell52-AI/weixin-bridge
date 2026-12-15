@@ -1,3 +1,4 @@
+import { turnEvidence } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -261,7 +262,7 @@ export function prepareGroupMedia(home,message,context) {
 }
 
 async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
-  checkQueueConsumer = checkCodexDesktop }) {
+  onEvidence, checkQueueConsumer = checkCodexDesktop }) {
   if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
   let clearImages;
   const code = createHash('sha256').update(eventId).digest('hex').slice(0, 12);
@@ -313,7 +314,11 @@ async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSigna
         onTurnState?.(state);
       }
       if (turn?.status === 'completed') {
-        if (onModel) onModel(await modelForTurn(read.thread.path, turn.id));
+        if (onModel || onEvidence) {
+          const model=await modelForTurn(read.thread.path,turn.id);
+          onModel?.(model);
+          try { onEvidence?.({model,...turnEvidence(turn.items)}); } catch { /* Diagnostics must not block replies. */ }
+        }
         const answer=turn.items.findLast(item => item.type === 'agentMessage' && item.phase !== 'commentary')?.text;
         if (onGeneratedImage && turn.items.some(i=>i.type==='imageGeneration' && i.status==='completed')) {
           try {

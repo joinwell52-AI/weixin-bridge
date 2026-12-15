@@ -1,3 +1,4 @@
+import { observeGroup } from '../../core/group-capabilities.mjs';
 import { reliableAsk, failureText } from './group-delivery.mjs';
 import { collaborationPlan, answerRules } from '../../core/group-policy.mjs';
 import { createHash } from 'node:crypto';
@@ -63,6 +64,7 @@ export async function coordinate({db,event,store,grant,valid,resolveTarget,ask,i
         const text=await Promise.race([timeout,reliableAsk(ask,target,input,{eventId,recover:!!previous?.started,
           onDispatch:()=>{draft.dispatched=true;mark('dispatch');},
           onQueued:()=>{draft.queuedAt=Date.now();mark('queued');},onTurnState:status=>mark(status),
+          onEvidence:observeGroup(db,scope,target,()=>valid() && current(p)===session && !controller.signal.aborted,imageContext),
           sourceName:event.preferred_name,groupImageContext:imageContext,language,stopSignal:controller.signal})]);
         if (!signal.aborted) Object.assign(draft,{done:true,text:clean(text),endedAt:Date.now(),timeout:controller.signal.aborted});
       } catch (err) {

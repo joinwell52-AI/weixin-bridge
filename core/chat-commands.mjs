@@ -120,6 +120,7 @@ export function chatCommand(text) {
   if (/^(?:群聊记录|群聊问答|\/group history)(?:\s+[1-9]\d{0,3}){0,2}$/iu.test(text)) return 'room_history';
   if (groupHelpCommand.test(text)) return 'group_help';
   if (sessionsCommand.test(text)) return 'sessions';
+  if (/^(?:[@＠]\s*(?:小桥|xiaoqiao)\s*)?(?:群?AI\s*能力(?:列表)?|助手能力|\/(?:group\s+)?capabilities)[？?。！.!]?$/iu.test(text)) return 'ai_capabilities';
   if (membersCommand.test(text)) return 'members';
   if (leaveRoomCommand.test(text)) return 'leave_room';
   if (dissolveRoomCommand.test(text)) return 'dissolve_room';

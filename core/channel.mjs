@@ -1,3 +1,4 @@
+import { capabilityReport } from './group-capabilities.mjs';
 import { collaborationPlan, groupBudget, quotaLimit, progressText } from './group-policy.mjs';
 import { groupDocument } from './group-document.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -30,11 +31,15 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
   const db = new DatabaseSync(file);
   // Host registration and mobile commands write the same WAL as the iLink poller.
   db.exec('PRAGMA busy_timeout=3000');
-  const waitingCols = db.prepare('PRAGMA table_info(waiting_windows)').all().map(col => col.name);
-  if (waitingCols.length && !waitingCols.includes('route_key')) db.exec('DROP TABLE waiting_windows');
-  db.exec(`
-    PRAGMA journal_mode=WAL;
-    PRAGMA synchronous=FULL;
+  const get = (sql, ...args) => db.prepare(sql).get(...args);
+  const list = (sql, ...args) => db.prepare(sql).all(...args);
+  const run = (sql, ...args) => db.prepare(sql).run(...args);
+  // Commit schema creation and route migration together, with one durable WAL commit.
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
+  try {
+    const waitingCols = db.prepare('PRAGMA table_info(waiting_windows)').all().map(col => col.name);
+    if (waitingCols.length && !waitingCols.includes('route_key')) db.exec('DROP TABLE waiting_windows');
+    db.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
       id TEXT PRIMARY KEY, epoch TEXT NOT NULL, bot TEXT NOT NULL, peer TEXT NOT NULL,
       conversation TEXT NOT NULL, active INTEGER NOT NULL, cursor TEXT NOT NULL DEFAULT ''
@@ -124,6 +129,11 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       sender TEXT NOT NULL, body TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS room_messages_history ON room_messages(room_id,seq);
+    CREATE TABLE IF NOT EXISTS group_ai_usage(
+      room_id TEXT,route TEXT,auth TEXT,host TEXT,model TEXT,search INTEGER,image INTEGER,drawing INTEGER,preview INTEGER,
+      PRIMARY KEY(room_id,route,auth));
+    CREATE TRIGGER IF NOT EXISTS forget_group_usage AFTER DELETE ON rooms BEGIN DELETE FROM group_ai_usage WHERE room_id=OLD.room_id; END;
+    CREATE TRIGGER IF NOT EXISTS forget_ai_usage AFTER DELETE ON room_personal_assistants BEGIN DELETE FROM group_ai_usage WHERE auth=OLD.authorization_id; END;
     CREATE TABLE IF NOT EXISTS group_progress (room_id TEXT PRIMARY KEY,event_id TEXT NOT NULL, started INTEGER NOT NULL, data TEXT NOT NULL);
     CREATE TRIGGER IF NOT EXISTS clear_group_progress AFTER DELETE ON rooms BEGIN DELETE FROM group_progress WHERE room_id=OLD.room_id; END;
 
@@ -166,12 +176,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       WHERE d.request_id LIKE 'room-ai-personal-%';
     UPDATE deliveries SET state='unknown' WHERE state='sending';
     DELETE FROM delivery_files WHERE delivery_id IN (SELECT delivery_id FROM deliveries WHERE state<>'queued');
-  `);
-  const get = (sql, ...args) => db.prepare(sql).get(...args);
-  const list = (sql, ...args) => db.prepare(sql).all(...args);
-  const run = (sql, ...args) => db.prepare(sql).run(...args);
-  db.exec('BEGIN IMMEDIATE');
-  try {
+    `);
     for (const room of list("SELECT room_id, route_key FROM rooms WHERE route_key <> 'room:' || room_id")) {
       const key = 'room:' + room.room_id;
       run(`INSERT OR IGNORE INTO route_subscriptions
@@ -1014,6 +1019,14 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         answer = t('已解散群聊「' + room.name + '」。', 'Dissolved room “' + room.name + '”.');
         break;
       }
+      case 'ai_capabilities': {
+        const focus=get('SELECT route_key FROM active_windows WHERE epoch=?',row.epoch);
+        const group=focus && roomByRouteKey(focus.route_key);
+        answer=group && isRoomMember(group.room_id,row.id)
+          ? capabilityReport(db,group,['小桥',...roomAssistantNames(group.room_id)],t)
+          : t('请先切换到群聊线路，再发「AI能力」。','Switch to a group route first.');
+        break;
+      }
       case 'members': {
         const current = get('SELECT route_key FROM active_windows WHERE epoch=?', row.epoch);
         const room = current && roomByRouteKey(current.route_key);
@@ -1033,7 +1046,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
             return '@'+name+' · '+memberDisplayName(account(p.account_id))+(registered?t(' · 已登记队列',' · queue registered'):t(' · 已批准',' · approved'));
           }).join(' · ');
           answer = [t('群聊「' + room.name + '」成员（' + members.length + '人）', 'Group “' + room.name + '” members (' + members.length + ')'),
-            ...members, t('AI 助手 · ', 'AI assistants · ') + assistants].join('\n');
+            ...members, t('AI 助手 · ', 'AI assistants · ') + assistants, t('发「AI能力」查看实测记录','Send /capabilities for activity')].join('\n');
         } else {
           const all = list('SELECT * FROM accounts WHERE active=1 ORDER BY id');
           const lines = all.map((acc, idx) => {
@@ -1076,6 +1089,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '群消息、附件和回答全群可见',
           '',
           '【查看和补收】',
+          '「AI能力」查看每位助手的实测记录',
           '「群成员」或「成员」查看成员和 AI',
           '「工作台」打开对话和文件',
           '「群聊记录」看最近一轮',
@@ -1117,6 +1131,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           'are shared with all members.',
           '',
           'Check messages',
+          '/capabilities · Assistant activity',
           '/members · Members and assistants',
           '/workbench · Chats and files',
           '/group history · Latest Q&A',
@@ -1161,6 +1176,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@小桥 问题　小桥回答',
           '@所有 问题　各自回答',
           '@协作 问题　小桥汇总',
+          '「AI能力」查看助手实测记录',
           '「群聊帮助」查看全部群命令',
           '',
           '【群里看图和读文件】',
@@ -1191,6 +1207,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@xiaoqiao QUESTION · One answer',
           '@all QUESTION · Separate answers',
           '@collab QUESTION · One summary',
+          '/capabilities · Assistant activity',
           '/group help · All group commands',
           '',
           'Group attachments',

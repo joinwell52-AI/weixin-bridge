@@ -1269,7 +1269,7 @@ test('多账号房间建房、拉人、零额度本地直转、@小桥唤醒 AI 
   channel.commitBatch('training', 'a-two', 'a-help', [{ ...message('a-help'), text: '群聊帮助' }]);
   await drainAll();
   const help=sentA.at(-1);
-  for(const cmd of ['「群成员」','「成员」','「工作台」','「继续」','「补看」','「协作状态」','@协作 @','5 分钟内','@小桥 看图片','@小桥 读文件','「拉人 称呼」','「改群名 新名称」','「解散群聊」','「确认解散」'])assert.ok(help.includes(cmd),cmd);
+  for(const cmd of ['「AI能力」','「群成员」','「成员」','「工作台」','「继续」','「补看」','「协作状态」','@协作 @','5 分钟内','@小桥 看图片','@小桥 读文件','「拉人 称呼」','「改群名 新名称」','「解散群聊」','「确认解散」'])assert.ok(help.includes(cmd),cmd);
   assert.equal(help.split('\n\n').length,6);
   assert.ok(help.split('\n').every(line=>line.length<=22));
   assert.match(help,/【群主专用】[\s\S]*「确认解散」$/u);
@@ -1504,6 +1504,7 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
   function start(){return watchDesktopQueues({channel,grant,directory,signal:stop.signal,resolveTarget:async id=>target(id),
     ask:async(to,input,opts)=>{
       opts.onQueued();
+      opts.onEvidence({model:'Gemini 4 Neon',search:true});
       seen.push(to.sessionId);
       const match=input.match(/outputs\/wxbr-[a-f0-9]{64}/u);
       assert.ok(match);
@@ -1538,6 +1539,12 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
     return 'accepted';
   }},new Map([[grant.id,grant]]));
   for(const id of grant.accounts)assert.ok(received.some(([account,type,name,ok])=>account===id && type==='file' && name==='报告.pdf' && ok));
+  const report=await send('training','AI能力');
+  for(const word of ['@小桥','@测试助手','Gemini 4 Neon','联网搜索','文件回传','未验证'])assert.ok(report.includes(word),JSON.stringify(report));
+  assert.doesNotMatch(report,/看图工具|生成图片/);
+  assert.match(await send('other','/capabilities'),/AI能力/);
+  assert.match(await send('other','@小桥 AI能力'),/AI能力/);
+  assert.equal(seen.length,3);
 });
 
 test('群聊迟到回复跨重启只查原回合，合并提醒，逐条投递并复核授权', async t => {
