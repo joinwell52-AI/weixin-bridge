@@ -34,7 +34,12 @@ test('group output handoff rejects traversal, hard links, unrelated rooms, fake 
   assert.equal(request('读一下 PDF'),undefined);
   const draft=request('@助手 生成一篇 HTML 文章');
   const doc={title:'价格：怎么算？',sections:[{heading:'图示',text:'<script>alert(1)</script>',chart:[{label:'收入',value:9}]}],calculator:{label:'合计',terms:[{sign:1,factors:[{label:'金额',value:9}]}]}};
+  doc.sections.push({heading:'结论',text:'不带图表',chart:[]},{heading:'附注',text:'保留正文',chart:[]});
   assert.match(draft.finish(JSON.stringify(doc)),/已加入/);
+  assert.match(sent[2][1],/保留正文/);
+  assert.equal(sent[2][1].match(/<figure>/g).length,1);
+  assert.match(draft.finish(JSON.stringify({...doc,sections:[{heading:'图',text:'应拒绝',chart:{}}]})),/图表格式/);
+  assert.match(draft.finish('{'),/完整 JSON/);
   assert.match(sent[2][0],/html$/);
   assert.match(sent[2][1],/<svg/);
   assert.doesNotMatch(sent[2][1],/<script>alert/);
@@ -44,4 +49,15 @@ test('group output handoff rejects traversal, hard links, unrelated rooms, fake 
   request('再发一次 HTML','other').reply();
   draft.finish('<html>bad</html>');
   assert.equal(sent.length,4);
+  const illustrated=request('生成 HTML 题图和配图','art');
+  const photo=Buffer.from('89504e470d0a1a0a','hex');
+  const data={...doc,title:'带图',coverRef:'new1',sections:[{heading:'司机',text:'正文',imageRef:'new2'}]};
+  assert.match(illustrated.finish(JSON.stringify(data)),/未取得/);
+  illustrated.onArticleImage(photo);
+  illustrated.onArticleImage(photo);
+  assert.match(illustrated.finish(JSON.stringify(data)),/已加入/);
+  assert.equal(sent.at(-1)[1].match(/<img /g).length,2);
+  assert.match(request('生成 HTML 图文','art').instruction,/previous2/);
+  assert.doesNotMatch(request('生成 HTML 图文','other').instruction,/previous2/);
+  assert.doesNotMatch(request('生成 HTML 图文','art','other').instruction,/previous2/);
 });

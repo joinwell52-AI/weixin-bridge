@@ -43,11 +43,13 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.2.12 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.12/weixin-bridge-mcp-0.2.12.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.12)。
+- **离线安装包** — [下载 0.2.13 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.13/weixin-bridge-mcp-0.2.13.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.13)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
-## 0.2.12 更新 · 在群里生成离线 HTML 文章
+## 群聊 HTML 文章 · 在线阅读与离线保存
+
+开启默认工作台后，微信桥为每位群成员分别发送 HTML 附件和 HTTPS 在线阅读链接。手机点链接查看图文、图表和试算器，电脑可保存附件离线打开。链接默认有效 1 小时，沿用 `formLinkTtlSeconds`。拿到链接的人可以阅读，请勿转发。免费转发暂不可用时，附件照常排队，链接最多等待 24 小时。
 
 使用 Codex 或 CodexMM 群聊队列线路，直接发「@小桥 把讨论整理成 HTML 文章，带图表和试算器」。助手提供内容和数据，微信桥生成单个 HTML 附件，按群成员分别投递。无需给助手开放电脑文件写入权限。
 
@@ -159,7 +161,7 @@
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.12) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.13) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -167,7 +169,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.12'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.13'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

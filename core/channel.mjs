@@ -1,3 +1,4 @@
+import { roomArticles } from './room-articles.mjs';
 import { capabilityReport } from './group-capabilities.mjs';
 import { collaborationPlan, groupBudget, quotaLimit, progressText } from './group-policy.mjs';
 import { groupDocument } from './group-document.mjs';
@@ -1234,7 +1235,10 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       bindingHost, 'command-' + eventId, JSON.stringify({ type: 'text', text: answer }), eventId, 'queued');
   }
 
+  const articles = roomArticles(db);
   return {
+    setArticleRelay: articles.setRelay,
+    readRoomArticle: articles.read,
     close: () => db.close(),
     account,
     // Internal only. The supervisor checks the bound desktop thread and owner epoch.
@@ -1318,11 +1322,12 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
     queueRoomImage(host, turn, session, data) {
       return this.queueRoomMedia(host,turn,session,data);
     },
-    queueRoomFile(host,turn,session,file,data) {
+    queueRoomFile(host,turn,session,file,data,revision='') {
+      if (typeof revision!=='string'||(revision&&!/^[a-f0-9]{64}$/u.test(revision))) fail('invalid_revision');
       if(!validFileName(file) || !/\.(html|pdf|xlsx|docx|pptx|csv|md|txt)$/iu.test(file))fail('invalid_file');
-      return this.queueRoomMedia(host,turn,session,data,file);
+      return this.queueRoomMedia(host,turn,session,data,file,revision);
     },
-    queueRoomMedia(host, turn, session, data, file) {
+    queueRoomMedia(host, turn, session, data, file, revision='') {
       const actor = authorized(host, turn.account_id);
       const entry = event(turn.event_id, actor.epoch);
       const meta = entry && JSON.parse(entry.content);
@@ -1341,11 +1346,12 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       if (!Buffer.isBuffer(data) || !data.length || data.length>mediaLimit) fail('invalid_media');
       if (!file && imageSuffix(data)==='.bin') fail('invalid_image');
       const content=file ? {type:'file',name:file} : {type:'image',name:'generated'+imageSuffix(data)};
-      const key = file ? 'room-file-'+createHash('sha256').update(entry.id).update(session).digest('hex')
+      const key = file ? 'room-file-'+createHash('sha256').update(entry.id).update(session).update(revision).digest('hex')
         : 'room-image-'+createHash('sha256').update(entry.id).update(data).digest('hex');
       const ids = [];
       db.exec('BEGIN IMMEDIATE');
       try {
+        const articleDigest = workspaceEnabled && file && /\.html$/iu.test(file) && articles.prepare(data);
         for (const peer of roomPeers(room,'')) {
           const member=get('SELECT joined_at FROM room_members WHERE room_id=? AND account_id=?',roomId,peer.id);
           if (!host.accounts.includes(peer.id) || member.joined_at>original.time_ms) continue;
@@ -1355,6 +1361,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           markRoomDelivery(roomId,peer,key,name,origin.id);
           const {delivery_id}=get('SELECT delivery_id FROM deliveries WHERE epoch=? AND request_id=? AND host=?',peer.epoch,key,bindingHost);
           if (delegated) run('INSERT INTO room_delegated_delivery_auth VALUES (?,?)',delivery_id,delegated.authorization);
+          if (articleDigest) articles.enqueue(articleDigest,delivery_id,member.joined_at);
           ids.push(delivery_id);
         }
         if (!ids.length) fail('no_room_recipient');
@@ -1798,6 +1805,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       return publicDelivery({ delivery_id, account_id: row.id, conversation_id: row.conversation, request_id: args.request_id, state: 'queued' });
     },
     async drain(id, transport, grants, signal) {
+      articles.sweep();
       const row = active(id);
       const messages = list("SELECT * FROM deliveries WHERE epoch=? AND (state='queued' OR (state='unknown' AND reconciliation IS NULL)) ORDER BY rowid", row.epoch);
       const combined = new Set();
@@ -1854,8 +1862,6 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         if (!isBindingWelcome && (!host?.accounts.includes(id) || (!item.reply && !host.allowProactive))) {
           save('failed'); continue;
         }
-        const content = JSON.parse(item.body);
-        try { checkContent(content, host ?? (isBindingWelcome ? { mediaDirectory: 'bridge', origins: [] } : {})); } catch { save('failed'); continue; }
         const waitsForFirstMessage = isBindingWelcome && item.request_id === contextualWelcomeRequest;
         if (roomReply && (isBindingWelcome || item.reconciliation==='room_rejected_-2' || item.reconciliation==='room_wait_budget')) {
           const latest = lastReplyableEvent(row.epoch);
@@ -1875,6 +1881,14 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
             "SELECT * FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 1", row.epoch);
         if (waitsForFirstMessage && !target) continue;
         if ((!isBindingWelcome || item.reply) && !target?.token) { save('expired'); continue; }
+        let content = JSON.parse(item.body);
+        const online = roomReply && isBindingWelcome && content.type==='room_article';
+        if (online) {
+          content = articles.issue(item.delivery_id,t('【微信桥】在线阅读 · 原文件可离线保存，请勿转发链接','[WXBR] Read online · Keep this link private. Save the attachment for offline use.'));
+          if (content===null) continue;
+          if (!content) { save('expired'); continue; }
+        }
+        try { checkContent(content, online ? {origins:articles.origins()} : host ?? (isBindingWelcome ? { mediaDirectory: 'bridge', origins: [] } : {})); } catch { save('failed'); continue; }
         let body = content.type === 'text' ? content.text : [content.title, content.url].filter(Boolean).join('\n');
         if (roomReply?.assistant && isBindingWelcome && content.type === 'text') {
           const extras=peerAnswers(item,roomReply.room_id,row.epoch,body);

@@ -44,7 +44,7 @@ export async function answerRoomTurn(event, { targets, channel, store, ask = ask
         JSON.stringify({ room: room.name, history: room.history, speaker: event.preferred_name ?? account_id, message: event.content });
       try {
         const answer = file?.reply ? file.reply() : await ask(target, input, {
-          recover: Boolean(receipt), hostReceipt: receipt,
+          onArticleImage:file?.onArticleImage, recover: Boolean(receipt), hostReceipt: receipt,
           onDispatch:()=>{stage='dispatch';save({running:true,targetKey,receipt:{eventId:event_id}});},
           onTurnState:value=>{stage=value;},
           onQueued: hostReceipt => {stage='queued';save({ running: true, targetKey, receipt: hostReceipt });}

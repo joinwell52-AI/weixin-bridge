@@ -2,7 +2,7 @@ import { article, verifiedArticle } from './offline-article.mjs';
 import { createHash } from 'node:crypto';
 import { writeFileSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
-import { mediaLimit, validFileName } from '../../core/media.mjs';
+import { mediaLimit, imageSuffix, validFileName } from '../../core/media.mjs';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
 const officeParts={docx:'word/document.xml',xlsx:'xl/workbook.xml',pptx:'ppt/presentation.xml'};
@@ -51,7 +51,28 @@ function snapshot(workspace,{key,name,digest}) {
   } finally { closeSync(fd); }
 }
 
-export function roomFileRequest({event,target,targetKey,name,store,send,resumeOnly}) {
+function resolveIllustrations(doc,assets,question) {
+  const used=new Set();
+  const lookup=id=>{
+    if(typeof id!=='string'||!assets.has(id)||used.has(id))throw Error('missing_artwork');
+    used.add(id);
+    const bytes=assets.get(id);
+    const mime={'.png':'png','.jpg':'jpeg','.webp':'webp'}[imageSuffix(bytes)];
+    if(!mime || bytes.length>mediaLimit)throw Error('invalid_image');
+    return 'data:image/'+mime+';base64,'+bytes.toString('base64');
+  };
+  if(doc.coverRef)doc.cover=lookup(doc.coverRef);
+  for(const s of doc.sections)if(s.imageRef)s.image=lookup(s.imageRef);
+  const fresh=[...assets.keys()].filter(k=>/^new[1-3]$/.test(k)&&!used.has(k));
+  if(!doc.cover&&fresh.length)doc.cover=lookup(fresh.shift());
+  for(const s of doc.sections)if(fresh.length&&!s.image)s.image=lookup(fresh.shift());
+  if(/不用配图|无需配图|不要配图|不要题图|无图版/iu.test(question))return;
+  if(/题图|封面|\bcover\b/iu.test(question)&&!doc.cover)throw Error('missing_artwork');
+  if(/配图|插图|illustration/iu.test(question)&&!doc.sections.some(s=>s.image))throw Error('missing_artwork');
+  if(/图文|illustrated/iu.test(question)&&!doc.cover&&!doc.sections.some(s=>s.image))throw Error('missing_artwork');
+}
+
+export function roomFileRequest({event,target,targetKey,name,store,send,resumeOnly,assets=new Map()}) {
   if (!send || target?.kind!=='codex-queue' || !target.workspace) return;
   const question=(event.content?.text??'').replace(/@[\p{L}\p{N}_-]+/gu,'').trim();
   if (!question || /不要发|别发|不用发|不要生成|无需发送|do not send|don't send/iu.test(question)) return;
@@ -76,22 +97,58 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
     }};
   }
   if (!/生成|制作|写一篇|做成|打包|整理为|转成|做[一份个成]|帮我做|做个|导出|输出|整理成|写成|发给|发到|给我|提供|create|generate|export|make|send|write/iu.test(question)) return;
+  const descriptions=[];
+  if(type==='html' && !assets.size && /图文|题图|封面|配图|插图|illustrat|cover/iu.test(question)){
+    const previous=store.get(scope,'public_file',index+':html');
+    if(previous?.art?.length){
+      try {
+        const html=snapshot(target.workspace,previous).toString();
+        for(const [,encoded] of html.matchAll(/<img alt="" src="data:image\/(?:png|jpeg|webp);base64,([^"]+)">/gu)){
+          const id='previous'+(assets.size+1);
+          descriptions.push([id,previous.name,previous.art[assets.size]]);
+          assets.set(id,Buffer.from(encoded,'base64'));
+          if(assets.size===3)break;
+        }
+      } catch { /* A missing or changed prior article cannot supply artwork. */ }
+    }
+  }
   if(type==='html') return {
-    instruction:'用户需要单文件 HTML 文章。由微信桥负责排版、计算器、保存和回传。无需你写入磁盘。禁止执行代码或输出 HTML 源码。只返回一个 JSON 对象，格式 {"title":"标题","summary":"导语","sections":[{"heading":"小标题","text":"正文","chart":[{"label":"类别","value":1}]}],"calculator":{"label":"净收入（元）","terms":[{"sign":1,"factors":[{"label":"数量","value":1},{"label":"单价","value":2}]},{"sign":-1,"factors":[{"label":"成本","value":1}]}]},"sources":"资料来源及日期"}。可在章节中用 image 字段嵌入已有可信公开的 PNG、JPEG 或 WebP data URI，无图片时不要编造。chart 为可选条形图，标明单位。calculator 按需提供，各项为因子乘积，sign 取 1 或 -1。注明假设，不得编造数据。仅提供公开内容，不能包含外部资源、脚本或私有资料。',
+    onArticleImage(data) {
+      for(let i=1;i<=3;i++)if(!assets.has('new'+i)){assets.set('new'+i,data);break;}
+    },
+    instruction:'用户需要单文件 HTML 文章。用户要求图文、题图、封面或配图时，不能用图表代替图片。可用内置生图工具生成所需图片，生成完仍需返回完整文章 JSON。用顶层 coverRef 指定题图，在需要配图的章节用 imageRef，按生成顺序填 new1、new2、new3，不重复。仅使用本轮生成图或微信桥列出的本群素材编号，禁止自行读取路径。'+
+      '本群可用旧图编号：'+JSON.stringify(descriptions.length?descriptions:[...assets.keys()])+'。仅在主题相关时复用。由微信桥负责排版、计算器、保存和回传。无需你写入磁盘。禁止执行代码或输出 HTML 源码。只返回一个 JSON 对象，格式 {"title":"标题","summary":"导语","sections":[{"heading":"小标题","text":"正文","chart":[{"label":"类别","value":1}]}],"calculator":{"label":"净收入（元）","terms":[{"sign":1,"factors":[{"label":"数量","value":1},{"label":"单价","value":2}]},{"sign":-1,"factors":[{"label":"成本","value":1}]}]},"sources":"资料来源及日期"}。没有图片时不要编造编号。chart 为可选条形图，标明单位，无图表的章节可省略 chart。calculator 按需提供，各项为因子乘积，sign 取 1 或 -1。注明假设，不得编造数据。仅提供公开内容，不能包含外部资源、脚本或私有资料。',
     finish(answer) {
       try {
         const body=String(answer??'').trim().replace(/^```(?:json)?\s*/iu,'').replace(/\s*```$/u,'');
         const doc=JSON.parse(body);
-        const bytes=article(doc);
+        let bytes;
+        try { resolveIllustrations(doc,assets,question); bytes=article(doc); }
+        catch(error) {
+          if(error.message==='missing_artwork')return '未取得要求的题图或配图，未发送缺图的 HTML。请让助手生成图片，或选用本群已分享的图片。';
+          if(error.message==='article_too_large')return 'HTML 文章超过 16 MiB，未发送。请减少内嵌图片。';
+          if(error.message==='invalid_chart')return 'HTML 图表格式有误，未发送。每节最多 40 项，没有图表可省略。';
+          if(error.message==='invalid_image')return 'HTML 内嵌图片格式有误，未发送。仅支持 PNG、JPEG 和 WebP 数据。';
+          if(error.message==='invalid_number')return 'HTML 图表或试算器数值无效，未发送。';
+          if(['invalid_calculator','invalid_term'].includes(error.message))return 'HTML 试算器格式有误，未发送。';
+          return 'HTML 文章的标题、章节或正文格式有误，未发送。';
+        }
         const file=Array.from(doc.title.replace(/[^\p{L}\p{N}_-]+/gu,' ').trim()).slice(0,54).join('').trim() || '群聊文章';
-        const label=permitted(file+'.html')?file+'.html':'群聊文章.html';
+        const candidate=file+(doc.cover?' 图文版':'')+'.html';
+        const label=permitted(candidate)?candidate:'群聊文章.html';
         const path=join(folder(target.workspace,key,true),label);
         try { writeFileSync(path,bytes,{flag:'wx',mode:0o600}); } catch(e) { if(e.code!=='EEXIST')throw e; }
-        const ref={key,name:label,digest:hash(bytes)};
+        const art=[...(doc.cover?['题图']:[]),...doc.sections.filter(s=>s.image).map(s=>s.heading)].slice(0,3);
+        const ref={key,name:label,digest:hash(bytes),art};
         const message=deliver(ref);
         for(const ext of ['html','latest'])store.put(scope,'public_file',index+':'+ext,ref);
         return message;
-      } catch { return '未能确认 HTML 文件投递。请检查文章数据、文件大小和群聊授权。'; }
+      } catch(error) {
+        if(error instanceof SyntaxError)return '助手返回的文章数据不是完整 JSON，未生成 HTML 文件。';
+        if(['not_found','route_disconnected','no_room_recipient'].includes(error.message))return '群聊授权或线路已变化，未能投递 HTML 文件。';
+        if(['EACCES','EPERM','ENOSPC','invalid_output'].includes(error.code??error.message))return '本机无法保存或校验 HTML 文件，未发送。';
+        return '未能确认 HTML 文件入队结果，请先核对投递记录。';
+      }
     }
   };
   try { folder(target.workspace,key,!resumeOnly); } catch { return {reply:()=> '本轮文件目录不可用，未发送附件。'}; }

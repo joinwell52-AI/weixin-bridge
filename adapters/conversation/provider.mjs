@@ -262,7 +262,7 @@ export function prepareGroupMedia(home,message,context) {
 }
 
 async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
-  onEvidence, checkQueueConsumer = checkCodexDesktop }) {
+  onArticleImage, onEvidence, checkQueueConsumer = checkCodexDesktop }) {
   if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
   let clearImages;
   const code = createHash('sha256').update(eventId).digest('hex').slice(0, 12);
@@ -320,11 +320,11 @@ async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSigna
           try { onEvidence?.({model,...turnEvidence(turn.items)}); } catch { /* Diagnostics must not block replies. */ }
         }
         const answer=turn.items.findLast(item => item.type === 'agentMessage' && item.phase !== 'commentary')?.text;
-        if (onGeneratedImage && turn.items.some(i=>i.type==='imageGeneration' && i.status==='completed')) {
+        if ((onArticleImage || onGeneratedImage) && turn.items.some(i=>i.type==='imageGeneration' && i.status==='completed')) {
           try {
             const images=generatedTurnImages(target.sessionId,turn,target[desktopProfile]?.CODEX_HOME);
             if (!images.length) throw Error('missing_generated_image');
-            for (const image of images) await onGeneratedImage(image);
+            for (const image of images) await (onArticleImage ?? onGeneratedImage)(image);
             return answer || '图片已生成。';
           } catch { return '本轮生成了图片，但微信桥没有完成图片入队，请检查图片投递状态。'; }
         }

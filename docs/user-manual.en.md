@@ -120,6 +120,8 @@ On a Codex or CodexMM queue route, ask “@小桥 Generate a PDF summary of this
 
 Ask “@小桥 Generate an HTML article with charts and a calculator”. The bridge formats the response as a standalone attachment for offline reading. Send “@小桥 Resend the HTML” to request another copy.
 
+With the default workspace enabled, each group member gets the HTML attachment and a separate HTTPS link. Tap the link to view images, charts and the calculator, or save the attachment for offline use. Links expire after one hour by default (`formLinkTtlSeconds`). Anyone with the link can read the article, so keep it private. If the relay is offline, the attachment still queues and the link waits up to 24 hours.
+
 My Files offers static HTML previews up to 16 MiB. Only a verified bridge article can run the built-in calculator. Scripts and external resources are disabled for ordinary previews. These restrictions do not apply after downloading the original. Only open trusted files.
 
 “@小桥 Resend the PDF” requests the most recent PDF that assistant shared through this feature in this group. Private files are excluded. Resending stops if the original changes, is moved or authorization expires.

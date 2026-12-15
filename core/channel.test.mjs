@@ -1468,7 +1468,7 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
   const {registerGroupQueue,registerQueue, watchDesktopQueues} = await load('adapters/conversation/desktop-queue.mjs');
   const directory = await mkdtemp(join(tmpdir(),'wxbr-pdf-'));
   const file = join(directory,'channel.sqlite');
-  const channel = openChannel(file,{currentChat:true});
+  const channel = openChannel(file,{currentChat:true,workspaceEnabled:true});
   const db = new DatabaseSync(file); let stop = new AbortController();
   const grant = {...training,accounts:['training','other'],mediaDirectory:directory}, sent = {training:[],other:[]}, seen=[];
   let running;
@@ -1541,7 +1541,7 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
   }},new Map([[grant.id,grant]]));
   for(const id of grant.accounts)assert.ok(received.some(([account,type,name,ok])=>account===id && type==='file' && name==='报告.pdf' && ok));
   const report=await send('training','AI能力');
-  for(const word of ['@小桥','@测试助手','Gemini 4 Neon','联网搜索','文件回传','未验证'])assert.ok(report.includes(word),JSON.stringify(report));
+  for(const word of ['@小桥','@测试助手','Gemini 4 Neon','联网搜索','文件回传','未验证','HTML 图文生成','在线阅读链接','互动计算器'])assert.ok(report.includes(word),JSON.stringify(report));
   assert.doesNotMatch(report,/看图工具|生成图片/);
   assert.match(await send('other','/capabilities'),/AI能力/);
   assert.match(await send('other','@小桥 AI能力'),/AI能力/);
@@ -1556,6 +1556,43 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
   assert.equal(new Set(htmlPackets.map(x=>x.account_id)).size,2);
   assert.equal(new Set(htmlPackets.map(x=>Buffer.from(x.data).toString())).size,1);
   assert.equal(seen.length,4);
+  const raw = Buffer.from(htmlPackets[0].data);
+  assert.equal(db.prepare('SELECT count(*) n FROM room_article_links').get().n,4);
+  await drain(); // Offline attachments must not wait for a tunnel.
+  assert.equal(db.prepare("SELECT count(*) n FROM deliveries WHERE request_id LIKE 'online-room-file-%' AND state='queued'").get().n,4);
+  const origin='https://preview.example.test';
+  assert.throws(()=>channel.setArticleRelay('http://unsafe.test'));
+  channel.setArticleRelay(origin);
+  for (const id of grant.accounts) await send(id,'继续');
+  const urls=grant.accounts.map(id=>sent[id].find(body=>body?.includes(origin+'/open/'))?.split('\n').find(s=>s.startsWith(origin)));
+  assert.ok(urls.every(Boolean),JSON.stringify(sent));
+  assert.notEqual(...urls);
+  const tokens=urls.map(url=>new URL(url).pathname.slice(6));
+  for(const token of tokens)assert.deepEqual(channel.readRoomArticle(token),raw);
+  const {createFormPublisher}=await load('adapters/conversation/forms.mjs');
+  const {openStore}=await load('adapters/store.mjs');
+  const store=openStore(':memory:');
+  const {browser}=createFormPublisher({origin,secret:'example-key-for-local-test',store,bindings:[],readRoomArticle:channel.readRoomArticle});
+  t.after(()=>{browser.close();store.close()});
+  browser.listen(0,'127.0.0.1');await once(browser,'listening');
+  const {request}=await import('node:http');
+  const visit=(token,method='GET')=>new Promise((resolve,reject)=>{
+    request({hostname:'127.0.0.1',port:browser.address().port,path:'/open/'+token,method,headers:{host:new URL(origin).host}},async res=>{
+      const chunks=[]; for await (const chunk of res)chunks.push(chunk);
+      resolve({status:res.statusCode,headers:new Headers(res.headers),bytes:Buffer.concat(chunks)});
+    }).on('error',reject).end();
+  });
+  const response=await visit(tokens[0]);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get('content-security-policy'),/sandbox allow-scripts/);
+  assert.deepEqual(response.bytes,raw);
+  assert.equal((await visit(tokens[1],'HEAD')).status,200);
+  assert.equal((await visit('a'.repeat(64))).status,404);
+  db.prepare('DELETE FROM room_members WHERE account_id=?').run('other');
+  assert.equal((await visit(tokens[1])).status,404);
+  assert.equal((await visit(tokens[0])).status,200);
+  db.exec('UPDATE room_article_links SET expires=0');
+  assert.equal((await visit(tokens[0])).status,404);
 });
 
 test('群聊迟到回复跨重启只查原回合，合并提醒，逐条投递并复核授权', async t => {

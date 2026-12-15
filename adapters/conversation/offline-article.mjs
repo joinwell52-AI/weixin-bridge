@@ -20,7 +20,8 @@ export function previewPolicy(bytes) {
 }
 const style='*{box-sizing:border-box}body{margin:0;background:#f5f3eb;color:#163236;font:17px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}main{max-width:760px;margin:auto;padding:24px 5vw 64px}header{border-top:5px solid #176c66;padding-top:12px}small{letter-spacing:.12em;color:#176c66;font-weight:700}h1{font-size:clamp(29px,5vw,46px);line-height:1.25;letter-spacing:-.03em}h2{font-size:23px;line-height:1.4}p{white-space:pre-line}section{margin-top:32px;border-top:1px solid #afc3bd}figure,section[data-calc]{margin:24px 0;padding:16px;background:white;border:1px solid #d2dfd8;border-radius:14px}svg,img{display:block;width:100%;height:auto}figure div,label{display:flex;justify-content:space-between;align-items:center;gap:10px}figure div{margin-top:12px}fieldset{padding:8px 0;margin:0;border:0}input{width:43%;padding:6px;font:inherit;border:1px solid #8ba99f;border-radius:6px}output{display:block;font-weight:bold;font-size:30px;color:#176c66}footer{font-size:14px;color:#465d60;margin-top:30px}';
 function chart(rows) {
-  if(!Array.isArray(rows)||!rows.length||rows.length>40) throw Error('invalid_chart');
+  if(!Array.isArray(rows)||rows.length>40) throw Error('invalid_chart');
+  if(!rows.length) return '';
   const max=Math.max(...rows.map(r=>Math.abs(num(r.value))))||1;
   const signed=rows.some(r=>r.value<0);
   return '<figure>'+rows.map(r=>{
@@ -38,24 +39,26 @@ function calculator(c) {
 export function article(data) {
   const title=text(data.title,180);
   if(!Array.isArray(data.sections)||!data.sections.length||data.sections.length>40) throw Error('invalid_sections');
+  const inline=src=>{
+    if(typeof src!=='string'||!/^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/u.test(src)) throw Error('invalid_image');
+    return '<img alt="" src="'+src+'">';
+  };
+  const cover=data.cover?'<figure>'+inline(data.cover)+'</figure>':'';
   const sections=data.sections.map((s,i)=>{
-    let picture='';
-    if(s.image) {
-      if(typeof s.image!=='string'||!/^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/u.test(s.image)) throw Error('invalid_image');
-      picture='<img alt="" src="'+s.image+'">';
-    }
-    return '<section><h2>'+String(i+1).padStart(2,'0')+'　'+text(s.heading,160)+'</h2><p>'+text(s.text)+'</p>'+picture+(s.chart?chart(s.chart):'')+'</section>';
+    const picture=s.image?inline(s.image):'';
+    return '<section><h2>'+String(i+1).padStart(2,'0')+'　'+text(s.heading,160)+'</h2><p>'+text(s.text)+'</p>'+picture+(s.chart==null?'':chart(s.chart))+'</section>';
   }).join('');
   // Do not carry model-only metadata into the offline attachment.
   const payload=Buffer.from(JSON.stringify({
+    ...(cover && {cover:true}),
     title:data.title,summary:data.summary||undefined,
-    sections:data.sections.map(s=>({heading:s.heading,text:s.text,image:s.image||undefined,
+    sections:data.sections.map(s=>({heading:s.heading,text:s.text,image:cover&&s.image?true:s.image||undefined,
       chart:s.chart?.map(r=>({label:r.label,value:r.value}))})),
     calculator:data.calculator?{label:data.calculator.label,terms:data.calculator.terms.map(t=>({
       sign:t.sign,factors:t.factors.map(f=>({label:f.label,value:f.value}))}))}:undefined,
     sources:data.sources||undefined
   })).toString('base64');
-  const bytes=Buffer.from('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+scriptPolicy+'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+style+'</style></head><body><main><header><small>WXBR　/　离线阅读</small><h1>'+title+'</h1>'+(data.summary?'<p>'+text(data.summary)+'</p>':'')+'</header>'+sections+(data.calculator?calculator(data.calculator):'')+(data.sources?'<footer>'+text(data.sources)+'</footer>':'')+'</main><script>'+calculate+'</script></body></html><!--WXBR:'+payload+'-->');
+  const bytes=Buffer.from('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+scriptPolicy+'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+style+'</style></head><body><main><header><small>WXBR　/　离线阅读</small><h1>'+title+'</h1>'+(data.summary?'<p>'+text(data.summary)+'</p>':'')+'</header>'+cover+sections+(data.calculator?calculator(data.calculator):'')+(data.sources?'<footer>'+text(data.sources)+'</footer>':'')+'</main><script>'+calculate+'</script></body></html><!--WXBR:'+payload+'-->');
   if(bytes.length>mediaLimit) throw Error('article_too_large');
   return bytes;
 }
@@ -66,6 +69,12 @@ export function verifiedArticle(bytes) {
   if(start<0 || bytes.length-start>mediaLimit) return false;
   try {
     const data=JSON.parse(Buffer.from(bytes.toString('ascii',start+9,bytes.length-3),'base64').toString());
+    if(data.cover===true){
+      const images=bytes.toString('utf8',0,start).matchAll(/<img alt="" src="(data:image\/[^"]+)">/gu);
+      const next=()=>{const item=images.next();if(item.done)throw Error('missing_image');return item.value[1];};
+      data.cover=next();
+      for(const s of data.sections)if(s.image===true)s.image=next();
+    }
     return article(data).equals(bytes);
   } catch { return false; }
 }

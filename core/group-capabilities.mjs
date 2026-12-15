@@ -43,5 +43,6 @@ export function capabilityReport(db,room,names,t) {
       used.length?t('实测 · ','Observed · ')+used.join(t('、',', ')):t('暂无实测记录','No observations yet')].join('\n');
   });
   return [t('【'+room.name+' · AI能力】','【'+room.name+' · AI capabilities】'),...rows,
+    t('【微信桥 · 群聊文章】\nHTML 图文生成、离线文件下载、互动计算器\n在线阅读链接需工作台转发就绪。','【WXBR · Group articles】\nIllustrated HTML, offline downloads and interactive calculators\nOnline reading links require a working workspace relay.'),
     t('按本群历史记录展示。模型为最近一次记录。未列出的能力尚未验证。回传以平台受理为准。','Group history only. Model shown is the last observed. Unlisted skills are unverified. Delivery means platform acceptance.')].join('\n\n');
 }

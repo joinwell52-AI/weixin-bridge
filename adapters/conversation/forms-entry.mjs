@@ -45,7 +45,7 @@ const listen = async (server, port) => {
 };
 const close = server => server?.listening && new Promise(resolve => server.close(resolve));
 
-export async function serveFormPublisher(config, secret, { signal, onReady, conversationEnv } = {}) {
+export async function serveFormPublisher(config, secret, { signal, onReady, conversationEnv, readRoomArticle } = {}) {
   if (!validPort(config.publicPort) || !isAbsolute(config.directory) || !isAbsolute(config.instantPageRoot) ||
       !Array.isArray(config.bindings) || !config.bindings.length || config.bindings.length > 20) {
     throw new Error('invalid_form_configuration');
@@ -378,7 +378,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
         entry: join(config.instantPageRoot, 'bin/mcp.mjs'), port: String(await pageService.listen()), capability: pageCapability
       });
     }
-    publisher = createFormPublisher({ ...relay, secret, store, bindings: data, language, filesRoot,
+    publisher = createFormPublisher({ readRoomArticle, ...relay, secret, store, bindings: data, language, filesRoot,
       fileLimits, formLinkTtlSeconds, relayProbe: createRelayProbe(),
       pdfDirectory: mediaRoot(config.directory), reportExportError: () => console.error(t('微信桥核对表副本写入失败。',
         'Weixin Bridge could not write a copy of the review form.')) });
@@ -392,7 +392,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
       }).catch(() => console.error(t('微信桥无法管理官方转发。', 'Weixin Bridge could not manage the official relay.')));
     }
     console.log(t('微信桥表单发布服务已就绪。', 'The Weixin Bridge form service is ready.'));
-    onReady?.();
+    onReady?.(formLinkTtlSeconds);
     if (signal) {
       try { await once(signal, 'abort', { signal }); }
       catch (error) { if (!signal.aborted) throw error; }

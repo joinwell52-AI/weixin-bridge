@@ -181,11 +181,12 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         bindings: boundAccounts.map(id => ({ account: id, channelEnv: join(directory, 'channel.env') }))
       };
       const ready = Promise.withResolvers();
-      publisher = startPublisher(config, secret, { signal: lifetime, onReady: ready.resolve, conversationEnv })
+      publisher = startPublisher(config, secret, { signal: lifetime, onReady: ready.resolve, conversationEnv, readRoomArticle:channel.readRoomArticle })
         .then(() => { stop.abort(); ready.reject(new Error('form_service_unavailable')); },
           error => { stop.abort(); ready.reject(error); });
-      await ready.promise;
+      const ttl = await ready.promise;
       await checkPublic(origin, lifetime);
+      channel.setArticleRelay?.(origin,ttl);
       clearInterval(starting);
       retryMs = 10_000;
       save(runtimeFile, { state: 'ready', apiPort, secret });
@@ -247,6 +248,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         retryMs = Math.max(retryMs, 300_000);
       }
     } finally {
+      channel.setArticleRelay?.(null);
       clearInterval(starting);
       stop.abort();
       relay?.close();

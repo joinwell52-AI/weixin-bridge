@@ -220,7 +220,7 @@ function readSharedFile(directory, name) {
   return { bytes, extension, format };
 }
 
-export function createFormPublisher({ origin, legacyOrigin = origin, secret, store, bindings, pdfDirectory, filesRoot, relayProbe, fileLimits,
+export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = origin, secret, store, bindings, pdfDirectory, filesRoot, relayProbe, fileLimits,
   language = defaultLanguage,
   ttlSeconds = 3600, formLinkTtlSeconds = ttlSeconds, reportExportError = () => {} }) {
   const publicUrl = new URL(origin);
@@ -269,6 +269,12 @@ export function createFormPublisher({ origin, legacyOrigin = origin, secret, sto
     const entry = readable && accessPath.exec(req.url ?? '');
     if (entry) {
       if (relayProbe?.respond(req, res, entry[1], headers)) return;
+      const bytes = readRoomArticle?.(entry[1]);
+      if (bytes) {
+        res.writeHead(200,{...headers,'content-type':htmlType,'content-security-policy':previewPolicy(bytes),
+          'x-content-type-options':'nosniff','content-disposition':'inline','content-length':bytes.length});
+        return res.end(req.method==='HEAD'?undefined:bytes);
+      }
       const share = getShare(entry[1]);
       if (!share) return res.writeHead(404, headers).end();
       if (share.workbenchEntry) return myFiles.openWorkbenchEntry(req, res, entry[1], share);
