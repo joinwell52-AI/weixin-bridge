@@ -260,7 +260,7 @@ export function prepareGroupMedia(home,message,context) {
   return {message,clear:()=>{try{unlinkSync(file)}catch{}}};
 }
 
-async function queuedCodex(target, input, { queueTimeoutMs, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
+async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
   checkQueueConsumer = checkCodexDesktop }) {
   if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
   let clearImages;
@@ -294,12 +294,19 @@ async function queuedCodex(target, input, { queueTimeoutMs, stopSignal, groupIma
     let turnState;
     while (Date.now() < deadline) {
       stopSignal?.throwIfAborted();
-      const { data } = await peer.request('thread/turns/list', {
-        threadId: target.sessionId, limit: 20, sortDirection: 'desc', itemsView: 'full'
-      });
-      const turn = data.find(candidate => candidate.items?.some(item => item.type === 'userMessage' &&
-        item.content?.some(part => part.type === 'text' &&
-          markers.some(value => part.text.startsWith(value + '\n')))));
+      let turn, cursor;
+      // Delayed replies can fall outside the most recent page while a user keeps chatting.
+      for (let page = 0; page < (checkOnce ? 10 : 1); page++) {
+        stopSignal?.throwIfAborted();
+        const result = await peer.request('thread/turns/list', {
+          threadId: target.sessionId, limit: 20, sortDirection: 'desc', itemsView: 'full', ...(cursor && {cursor})
+        });
+        turn = result.data.find(candidate => candidate.items?.some(item => item.type === 'userMessage' &&
+          item.content?.some(part => part.type === 'text' &&
+            markers.some(value => part.text.startsWith(value + '\n')))));
+        if (turn || !result.nextCursor || cursor === result.nextCursor) break;
+        cursor = result.nextCursor;
+      }
       const state = turn || turnState === 'started' ? 'started' : 'waiting';
       if (state !== turnState) {
         turnState = state;
@@ -322,6 +329,7 @@ async function queuedCodex(target, input, { queueTimeoutMs, stopSignal, groupIma
       // A separate App Server can report an actively written turn as interrupted
       // until its terminal record is available in stored history.
       if (turn?.status === 'failed' && turn.error) throw new Error('host_turn_failed');
+      if (checkOnce) break;
       await delay(1200);
     }
     throw new Error('host_queue_unconfirmed');

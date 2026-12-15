@@ -110,6 +110,12 @@ Use “@all read this file” or “@all read this image” for Xiaoqiao and all
 Group messages, images, files, questions and AI replies go to all members. Mentions select responders only. Messages wait while a member uses another route and resume on return. Leaving cancels pending deliveries. Attachments explicitly rejected by the platform wait up to 24 hours for a new incoming message from the recipient.
 Use /group history for the latest answered group question and /group history 2 for the previous one. Only public turns since joining are shown. Short @all answers may be combined for other members with individual names, waiting up to 8 seconds. Codex Python with openpyxl reads visible XLSX cells and formula text without running formulas or macros.
 
+### Generate and resend group files
+
+On a Codex or CodexMM queue route, ask “@小桥 Generate a PDF summary of this discussion” or mention a registered assistant. The host needs a document generation tool. Each assistant can return one PDF, DOCX, XLSX, PPTX, CSV, MD or TXT file per turn, up to 16 MiB. Delivery and allowances are tracked separately for each recipient.
+
+“@小桥 Resend the PDF” requests the most recent PDF that assistant shared through this feature in this group. Private files are excluded. Resending stops if the original changes, is moved or authorization expires.
+
 ### Group collaboration and delivery
 
 Send “@collab @Alice @Bob Which plan should we choose?” to invite only those approved assistants. Send /members to check names and /collab status for a private progress report. The workbench shows owners, recent assignments, queued deliveries and your estimated allowance.

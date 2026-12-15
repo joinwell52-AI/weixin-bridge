@@ -13,6 +13,11 @@ import { formsActions } from './service.mjs';
 
 export function queueRegistry(db) {
   db.exec(`PRAGMA busy_timeout=3000;
+    CREATE TABLE IF NOT EXISTS codex_late_replies(
+      event_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, session TEXT NOT NULL, epoch TEXT NOT NULL,
+      delegated INTEGER NOT NULL, next_check INTEGER NOT NULL, notify_at INTEGER NOT NULL, created INTEGER NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS drop_late_replies AFTER DELETE ON rooms
+    BEGIN DELETE FROM codex_late_replies WHERE room_id=OLD.room_id; END;
     CREATE TABLE IF NOT EXISTS codex_group_queues(
       room_id TEXT PRIMARY KEY, window_id TEXT NOT NULL UNIQUE, epoch TEXT NOT NULL, cursor INTEGER NOT NULL);
     CREATE TRIGGER IF NOT EXISTS drop_group_queue AFTER DELETE ON rooms
@@ -48,7 +53,7 @@ export function registerQueue(db, account, target) {
 }
 
 export async function watchDesktopQueues({ channel, directory, grant, signal, automaticWorkspace, language,
-  resolveTarget = desktopQueueTarget, titleReader = desktopTitleReader, ask = askHost, collaborationWaitMs = 90000 }) {
+  resolveTarget = desktopQueueTarget, titleReader = desktopTitleReader, ask = askHost, collaborationWaitMs = 90000, latePollMs = 15000, reminderMs = 900000 }) {
   const db = new DatabaseSync(join(directory, 'channel.sqlite'));
   const workers = new Map();
   try {
@@ -56,6 +61,55 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
     const routes = db.prepare(`SELECT q.*, a.conversation FROM codex_queue_routes q
       JOIN accounts a ON a.id=q.account_id AND a.epoch=q.epoch AND a.active=1
       JOIN personal_routes p ON p.route_key=q.route_key AND p.account_id=q.account_id`);
+    const personalFile = (epoch,key) => join(directory, 'queue-' + createHash('sha256').update(JSON.stringify([epoch,key])).digest('hex') + '.sqlite');
+    const late = db.prepare('SELECT * FROM codex_late_replies WHERE next_check<=? ORDER BY next_check LIMIT 8');
+    const removeLate = db.prepare('DELETE FROM codex_late_replies WHERE event_id=?');
+    function deferTurn(event, row, target, started) {
+      return () => {
+        db.prepare('INSERT OR IGNORE INTO codex_late_replies VALUES (?,?,?,?,?,?,?,?)').run(
+          event.event_id,event.room.room_id,target.sessionId,row.epoch,Number(!!event.room.delegated),
+          Date.now()+latePollMs,started+reminderMs,started);
+      };
+    }
+    async function recoverLate(job) {
+      const {event_id:id,session,epoch,room_id:roomId,delegated} = job;
+      const active = () => !signal.aborted && (delegated
+        ? routes.all().some(r=>r.route_key===session && r.epoch===epoch)
+        : groups.all().some(r=>r.room_id===roomId && r.window_id===session && r.epoch===epoch));
+      const current = () => active() && channel.lateRoomEvent(grant,id,session);
+      const event = current();
+      if (!event || !!delegated !== event.room.delegated || roomId !== event.room.room_id) {
+        if (!signal.aborted) removeLate.run(id);
+        return;
+      }
+      const target = await resolveTarget(session);
+      if (!current() || target.sessionId!==session) return;
+      const store = openStore(delegated ? personalFile(epoch,session) : join(directory,'group-queue-'+roomId+'.sqlite'));
+      try {
+        let pending = false;
+        const name = event.room.mentions[0];
+        await answerRoomTurn(event, { store, resumeOnly:true,
+          sendFile:(file,data)=>{
+            if(!current())throw Error('route_disconnected');
+            return channel.queueRoomFile(grant,event,session,file,data);
+          }, defer:()=>{pending=true;}, targets:new Map([[name,target]]),
+          channel:(tool,args)=>{
+            if (!current()) throw Error('route_disconnected');
+            return channel.invoke(grant,tool,args);
+          },
+          ask:(to,_input,options)=>ask(to,'',{...options,recover:true,checkOnce:true,stopSignal:signal,
+            eventId:id,language,sourceName:event.preferred_name,onGeneratedImage:data=>{
+              if (!current()) throw Error('route_disconnected');
+              return channel.queueRoomImage(grant,event,session,data);
+            }})
+        });
+        if (!pending) removeLate.run(id);
+        else if (job.notify_at && Date.now()>=job.notify_at && current()) {
+          channel.lateRoomEvent(grant,id,session,true);
+          db.prepare('UPDATE codex_late_replies SET notify_at=0 WHERE event_id=?').run(id);
+        }
+      } finally { store.close(); }
+    }
     async function run(row, active) {
       const { account_id: account, conversation, route_key: key, title } = row;
       const resolved=await resolveTarget(key);
@@ -66,7 +120,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
       const registered=db.prepare('SELECT title FROM codex_queue_routes WHERE route_key=? AND account_id=? AND epoch=?');
       const rename=db.prepare('UPDATE codex_queue_routes SET title=? WHERE route_key=? AND account_id=? AND epoch=?');
       if (!active()) return;
-      const store = openStore(join(directory, 'queue-' + createHash('sha256').update(JSON.stringify([row.epoch, key])).digest('hex') + '.sqlite'));
+      const store = openStore(personalFile(row.epoch,key));
       const route = { account_id: account, window_id: key, window_title: 'Codex · ' + title };
       const invoke = (name, args) => {
         if (!active()) throw new Error('route_disconnected');
@@ -92,9 +146,13 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
             if (!event.room?.delegated) { bridge.receive(event); continue; }
             const name = event.room.mentions[0];
             const imageContext = await channel.roomImageContext(grant, event);
-            await answerRoomTurn(event, { store, channel: invoke, imageContext, targets: new Map([[name, target]]),
+            await answerRoomTurn(event, { store, channel: invoke, imageContext,
+              sendFile:(file,data)=>{
+                if(!active())throw Error('route_disconnected');
+                return channel.queueRoomFile(grant,event,key,file,data);
+              }, defer:deferTurn(event,row,target,Date.now()), targets: new Map([[name, target]]),
               ask: (to, input, options) => reliableAsk(ask,to, '这是公开群聊委托。只返回公开答复正文，由微信桥自动发回原群。\n' + input,
-                { ...options, stopSignal:signal, groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
+                { ...options, stopSignal:signal, queueTimeoutMs:imageContext ? 300000 : 30000, groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
                   onGeneratedImage: data => { if (!active()) throw Error('route_disconnected'); return channel.queueRoomImage(grant,event,to.sessionId,data); },
                   onQueued: () => options.onQueued({ eventId: event.event_id }) })
             });
@@ -127,14 +185,18 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
         if (!valid()) return;
         const plan = event.collaborators ? await coordinate({db,event,store,grant,valid,resolveTarget,ask,
           imageContext,language,signal,waitMs:collaborationWaitMs}) : null;
-        await answerRoomTurn(event, { store, imageContext, guidance:plan?.guidance, prefix:plan?.prefix, fallback:plan?.fallback,unavailable,onResult:plan?.progress, targets: new Map([['小桥', target]]),
+        await answerRoomTurn(event, { store, imageContext, defer:plan ? undefined : deferTurn(event,row,target,Date.now()), guidance:plan?.guidance, prefix:plan?.prefix, fallback:plan?.fallback,unavailable,onResult:plan?.progress, targets: new Map([['小桥', target]]),
+          sendFile:(file,data)=>{
+            if (!valid() || (plan && !plan.stillAuthorized())) throw Error('route_disconnected');
+            return channel.queueRoomFile(grant,event,row.window_id,file,data);
+          },
           channel: (name, args) => {
             if (!valid()) throw new Error('route_disconnected');
             if (plan && !plan.stillAuthorized()) args.content.text='协作期间授权发生变化，本轮汇总已取消。';
             return channel.invoke(grant, name, args);
           },
           ask: (to, input, options) => reliableAsk(ask,to, '只返回要公开给全群的正文，微信桥自动发送。不要自行发送消息。\n' + input,
-            { ...options, stopSignal:signal, ...(plan && {queueTimeoutMs:120000}), groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
+            { ...options, stopSignal:signal, queueTimeoutMs:plan ? 120000 : imageContext ? 300000 : 30000, groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
               onGeneratedImage: data => { if (!valid() || (plan && !plan.stillAuthorized())) throw Error('route_disconnected'); return channel.queueRoomImage(grant,event,to.sessionId,data); },
               onQueued: () => options.onQueued({ eventId: event.event_id }) })
         });
@@ -143,6 +205,17 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
       } finally { store.close(); }
     }
     while (!signal.aborted) {
+      for (const job of late.all(Date.now())) {
+        const key='late:'+job.event_id;
+        if (workers.has(key)) continue;
+        // Slow down orphaned lookups without retiring an unconfirmed turn.
+        const age=Date.now()-job.created;
+        const interval=age>86400000 ? 3600000 : age>3600000 ? 300000 : latePollMs;
+        db.prepare('UPDATE codex_late_replies SET next_check=? WHERE event_id=?').run(Date.now()+interval,job.event_id);
+        workers.set(key,recoverLate(job).catch(()=>{
+          if (!signal.aborted) console.error('codex_late_reply_retry');
+        }).finally(()=>workers.delete(key)));
+      }
       for (const row of groups.all()) {
         const key = 'room:' + row.room_id;
         if (workers.has(key)) continue;

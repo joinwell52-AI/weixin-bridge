@@ -1070,6 +1070,8 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '发附件后 5 分钟内，任选一条',
           '@小桥 看图片',
           '@小桥 读文件',
+          '@小桥 生成一份 PDF 报告',
+          '@小桥 再发一次 PDF',
           '换成 @所有，让大家分别看',
           '群消息、附件和回答全群可见',
           '',
@@ -1108,6 +1110,8 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           'Send within 5 minutes of sharing',
           '@xiaoqiao read this image',
           '@xiaoqiao read this file',
+          '@xiaoqiao create a PDF report',
+          '@xiaoqiao resend the PDF',
           'Use @all for separate reviews.',
           'Group messages, files and AI replies',
           'are shared with all members.',
@@ -1163,6 +1167,8 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '发附件后 5 分钟内，任选一条',
           '@小桥 看图片',
           '@小桥 读文件',
+          '@小桥 生成一份 PDF 报告',
+          '@小桥 再发一次 PDF',
           '',
           '【新建群聊】',
           '在电脑上新开一个 AI 对话',
@@ -1191,6 +1197,8 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           'Within 5 minutes of sharing, send',
           '@xiaoqiao read this image',
           '@xiaoqiao read this file',
+          '@xiaoqiao create a PDF report',
+          '@xiaoqiao resend the PDF',
           '',
           'Create a group',
           'Start a new AI chat on your computer.',
@@ -1287,6 +1295,13 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
     },
     // Internal Codex callback only. Never take paths from chat text or expose this through MCP.
     queueRoomImage(host, turn, session, data) {
+      return this.queueRoomMedia(host,turn,session,data);
+    },
+    queueRoomFile(host,turn,session,file,data) {
+      if(!validFileName(file) || !/\.(pdf|xlsx|docx|pptx|csv|md|txt)$/iu.test(file))fail('invalid_file');
+      return this.queueRoomMedia(host,turn,session,data,file);
+    },
+    queueRoomMedia(host, turn, session, data, file) {
       const actor = authorized(host, turn.account_id);
       const entry = event(turn.event_id, actor.epoch);
       const meta = entry && JSON.parse(entry.content);
@@ -1302,8 +1317,11 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       const name = delegated ? personalAssistant(delegated.authorization,roomId,actor.id,session)?.name : '小桥';
       if (!name || !meta.room_mentions?.includes(name) || (delegated ? meta.route_key !== session :
           !get('SELECT 1 FROM room_route_chat_ids WHERE room_id=? AND window_id=?',roomId,session))) fail('not_found');
-      if (!Buffer.isBuffer(data) || data.length>mediaLimit || imageSuffix(data)==='.bin') fail('invalid_image');
-      const key = 'room-image-'+createHash('sha256').update(entry.id).update(data).digest('hex');
+      if (!Buffer.isBuffer(data) || !data.length || data.length>mediaLimit) fail('invalid_media');
+      if (!file && imageSuffix(data)==='.bin') fail('invalid_image');
+      const content=file ? {type:'file',name:file} : {type:'image',name:'generated'+imageSuffix(data)};
+      const key = file ? 'room-file-'+createHash('sha256').update(entry.id).update(session).digest('hex')
+        : 'room-image-'+createHash('sha256').update(entry.id).update(data).digest('hex');
       const ids = [];
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -1312,7 +1330,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           if (!host.accounts.includes(peer.id) || member.joined_at>original.time_ms) continue;
           const existing=get('SELECT delivery_id FROM deliveries WHERE epoch=? AND request_id=? AND host=?',peer.epoch,key,bindingHost);
           if (existing) { ids.push(existing.delivery_id); continue; }
-          if (!queueSystemMedia(peer,key,{type:'image',name:'generated'+imageSuffix(data)},data)) fail('delivery_failed');
+          if (!queueSystemMedia(peer,key,content,data)) fail('delivery_failed');
           markRoomDelivery(roomId,peer,key,name,origin.id);
           const {delivery_id}=get('SELECT delivery_id FROM deliveries WHERE epoch=? AND request_id=? AND host=?',peer.epoch,key,bindingHost);
           if (delegated) run('INSERT INTO room_delegated_delivery_auth VALUES (?,?)',delivery_id,delegated.authorization);
@@ -1322,6 +1340,26 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         db.exec('COMMIT');
         return ids;
       } catch (error) { db.exec('ROLLBACK'); throw error; }
+    },
+    // Reconstruct only the routing envelope. Never replay a prompt or its attachments.
+    lateRoomEvent(host, id, session, notify = false) {
+      const e = get('SELECT * FROM events WHERE id=?', id);
+      if (!e) return;
+      const meta = JSON.parse(e.content), room = roomById(meta.room_id);
+      const actor = get('SELECT * FROM accounts WHERE epoch=? AND active=1', e.epoch);
+      const delegate = meta.delegated_room;
+      const origin = delegate ? get('SELECT * FROM events WHERE id=?', delegate.original_event_id) : e;
+      const author = origin && get('SELECT * FROM accounts WHERE epoch=? AND active=1', origin.epoch);
+      if (!room || !actor || !author || !origin.token || !host.accounts.includes(actor.id) ||
+          !host.accounts.includes(author.id) || !isRoomMember(room.room_id, actor.id) ||
+          !isRoomMember(room.room_id, author.id) || JSON.parse(origin.content).room_id !== room.room_id) return;
+      const name = delegate ? personalAssistant(delegate.authorization,room.room_id,actor.id,session)?.name : '小桥';
+      if (!name || !meta.room_mentions?.includes(name) || (delegate ? meta.route_key !== session :
+          !get('SELECT 1 FROM room_route_chat_ids WHERE room_id=? AND window_id=?',room.room_id,session))) return;
+      if (notify) queueSystemText(author, 'group-wait-' + origin.id,
+        '【' + room.name + '】还有助手在排队或处理，已等了 15 分钟。小桥会继续跟进，答案出来后逐条发到群里，无需重发。', origin.id);
+      return { event_id:id, account_id:actor.id, conversation_id:actor.conversation, preferred_name:meta.preferred_name, content:{type:meta.type,text:meta.text},
+        room:{ room_id:room.room_id, name:room.name, mentions:[name], delegated:!!delegate } };
     },
     groupQueueEvent(host, roomId, after) {
       const room = roomById(roomId);

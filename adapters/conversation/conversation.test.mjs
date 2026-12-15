@@ -85,8 +85,9 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
       if (method === 'thread/read') result(id, { thread: { id: params.threadId, cwd: process.cwd(), path: process.cwd() + '/fixture-history.jsonl' } });
       if (method === 'thread/turns/list') {
         const queued = (await readFile('queued.jsonl', 'utf8')).trim().split('\\n').map(JSON.parse);
-        const visible = params.threadId === 'delayed-thread' && turnReads++ === 0 ? [] : queued;
-        result(id, { data: [{ status: 'completed', items: [
+        const delayed = params.threadId === 'delayed-thread' && turnReads++ === 0 && !params.cursor;
+        const visible = delayed ? [] : queued;
+        result(id, { ...(delayed && {nextCursor:'older'}), data: [{ status: 'completed', items: [
           { type: 'userMessage', content: [{ type: 'text', text: 'unrelated message' }] },
           { type: 'agentMessage', text: 'ignore unrelated answer' }
         ] }, ...visible.map((text, index) => ({ id: 'queued-' + index, status: 'completed', items: [
@@ -172,6 +173,10 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
     eventId: 'delayed-event', onQueued: () => phases.push('queued'), onTurnState: value => phases.push(value)
   }), '原会话回复');
   assert.deepEqual(phases, ['queued', 'waiting', 'started']);
+  assert.equal(await askHost({ ...activeCodex, sessionId:'delayed-thread' }, '', {
+    eventId:'delayed-event', recover:true, checkOnce:true
+  }), '原会话回复');
+  assert.equal((await readFile(join(workspace,'queued.jsonl'),'utf8')).trim().split('\n').length,4);
 });
 
 test('微信原会话立即提示本地排队，Codex 尚未开始时只补一次提醒', async t => {

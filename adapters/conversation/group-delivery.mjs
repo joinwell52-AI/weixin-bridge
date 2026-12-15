@@ -8,7 +8,7 @@ export function failureText(err,stage) {
   if (code==='host_turn_failed') return '模型执行失败';
   if (code==='route_disconnected') return '线路已断开';
   if (stage==='started') return /timeout|unconfirmed/.test(code)?'模型处理超时':'处理已开始，读取结果失败';
-  if (stage==='queued'||stage==='waiting') return '已入队，等待回复未确认';
+  if (stage==='queued'||stage==='waiting') return '已提交给桌面会话，但未能取回答案，请在电脑端查看原对话';
   if (stage==='dispatch') return '入队结果未确认，未重复提交';
   if (/host_connection_failed|host_disconnected|host_timeout/.test(code)) return '连接宿主失败';
   return '未能确认会话或入队';

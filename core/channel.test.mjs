@@ -974,7 +974,7 @@ test('weixin-bridge-service wait 零额度静默等待并按真实标题注册�
   const channel = openChannel(file, { currentChat: true });
   channel.bind('training', 'bot-a', 'person-a');
   const shutdown = new AbortController();
-  const waitStarted = Promise.withResolvers();
+  let waitStarted = Promise.withResolvers();
   const server = createChannelServer({
     invoke: (...args) => channel.invoke(...args),
     waitForEvents(host, args, signal) {
@@ -1019,9 +1019,7 @@ test('weixin-bridge-service wait 零额度静默等待并按真实标题注册�
   assert.equal(parsed.events.length, 1);
   assert.equal(parsed.events[0].content.text, '零额度唤醒测试');
   // Start a second waiter and verify WeChat command "停掉 1" remotely stops it and removes the route.
-  const waitStarted2 = Promise.withResolvers();
-  const prevWait = server.listeners('request');
-  void prevWait;
+  waitStarted = Promise.withResolvers();
   const child2 = spawn(process.execPath, [
     join(root, 'core/service.mjs'), 'wait',
     '--title', '远程可停窗口',
@@ -1036,8 +1034,8 @@ test('weixin-bridge-service wait 零额度静默等待并按真实标题注册�
   let stderr2 = '';
   child2.stdout.on('data', chunk => { stdout2 += chunk.toString('utf8'); });
   child2.stderr.on('data', chunk => { stderr2 += chunk.toString('utf8'); });
-  await new Promise(resolve => setTimeout(resolve, 250));
-  void waitStarted2;
+  t.after(() => { if (child2.exitCode === null) child2.kill(); });
+  await waitStarted.promise;
   channel.commitBatch('training', 'w-2', 'w-3', [{ ...message('3'), text: '停掉 远程可停窗口' }]);
   await channel.drain('training', { send: async item => { sent.push(item.body); return 'accepted'; } }, grants);
   assert.match(sent.at(-1), /已停掉线路「Antigravity IDE · 远程可停窗口」/u);
@@ -1466,6 +1464,152 @@ test('Codex 群聊队列接收群主和成员的点名，只回群一次，忽�
   }
   assert.equal(db.prepare('SELECT cursor FROM codex_group_queues').get().cursor,3);
 });
+test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变更后拒发', async t => {
+  const {registerGroupQueue,registerQueue, watchDesktopQueues} = await load('adapters/conversation/desktop-queue.mjs');
+  const directory = await mkdtemp(join(tmpdir(),'wxbr-pdf-'));
+  const file = join(directory,'channel.sqlite');
+  const channel = openChannel(file,{currentChat:true});
+  const db = new DatabaseSync(file); let stop = new AbortController();
+  const grant = {...training,accounts:['training','other'],mediaDirectory:directory}, sent = {training:[],other:[]}, seen=[];
+  let running;
+  t.after(async()=>{stop.abort();await running;db.close();channel.close();await rm(directory,{recursive:true,force:true});});
+  channel.bind('training','bot-a','person-a');channel.bind('other','bot-b','person-b');
+  const drain = async()=>{
+    for (const id of grant.accounts) await channel.drain(id, {send:async item=>{
+      sent[id].push(item.body); return 'accepted';
+    }}, new Map([[grant.id,grant]]));
+  };
+  let i=0;
+  const send=async(id,text)=>{
+    const item={...message(String(++i),id==='training'?'person-a':'person-b'),time:Date.now()+i,text};
+    channel.commitBatch(id,channel.account(id).cursor,String(i),[item]);
+    await drain();return sent[id].at(-1);
+  };
+  const target = id=>({name:id,sessionId:id,kind:'codex-queue',command:'test',workspace:directory});
+  for(const id of grant.accounts) {
+    const key=id+'-private';
+    registerQueue(db,channel.account(id),target(key));
+    await channel.waitForEvents(grant,{account_id:id,window_id:key,window_title:key,wait_ms:10},AbortSignal.timeout(1000));
+  }
+  assert.match(await send('other','登记我的AI'),/切换/);
+  const room = newGroupFromHost(file,channel.account('training'),'开心农场');
+  registerGroupQueue(db,channel.account('training'),room.room_id,target('dedicated-group-chat'));
+  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','选 1');
+  await send('training','登记我的AI'); await send('training','登记我的AI 1 测试助手'); await send('training','确认登记AI');
+  await send('other','登记我的AI'); await send('other','登记我的AI 1 待撤销'); await send('other','确认登记AI');
+  await send('training','批准AI 待撤销');
+  const pdf=process.env.WXBR_TEST_PDF ? await readFile(process.env.WXBR_TEST_PDF) : Buffer.from('%PDF-1.7 test');
+  const files=[];
+  running=start();
+  function start(){return watchDesktopQueues({channel,grant,directory,signal:stop.signal,resolveTarget:async id=>target(id),
+    ask:async(to,input,opts)=>{
+      opts.onQueued();
+      seen.push(to.sessionId);
+      const match=input.match(/outputs\/wxbr-[a-f0-9]{64}/u);
+      assert.ok(match);
+      const path=join(directory,match[0],'报告.pdf');
+      files.push(path);
+      await writeFile(path,pdf);
+      return '报告已完成。\nWXBR_FILE:报告.pdf';
+    }});}
+  const packets=()=>db.prepare("SELECT d.account_id,d.body,f.data FROM deliveries d JOIN delivery_files f USING(delivery_id) WHERE request_id LIKE 'room-file-%'").all();
+  async function wait(ok){for(let i=0;i<100;i++){if(ok())return;await delay(100);}assert.fail('missing room attachment '+seen);}
+  function enqueue(text){channel.commitBatch('training',channel.account('training').cursor,String(++i),[{...message(String(i)),time:Date.now()+i,text}]);}
+  enqueue('@所有 生成一份PDF报告');
+  await wait(()=>packets().length===6);
+  assert.equal(seen.length,3);
+  assert.equal(new Set(files).size,3);
+  for(const id of grant.accounts)assert.equal(packets().filter(x=>x.account_id===id).length,3);
+  for(const row of packets()){
+    assert.deepEqual(JSON.parse(row.body),{type:'file',name:'报告.pdf'});
+    assert.deepEqual(Buffer.from(row.data),pdf);
+  }
+  stop.abort();await running;stop=new AbortController();running=start();
+  enqueue('@测试助手 把你做的pdf发给大家看看');
+  await wait(()=>packets().length===8);
+  for (const path of files) await writeFile(path,'%PDF-1.7 changed');
+  enqueue('@测试助手 再发一次 PDF');
+  await wait(()=>db.prepare("SELECT count(*) n FROM room_messages WHERE body LIKE '%原文件已变更%'").get().n);
+  assert.equal(packets().length,8);
+  assert.equal(seen.length,3);
+  const received=[];
+  for(const id of grant.accounts)await channel.drain(id,{send:async item=>{
+    if(item.attachment)received.push([id,item.attachment.type,item.attachment.name,Buffer.from(item.attachment.data).equals(pdf)]);
+    return 'accepted';
+  }},new Map([[grant.id,grant]]));
+  for(const id of grant.accounts)assert.ok(received.some(([account,type,name,ok])=>account===id && type==='file' && name==='报告.pdf' && ok));
+});
+
+test('群聊迟到回复跨重启只查原回合，合并提醒，逐条投递并复核授权', async t => {
+  const {registerGroupQueue,registerQueue, watchDesktopQueues} = await load('adapters/conversation/desktop-queue.mjs');
+  const directory = await mkdtemp(join(tmpdir(),'wxbr-register-'));
+  const file = join(directory,'channel.sqlite');
+  const channel = openChannel(file,{currentChat:true});
+  const db = new DatabaseSync(file); let stop = new AbortController();
+  const grant = {...training,accounts:['training','other'],mediaDirectory:directory}, sent = {training:[],other:[]}, seen=[];
+  let running;
+  t.after(async()=>{stop.abort();await running;db.close();channel.close();await rm(directory,{recursive:true,force:true});});
+  channel.bind('training','bot-a','person-a');channel.bind('other','bot-b','person-b');
+  const drain = async()=>{
+    for (const id of grant.accounts) await channel.drain(id, {send:async item=>{
+      sent[id].push(item.body); return 'accepted';
+    }}, new Map([[grant.id,grant]]));
+  };
+  let i=0;
+  const send=async(id,text)=>{
+    const item={...message(String(++i),id==='training'?'person-a':'person-b'),time:Date.now()+i,text};
+    channel.commitBatch(id,channel.account(id).cursor,String(i),[item]);
+    await drain();return sent[id].at(-1);
+  };
+  const target = id=>({name:id,sessionId:id,kind:'codex-queue',command:'test',workspace:directory});
+  for(const id of grant.accounts) {
+    const key=id+'-private';
+    registerQueue(db,channel.account(id),target(key));
+    await channel.waitForEvents(grant,{account_id:id,window_id:key,window_title:key,wait_ms:10},AbortSignal.timeout(1000));
+  }
+  assert.match(await send('other','登记我的AI'),/切换/);
+  const room = newGroupFromHost(file,channel.account('training'),'开心农场');
+  registerGroupQueue(db,channel.account('training'),room.room_id,target('dedicated-group-chat'));
+  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','选 1');
+  await send('training','登记我的AI'); await send('training','登记我的AI 1 测试助手'); await send('training','确认登记AI');
+  await send('other','登记我的AI'); await send('other','登记我的AI 1 待撤销'); await send('other','确认登记AI');
+  await send('training','批准AI 待撤销');
+  await send('training','@所有 测试迟到');
+  const originals=new Map(), ready=new Set();
+  const start=()=>watchDesktopQueues({channel,grant,directory,signal:stop.signal,resolveTarget:async id=>target(id),
+    latePollMs:10,reminderMs:0,ask:async(to,input,opts)=>{
+      seen.push([to.sessionId,opts.recover]);
+      if (!opts.recover) {
+        originals.set(to.sessionId,opts.eventId);
+        opts.onQueued();opts.onTurnState('waiting');
+      } else {
+        assert.equal(opts.eventId,originals.get(to.sessionId));
+        assert.equal(input,'');
+        if(ready.has(to.sessionId))return '原答案-'+to.sessionId;
+      }
+      throw Error('host_queue_unconfirmed');
+    }});
+  const count=()=>db.prepare('select count(*) n from codex_late_replies').get().n;
+  async function until(ok){for(let j=0;j<80;j++){await delay(100);if(ok())return;}assert.fail(JSON.stringify(seen));}
+  running=start();
+  await until(()=>count()===3 && seen.filter(x=>x[1]).length>=3);
+  stop.abort();await running;
+  await drain();
+  assert.equal(sent.training.filter(s=>s.includes('无需重发')).length,1);
+  assert.equal(sent.other.filter(s=>s.includes('无需重发')).length,0);
+  db.prepare('delete from room_personal_assistants where account_id=?').run('other');
+  ready.add('other-private');ready.add('training-private');
+  stop=new AbortController();running=start();
+  await until(()=>count()===1);
+  ready.add('dedicated-group-chat');
+  await until(()=>count()===0);
+  stop.abort();await running;
+  assert.equal(seen.filter(x=>!x[1]).length,3);
+  const answers=db.prepare("select sender,body from room_messages where body like '原答案-%' order by seq").all();
+  assert.deepEqual(answers.map(x=>x.body),['原答案-training-private','原答案-dedicated-group-chat']);
+  for (const id of grant.accounts) assert.equal(db.prepare("select count(*) n from deliveries where account_id=? and body like '%原答案-%'").get(id).n,2);
+});
+
 test('微信内登记个人 AI、审批、群聊点名与撤销，无工作台也可用', async t => {
   const {registerQueue, watchDesktopQueues} = await load('adapters/conversation/desktop-queue.mjs');
   const directory = await mkdtemp(join(tmpdir(),'wxbr-register-'));
@@ -1510,7 +1654,7 @@ test('微信内登记个人 AI、审批、群聊点名与撤销，无工作台�
   assert.match(await send('other','群成员'),/@猪猪助手/);
   await send('training','@猪猪助手 你好');
   running=watchDesktopQueues({channel,grant,directory,signal:stop.signal,resolveTarget:async id=>target(id),
-    collaborationWaitMs:200,
+    collaborationWaitMs:1000,
     ask:async(to,input,opts)=>{seen.push([to.sessionId,input]);
       if (input.includes('你是协作助手')) {
         if (input.includes('超时用例') && to.sessionId==='other-private') { opts.onQueued();return new Promise(()=>{}); }
@@ -1548,7 +1692,7 @@ test('微信内登记个人 AI、审批、群聊点名与撤销，无工作台�
   for (const question of ['@ 协作 降低成本','@collab 超时用例']) {
     const before=seen.length;
     await send('other',question);
-    for(let n=0;n<45 && seen.length<before+3;n++){await delay(75);await drain();}
+    for(let n=0;n<100 && seen.length<before+3;n++){await delay(75);await drain();}
     await drain();
     assert.equal(seen.length,before+3);
     const [session,prompt]=seen.at(-1);

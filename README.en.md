@@ -43,13 +43,19 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.2.9](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.9/weixin-bridge-mcp-0.2.9.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.9).
+- **Offline package** — [Download 0.2.10](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.10/weixin-bridge-mcp-0.2.10.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.10).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
-## What’s new in 0.2.9
+## What’s new in 0.2.10
 
-This release has the same runtime code as GitHub 0.2.8. Use 0.2.9 for npm upgrades. Keep your existing data directory to preserve WeChat bindings. Do not reinitialize it.
+Try “@小桥 Generate a PDF summary of this discussion” on a Codex or CodexMM queue route. The host needs a document generation tool.
+
+- **Group attachments** — Each assistant can return one PDF, DOCX, XLSX, PPTX, CSV, MD or TXT file per turn, up to 16 MiB. Delivery is queued separately for each member.
+- **Resend a file** — “@小桥 Resend the PDF” requests the latest PDF the assistant shared through this feature in this group. Private files stay private.
+- **Late replies** — After the initial wait expires, the bridge keeps checking the original desktop turn and forwards recovered replies. Send /group continue to resume paused delivery.
+
+Keep the existing data directory when upgrading to preserve WeChat bindings.
 
 - Manage personal and group routes separately. In a group, use “成员” to list members, “@所有” for individual responses, or “@协作” for a coordinated answer.
 - Share images and files with the group. This release improves attachment handling, reply delivery and route labels.
@@ -118,7 +124,7 @@ The `weixin-bridge-service setup` command also creates a default local profile, 
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.9), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.10), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -126,7 +132,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.9'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.10'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
