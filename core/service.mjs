@@ -274,7 +274,13 @@ async function main() {
   const connect = mode === 'connect';
   const repair = connect && process.argv.includes('--repair');
   if (mode === '--help') {
-    console.log('weixin-bridge-service [setup [--account <id>] [--repair] [--no-open] | serve | check | status | wait --title <title> [--host <host>] [--account <id>] [--window-id <id>] | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
+    console.log('weixin-bridge-service [settings [--no-open] | setup [--account <id>] [--repair] [--no-open] | serve | check | status | wait --title <title> [--host <host>] [--account <id>] [--window-id <id>] | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
+    return;
+  }
+  if (mode === 'settings') {
+    const {openRelaySettings}=await import('./relay-settings.mjs');
+    const page=await openRelaySettings({open:!process.argv.includes('--no-open')});
+    console.log(page.url);
     return;
   }
   if (mode === 'wait') {

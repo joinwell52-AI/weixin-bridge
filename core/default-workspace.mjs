@@ -1,3 +1,4 @@
+import { idle } from './update-idle.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -139,6 +140,15 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
     }
     const stop = new AbortController();
     const lifetime = AbortSignal.any([signal, stop.signal]);
+    let revision, switching=false, checkAt=0;
+    const changedRelay=()=>{
+      if(Date.now()<checkAt)return false;
+      checkAt=Date.now()+4000;
+      try {
+        const config=read(join(directory,'workspace-relay-config.json'));
+        return config?.revision && config.revision!==revision && idle(directory);
+      }catch{return false;}
+    };
     let relay, publisher, failureState = 'relay_unavailable', failure;
     const starting = setInterval(() => {
       try { notifyPending('starting'); } catch (error) { report(error.message); }
@@ -156,6 +166,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
       }
       const [publicPort, apiPort] = await localPorts();
       const customRelay = read(join(directory, 'workspace-relay-config.json'));
+      revision=customRelay?.revision;
       const useOfficial = customRelay?.relayMode === 1 &&
         typeof customRelay.origin === 'string' && /^https:\/\/[^/\s]+$/iu.test(customRelay.origin) &&
         validOfficialRelayTunnel(customRelay.tunnel);
@@ -168,7 +179,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         origin = relay.origin;
       }
       authorizeOrigin(channelConfig, grant, origin, read(relayFile)?.origin);
-      save(relayFile, { origin, relayMode: useOfficial ? 1 : 0 });
+      save(relayFile, { origin, revision, relayMode: useOfficial ? 1 : 0 });
       const secret = randomBytes(32).toString('base64url');
       const boundAccounts = [...grant.accounts];
       const config = {
@@ -191,6 +202,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
       retryMs = 10_000;
       save(runtimeFile, { state: 'ready', apiPort, secret });
       while (!lifetime.aborted) {
+        if(changedRelay()){switching=true;break;}
         if (grant.accounts.some(id => !boundAccounts.includes(id))) {
           stop.abort();
           break;
@@ -256,9 +268,11 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
       save(runtimeFile, { state: signal.aborted ? 'stopped' : failureState });
     }
     if (!signal.aborted) {
+      if(switching){retryMs=10000;continue;}
       if (failure) report(failure);
       const retryAt = Date.now() + retryMs;
       while (!signal.aborted && Date.now() < retryAt) {
+        if(changedRelay())break;
         notifyPending(failureState);
         await delay(Math.min(500, Math.max(1, retryAt - Date.now())), undefined, { signal }).catch(() => {});
       }

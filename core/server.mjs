@@ -107,7 +107,13 @@ if (useDefaultProfile && !forms) {
   try { autoWorkspace = defaultWorkspaceEnabled(readDefaultProfile()?.WX_MCP_CONFIG); }
   catch { /* Leave profile diagnostics to the existing connection tools. */ }
 }
-const tools = [...(useDefaultProfile ? [connectTool, initializeTool] : []),
+const settingsTool = {
+  name:'weixin_relay_settings',
+  description:localize(language,'用户在电脑说「微信桥设置」「打开微信桥设置」或要求设置转发时，在本机浏览器打开微信桥设置，选择免费或自建转发。只能由电脑用户在页面上修改配置，不向微信发送管理链接。','Open local relay settings in the desktop browser. Never forward the administration URL.'),
+  inputSchema:{type:'object',properties:{},additionalProperties:false}
+};
+let settingsPage;
+const tools = [...(useDefaultProfile ? [connectTool, initializeTool, settingsTool] : []),
   ...baseTools.filter(tool => !windowTools.length || !routerOnlyTools.has(tool.name)), ...windowTools,
   ...(forms?.tools ?? (autoWorkspace ? listFormTools(language) : []))];
 const instructions = localize(language, [
@@ -313,6 +319,13 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   try {
     if (windowTools.some(tool => tool.name === name)) {
       output = await handleWindow(name, args, signal);
+    } else if (useDefaultProfile && name === settingsTool.name) {
+      if(Object.keys(args).length)throw new RequestError('invalid_arguments');
+      const {openRelaySettings}=await import('./relay-settings.mjs');
+      settingsPage?.close();
+      settingsPage=await openRelaySettings({open:process.env.WX_BRIDGE_NO_BROWSER!=='1'});
+      output={message:localize(language,'请在运行微信桥的电脑上打开设置页面。页面仅本机可用，30 分钟内有效。','Open relay settings on this computer. The page expires in 30 minutes.'),
+        ...(process.env.WX_BRIDGE_NO_BROWSER==='1' && {local_url:settingsPage.url})};
     } else if (useDefaultProfile && name === initializeTool.name) {
       if (Object.keys(args).length) throw new RequestError('invalid_arguments');
       output = { ...await initializeFreshProfile(), message: localize(language,
@@ -437,6 +450,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   }
   return formatToolResult(output, isError);
 });
+server.onclose=()=>settingsPage?.close();
 await server.connect(new StdioServerTransport());
 // An initialized profile owns its queue registrations, independent of legacy CLI config.
 if (useDefaultProfile && !process.env.WX_CONVERSATION_CONFIG) {

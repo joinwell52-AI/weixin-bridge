@@ -43,7 +43,7 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.2.16](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.16/weixin-bridge-mcp-0.2.16.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.16).
+- **Offline package** — [Download 0.2.17](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.17/weixin-bridge-mcp-0.2.17.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.17).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -57,7 +57,10 @@ On a Codex or CodexMM group queue route, send “@小桥 Generate an HTML articl
 - **Resend.** Send “@小桥 Resend the HTML” to request the last HTML article this assistant shared in this group. Private files stay private.
 - **Preview on mobile.** My Files supports HTML previews up to 16 MiB. Ordinary pages display without scripts or external resources. Only verified bridge articles can run the built-in calculator. After downloading an original file, open it only if you trust its source.
 
-### Weixin Bridge 0.2.16
+### Weixin Bridge 0.2.17
+
+- **Relay settings** Ask your desktop assistant to open Weixin Bridge settings. View the active address, test connectivity and switch between free and self-hosted relays in a local browser. No desktop shortcut is required.
+- **Activation** The workspace switches after existing shares expire and queues are idle. Pairings and chat routes stay in place.
 
 - **Personal chats** · Codex and CodexMM desktop queues keep the article readable in the original conversation. The bridge formats a separate copy after the reply, without requiring a JSON answer.
 - **Images and files** · The bridge returns generated images and multiple finished files from the current turn’s delivery folder. Each file can be up to 16 MiB. Include “text only” to skip attachments.
@@ -162,7 +165,7 @@ The `weixin-bridge-service setup` command also creates a default local profile, 
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.16), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.17), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -170,7 +173,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.16'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.17'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
@@ -221,6 +224,8 @@ CodeFlowMu uses a separate adapter for one authorized root task chat per binding
 | --- | --- |
 | **Free temporary relay (`0`)** | The default setup configures this automatically. When deploying the form publisher manually, put the Cloudflare origin in `relayOrigins.free` and the host grant’s `origins`. Keep the bridge and tunnel running while people use the links. If the temporary address changes, request a fresh link in the same WeChat chat. |
 | **Self-hosted relay (`1`)** | Configure your own HTTPS domain, Nginx or Caddy, and a reverse SSH tunnel. For the default automatic workspace, place `workspace-relay-config.json` (`relayMode: 1`, `origin`, and `tunnel`) in your data directory to switch directly without running a separate publisher; standalone publisher configs also support `relayMode: 1` and `relayOrigins.official`. `ai.chedian.cc` serves the project’s own deployment. |
+
+**Relay settings**  With the default profile, call weixin_relay_settings on the desktop or run weixin-bridge-service settings. The local page shows active and pending settings. Configure the reverse proxy first, then enter the HTTPS origin, SSH host, user, ports, identity file and known_hosts path. Test before saving. Switching to free mode preserves the custom settings. Reopen the local page after 30 minutes.
 
 For a manual setup, install Instant Page in the same installation directory if it is missing. Set `instantPageRoot` to the installed package’s absolute path, give each binding its channel environment file, and set `WX_FORM_CONFIG` and a separate `WX_FORM_CAPABILITY`. Run `weixin-bridge-forms serve` for the publisher and keep its API on loopback. [Form configuration](examples/forms.config.json) · [HTTPS relay setup in Chinese](docs/mobile-pages.md#使用自有服务器转发)
 
