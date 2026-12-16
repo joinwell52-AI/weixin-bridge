@@ -1,5 +1,5 @@
 import { roomArticles } from './room-articles.mjs';
-import { capabilityReport } from './group-capabilities.mjs';
+import { capabilityReport, personalCapabilityReport } from './group-capabilities.mjs';
 import { collaborationPlan, groupBudget, quotaLimit, progressText } from './group-policy.mjs';
 import { groupDocument } from './group-document.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -130,6 +130,12 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       sender TEXT NOT NULL, body TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS room_messages_history ON room_messages(room_id,seq);
+    CREATE TABLE IF NOT EXISTS personal_ai_usage(
+      epoch TEXT NOT NULL,route TEXT NOT NULL,host TEXT NOT NULL,model TEXT NOT NULL,
+      search INTEGER NOT NULL,image INTEGER NOT NULL,drawing INTEGER NOT NULL,PRIMARY KEY(epoch,route));
+    CREATE TRIGGER IF NOT EXISTS forget_private_usage AFTER DELETE ON personal_routes BEGIN
+      DELETE FROM personal_ai_usage WHERE route=OLD.route_key;
+    END;
     CREATE TABLE IF NOT EXISTS group_ai_usage(
       room_id TEXT,route TEXT,auth TEXT,host TEXT,model TEXT,search INTEGER,image INTEGER,drawing INTEGER,preview INTEGER,
       PRIMARY KEY(room_id,route,auth));
@@ -1020,12 +1026,14 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         answer = t('已解散群聊「' + room.name + '」。', 'Dissolved room “' + room.name + '”.');
         break;
       }
+      case 'ai_capability_details':
       case 'ai_capabilities': {
-        const focus=get('SELECT route_key FROM active_windows WHERE epoch=?',row.epoch);
+        const focus=resolveActiveRoute(row.epoch,Date.now(),row.id).active;
         const group=focus && roomByRouteKey(focus.route_key);
         answer=group && isRoomMember(group.room_id,row.id)
-          ? capabilityReport(db,group,['小桥',...roomAssistantNames(group.room_id)],t)
-          : t('请先切换到群聊线路，再发「AI能力」。','Switch to a group route first.');
+          ? capabilityReport(db,group,['小桥',...roomAssistantNames(group.room_id)],t,command==='ai_capability_details',workspaceEnabled)
+          : focus && !group ? personalCapabilityReport(db,row,focus,t,command==='ai_capability_details',workspaceEnabled)
+          : t('当前没有可用线路，请发「线路」查看。','No active route. Send /sessions.');
         break;
       }
       case 'members': {
@@ -1047,7 +1055,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
             return '@'+name+' · '+memberDisplayName(account(p.account_id))+(registered?t(' · 已登记队列',' · queue registered'):t(' · 已批准',' · approved'));
           }).join(' · ');
           answer = [t('群聊「' + room.name + '」成员（' + members.length + '人）', 'Group “' + room.name + '” members (' + members.length + ')'),
-            ...members, t('AI 助手 · ', 'AI assistants · ') + assistants, t('发「AI能力」查看实测记录','Send /capabilities for activity')].join('\n');
+            ...members, t('AI 助手 · ', 'AI assistants · ') + assistants, t('发「AI能力」查看功能菜单','Send /capabilities for features')].join('\n');
         } else {
           const all = list('SELECT * FROM accounts WHERE active=1 ORDER BY id');
           const lines = all.map((acc, idx) => {
@@ -1085,13 +1093,13 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@小桥 看图片',
           '@小桥 读文件',
           '@小桥 生成一份 PDF 报告',
-          '@小桥 生成 HTML 图文，带试算器',
+          '@小桥 生成 HTML 图文，支持交互式计算',
           '@小桥 再发一次 PDF',
           '换成 @所有，让大家分别看',
           '群消息、附件和回答全群可见',
           '',
           '【查看和补收】',
-          '「AI能力」查看每位助手的实测记录',
+          '「AI能力」查看助手和功能菜单',
           '「群成员」或「成员」查看成员和 AI',
           '「工作台」打开对话和文件',
           '「群聊记录」看最近一轮',
@@ -1134,7 +1142,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           'are shared with all members.',
           '',
           'Check messages',
-          '/capabilities · Assistant activity',
+          '/capabilities · Assistant features',
           '/members · Members and assistants',
           '/workbench · Chats and files',
           '/group history · Latest Q&A',
@@ -1168,6 +1176,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '「工作台」查看对话和文件',
           '「我的文件」打开个人文件夹',
           '「成员」查看成员，群内还可看 AI',
+          '「AI能力」查看当前线路功能',
           '「叫我小林」设置称呼',
           '',
           '【切换线路】',
@@ -1179,7 +1188,6 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@小桥 问题　小桥回答',
           '@所有 问题　各自回答',
           '@协作 问题　小桥汇总',
-          '「AI能力」查看助手实测记录',
           '「群聊帮助」查看全部群命令',
           '',
           '【群里看图和读文件】',
@@ -1187,7 +1195,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@小桥 看图片',
           '@小桥 读文件',
           '@小桥 生成一份 PDF 报告',
-          '@小桥 生成 HTML 图文，带试算器',
+          '@小桥 生成 HTML 图文，支持交互式计算',
           '@小桥 再发一次 PDF',
           '',
           '【新建群聊】',
@@ -1200,6 +1208,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '/workbench · Chats and files',
           '/files · Personal folder',
           '/members · Accounts or group members',
+          '/capabilities · Current route features',
           'Call me Alex · Set your name',
           '',
           'Switch routes',
@@ -1211,7 +1220,6 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '@xiaoqiao QUESTION · One answer',
           '@all QUESTION · Separate answers',
           '@collab QUESTION · One summary',
-          '/capabilities · Assistant activity',
           '/group help · All group commands',
           '',
           'Group attachments',
@@ -1235,6 +1243,12 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       bindingHost, 'command-' + eventId, JSON.stringify({ type: 'text', text: answer }), eventId, 'queued');
   }
 
+  // Keep a wake-up that arrives while the previous network send is in flight.
+  const outgoing = new Set();
+  function wakeDelivery(id) {
+    outgoing.add(id);
+    changes.emit('outgoing:'+id);
+  }
   const articles = roomArticles(db);
   return {
     setArticleRelay: articles.setRelay,
@@ -1689,7 +1703,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         }
       }
     },
-    invoke(host, name, args) {
+    invoke(host, name, args, generated) {
       if (name === 'weixin_channel_status') {
         const media = host.mediaDirectory ? ['image', 'file'] : [];
         return { accounts: host.accounts.map(id => {
@@ -1753,6 +1767,16 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       const target = reply ? event(reply, row.epoch) : get(
         "SELECT * FROM events WHERE epoch=? AND token<>'' AND json_extract(content,'$.room_id') IS NULL ORDER BY seq DESC LIMIT 1", row.epoch);
       const targetMeta = reply && target && JSON.parse(target.content);
+      // Only in-process desktop queues supply generated bytes. Never resolve a chat-supplied path.
+      if (generated) {
+        const {session,data}=generated;
+        if (!targetMeta || targetMeta.room_id || targetMeta.delegated_room || !reply ||
+            targetMeta.route_key!==session || !get('SELECT 1 FROM personal_routes WHERE route_key=? AND account_id=?',session,row.id))
+          fail('not_found');
+        if (!Buffer.isBuffer(data) || !data.length || data.length>mediaLimit ||
+            !['image','file'].includes(args.content?.type) ||
+            (args.content.type==='image' && imageSuffix(data)==='.bin')) fail('invalid_media');
+      }
       if (targetMeta?.delegated_room) return delegatedReply(host, row, args, targetMeta);
       const room = targetMeta?.room_id ? roomById(targetMeta.room_id) : undefined;
       if (targetMeta?.room_id && (!room || targetMeta.room_broadcast_only || !isRoomMember(room.room_id, row.id))) fail('not_found');
@@ -1777,7 +1801,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
       const delivery_id = randomUUID();
       let data;
       if (content.name) {
-        try { data = snapshotMedia(host.mediaDirectory, content.name); }
+        try { data = generated?.data ?? snapshotMedia(host.mediaDirectory, content.name); }
         catch { fail('attachment_unavailable'); }
       }
       db.exec('BEGIN IMMEDIATE');
@@ -1785,6 +1809,10 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', delivery_id, row.id, row.conversation,
           row.epoch, host.id, args.request_id, body, reply, 'queued');
         if (data) run('INSERT INTO delivery_files VALUES (?,?)', delivery_id, data);
+        if (generated && workspaceEnabled && content.type==='file' && /[.]html$/iu.test(content.name)) {
+          const digest=articles.prepare(data);
+          if (digest) articles.enqueue(digest,delivery_id,-1);
+        }
         if (room) {
           run('INSERT INTO room_reply_deliveries VALUES (?,?,?)', delivery_id, room.room_id, assistant);
           const answerText=submitted.text ?? submitted.title ?? submitted.name ?? '';
@@ -1802,7 +1830,24 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         db.exec('ROLLBACK');
         throw error;
       }
+      wakeDelivery(row.id);
       return publicDelivery({ delivery_id, account_id: row.id, conversation_id: row.conversation, request_id: args.request_id, state: 'queued' });
+    },
+    waitForDelivery(id,signal) {
+      if (outgoing.delete(id) || signal.aborted) return Promise.resolve();
+      return new Promise(resolve=>{
+        const key='outgoing:'+id;
+        const timer=setTimeout(done,750);
+        function done() {
+          clearTimeout(timer);
+          signal.removeEventListener('abort',done);
+          changes.off(key,done);
+          outgoing.delete(id);
+          resolve();
+        }
+        changes.once(key,done);
+        signal.addEventListener('abort',done,{once:true});
+      });
     },
     async drain(id, transport, grants, signal) {
       articles.sweep();
@@ -1882,7 +1927,10 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
         if (waitsForFirstMessage && !target) continue;
         if ((!isBindingWelcome || item.reply) && !target?.token) { save('expired'); continue; }
         let content = JSON.parse(item.body);
-        const online = roomReply && isBindingWelcome && content.type==='room_article';
+        const online = content.type==='room_article' && ((roomReply && isBindingWelcome) ||
+          (!roomReply && target && !JSON.parse(target.content).room_id &&
+           get('SELECT 1 FROM personal_routes WHERE route_key=? AND account_id=?',JSON.parse(target.content).route_key,row.id)));
+        if (content.type==='room_article' && !online) { save('expired'); continue; }
         if (online) {
           content = articles.issue(item.delivery_id,t('【微信桥】在线阅读 · 原文件可离线保存，请勿转发链接','[WXBR] Read online · Keep this link private. Save the attachment for offline use.'));
           if (content===null) continue;

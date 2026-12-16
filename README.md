@@ -43,7 +43,7 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.2.13 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.13/weixin-bridge-mcp-0.2.13.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.13)。
+- **离线安装包** — [下载 0.2.14 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.14/weixin-bridge-mcp-0.2.14.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.14)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -57,12 +57,18 @@
 - **重发文章**　发「@小桥 再发一次 HTML」，取回这位助手在本群分享的最近一篇 HTML 文章。私聊文件不会自动带进群。
 - **手机预览**　在「我的文件」中可预览最大 16 MiB 的 HTML。普通网页仅静态展示，禁用脚本和外部资源。只有通过模板校验的微信桥文章可运行内置试算器。下载原件后请只打开可信文件。
 
-### 查询群聊 AI 能力
+### 微信桥 0.2.14
 
-在群聊线路发 **「AI能力」**、**「@小桥 AI能力」** 或 **`/capabilities`**。微信桥只回复查询者，无需逐个点名，也可从「群成员」和「群聊帮助」查看命令。
+- **个人线路回传**　Codex 和 CodexMM 桌面队列可将本轮生成的图片和文件发回原微信私聊。支持 PDF、Word、Excel、PPT、CSV、Markdown 和 TXT，单个文件上限 16 MiB。
+- **交互式计算**　试着发「生成 HTML 报价单，数量乘单价，加运费，减优惠」。微信桥发送离线 HTML 附件，工作台转发就绪时还会发送在线阅读链接。
+- **功能菜单**　个人和群聊都能发「AI能力」看功能，发「AI能力详情」看示例和格式。联网、识图、生图和文档生成取决于宿主工具和模型。
+- **个人聊天响应**　用户原文排在前面，追踪编号放在末尾。立即提交给 AI，等待超过 10 秒才异步提示一次，正式回复就绪后立即交给发送队列。
 
-- 查看每位助手的队列登记情况、最近记录的宿主和模型，以及本群记录到的联网搜索、看图、文件正文传入、图片生成和回传情况。
-- 记录按助手在本群的历史活动汇总。更换模型后，旧记录不能保证新模型具备相同能力。未列出的能力尚未验证。回传表示微信平台已受理。
+### 查询个人和群聊 AI 能力
+
+个人和群聊线路都可以发「AI能力」「助手能力」或 `/capabilities` 查看功能菜单，无需先使用某项功能。群聊也可以发「@小桥 AI能力」，只有查询者收到菜单。
+
+发「AI能力详情」或 `/capabilities details` 查看指令示例和回传格式。联网、看图、生图和文档处理取决于当前模型和宿主工具。在线阅读需要工作台转发就绪。
 
 ### 群聊文件和回复恢复
 
@@ -161,7 +167,7 @@
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.13) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.14) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -169,7 +175,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.13'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.14'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

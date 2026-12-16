@@ -11,6 +11,11 @@ export function roomArticles(db) {
       delivery_id TEXT PRIMARY KEY, digest TEXT NOT NULL, joined INTEGER NOT NULL,
       token_hash TEXT UNIQUE, expires INTEGER NOT NULL
     );
+    CREATE TRIGGER IF NOT EXISTS revoke_personal_article AFTER DELETE ON personal_routes BEGIN
+      DELETE FROM room_article_links WHERE joined=-1 AND delivery_id IN (
+        SELECT d.delivery_id FROM deliveries d JOIN events e ON e.id=d.reply AND e.epoch=d.epoch
+        WHERE d.account_id=OLD.account_id AND json_extract(e.content,'$.route_key')=OLD.route_key);
+    END;
     CREATE TRIGGER IF NOT EXISTS revoke_room_article AFTER DELETE ON room_members BEGIN
       DELETE FROM room_article_links WHERE delivery_id IN (
         SELECT d.delivery_id FROM deliveries d JOIN room_reply_deliveries r USING(delivery_id)
@@ -69,7 +74,15 @@ export function roomArticles(db) {
         WHERE l.token_hash=? AND l.expires>? AND d.state IN ('sending','accepted','unknown')
         AND (v.authorization_id IS NULL OR EXISTS (SELECT 1 FROM room_personal_assistants
           WHERE authorization_id=v.authorization_id AND approved=1))`).get(hash(token),Date.now());
-      return row && Buffer.from(row.data);
+      if (row) return Buffer.from(row.data);
+      // Personal articles are tied to the original live account and personal route.
+      const personal=db.prepare(`SELECT a.data FROM room_article_links l JOIN room_articles a USING(digest)
+        JOIN deliveries d USING(delivery_id) JOIN accounts u ON u.id=d.account_id AND u.active=1 AND u.epoch=d.epoch
+        JOIN events e ON e.id=d.reply AND e.epoch=d.epoch
+        JOIN personal_routes p ON p.route_key=json_extract(e.content,'$.route_key') AND p.account_id=u.id
+        WHERE l.joined=-1 AND l.token_hash=? AND l.expires>? AND d.state IN ('sending','accepted','unknown')
+        AND json_extract(e.content,'$.room_id') IS NULL`).get(hash(token),Date.now());
+      return personal && Buffer.from(personal.data);
     }
   };
 }

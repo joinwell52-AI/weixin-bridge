@@ -1377,7 +1377,8 @@ test('desktop Queue resumes the registered personal cursor without replay and st
   const { registerQueue, watchDesktopQueues } = await load('adapters/conversation/desktop-queue.mjs');
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-queue-'));
   const path = join(directory, 'channel.sqlite');
-  const channel = openChannel(path, { currentChat: true });
+  const channel = openChannel(path, { currentChat: true, workspaceEnabled:true });
+  channel.setArticleRelay(origin);
   const db = new DatabaseSync(path);
   const stop = new AbortController();
   let running;
@@ -1397,10 +1398,24 @@ test('desktop Queue resumes the registered personal cursor without replay and st
   const {desktopTitleReader}=await load('adapters/conversation/provider.mjs');
   const index=join(directory,'session_index.jsonl');
   await writeFile(index,JSON.stringify({id:target.sessionId,thread_name:'Personal'}));
-  running = watchDesktopQueues({ directory, channel, grant: training, signal: stop.signal,
+  const mediaGrant={...training,mediaDirectory:directory};
+  const mediaGrants=new Map([[training.id,mediaGrant]]);
+  running = watchDesktopQueues({ directory, channel, grant: mediaGrant, signal: stop.signal,
     titleReader:t=>desktopTitleReader(t,directory),
     resolveTarget: async id => { assert.equal(id, target.sessionId); return target; },
-    ask: async (to, text) => { seen.push([to.sessionId, text]); return 'QUEUE_TEST_OK'; } });
+    ask: async (to, text, options) => {
+      if(text.startsWith('生成 HTML')) return JSON.stringify({title:'读物',summary:'摘要',sections:[{heading:'标题',text:'内容'}]});
+      if(text.startsWith('生成 TXT')){
+        const folder=text.match(/outputs\/wxbr-[a-f0-9]{64}/u)[0];
+        await writeFile(join(directory,folder,'demo.txt'),'hello');
+        return 'WXBR_FILE:demo.txt';
+      }
+      seen.push([to.sessionId, text]);
+      options.onEvidence({model:'private-model',drawing:true,search:true});
+      options.onGeneratedImage(generatedPng);
+      options.onGeneratedImage(generatedPng);
+      return 'QUEUE_TEST_OK';
+    } });
   await delay(100);
   await writeFile(index,[{id:target.sessionId,thread_name:'Personal'},{id:target.sessionId,thread_name:'猪猪侠的微信聊天'},{id:'another',thread_name:'其他聊天'}].map(x=>JSON.stringify(x)).join('\n')+'\n{');
   const label=()=>db.prepare('SELECT label FROM chat_routes WHERE route_key=?').get(target.sessionId)?.label;
@@ -1410,13 +1425,46 @@ test('desktop Queue resumes the registered personal cursor without replay and st
   channel.commitBatch('training', 'one', 'two', [{ ...message('2'), text: 'second message' }]);
   for (let i = 0; i < 60 && !JSON.stringify(sent).includes('QUEUE_TEST_OK'); i++) {
     await delay(75);
-    await channel.drain('training', { send: async item => { sent.push(item); return 'accepted'; } }, grants);
+    await channel.drain('training', { send: async item => { sent.push(item); return 'accepted'; } }, mediaGrants);
   }
   assert.deepEqual(seen, [[target.sessionId, 'second message']]);
   assert.match(JSON.stringify(sent), /QUEUE_TEST_OK/);
   assert.match(JSON.stringify(sent), /猪猪侠的微信聊天/);
   assert.equal(db.prepare('SELECT ack FROM route_subscriptions WHERE route_key=?').get(target.sessionId).ack, 2);
+  assert.deepEqual(sent.filter(x=>x.attachment).map(x=>x.attachment.data),[generatedPng]);
+  for(const [from,next,text,ext] of [['two','three','生成 TXT','txt'],['three','four','生成 HTML','html']]){
+    channel.commitBatch('training',from,next,[{...message(next),text}]);
+    for(let n=0;n<60&&!sent.some(x=>x.attachment?.name.endsWith(ext));n++){
+      await delay(75);
+      await channel.drain('training',{send:async i=>{sent.push(i);return 'accepted';}},mediaGrants);
+    }
+    assert.ok(sent.some(x=>x.attachment?.name.endsWith(ext)),JSON.stringify(sent.map(x=>x.body)));
+  }
+  const token=sent.map(x=>x.body).join(' ').match(/open\/([a-f0-9]{64})/u)?.[1];
+  assert.ok(token);
+  assert.deepEqual(channel.readRoomArticle(token),sent.find(x=>x.attachment?.name.endsWith('.html')).attachment.data);
+  for(const [from,next,text] of [['four','five','AI能力'],['five','six','/capabilities'],['six','seven','助手能力']]){
+    channel.commitBatch('training',from,next,[{...message(next),text}]);
+    await channel.drain('training',{send:async i=>{sent.push(i);return 'accepted';}},mediaGrants);
+    const report=sent.at(-1).body;
+    assert.match(report,/个人线路 · AI能力/u);
+    assert.match(report,/private-model/u);
+    assert.match(report,/联网搜索/u);
+    assert.match(report,/识别图片 · 生成图片/u);
+    assert.match(report,/AI能力详情/u);
+    assert.doesNotMatch(report,/实测|已受理|验证|暂无记录|登记/u);
+  }
+  for(const [from,next,text] of [['seven','eight','AI能力详情'],['eight','nine','/capabilities details']]){
+    channel.commitBatch('training',from,next,[{...message(next),text}]);
+    await channel.drain('training',{send:async i=>{sent.push(i);return 'accepted';}},mediaGrants);
+    assert.match(sent.at(-1).body,/表格　Excel、CSV/u);
+    assert.match(sent.at(-1).body,/生成 Excel 租车台账/u);
+    assert.match(sent.at(-1).body,/生成 HTML 图文报告/u);
+  }
+  assert.equal(db.prepare('SELECT count(*) n FROM group_ai_usage').get().n,0);
   db.prepare('DELETE FROM personal_routes WHERE route_key=?').run(target.sessionId);
+  assert.equal(db.prepare('SELECT count(*) n FROM personal_ai_usage').get().n,0);
+  assert.equal(channel.readRoomArticle(token),undefined);
   assert.equal(db.prepare('SELECT count(*) n FROM codex_queue_routes').get().n, 0);
 });
 
@@ -1541,8 +1589,8 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
   }},new Map([[grant.id,grant]]));
   for(const id of grant.accounts)assert.ok(received.some(([account,type,name,ok])=>account===id && type==='file' && name==='报告.pdf' && ok));
   const report=await send('training','AI能力');
-  for(const word of ['@小桥','@测试助手','Gemini 4 Neon','联网搜索','文件回传','未验证','HTML 图文生成','在线阅读链接','互动计算器'])assert.ok(report.includes(word),JSON.stringify(report));
-  assert.doesNotMatch(report,/看图工具|生成图片/);
+  for(const word of ['@小桥','@测试助手','Gemini 4 Neon','联网搜索','文件自动回传','生成图片','HTML 图文文章','交互式计算'])assert.ok(report.includes(word),JSON.stringify(report));
+  assert.doesNotMatch(report,/实测|已受理|验证|暂无记录/);
   assert.match(await send('other','/capabilities'),/AI能力/);
   assert.match(await send('other','@小桥 AI能力'),/AI能力/);
   assert.equal(seen.length,3);

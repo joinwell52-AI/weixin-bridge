@@ -1,3 +1,5 @@
+import { roomFileRequest } from './group-files.mjs';
+import { imageSuffix } from '../../core/media.mjs';
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { defaultLanguage, localize } from '../../core/language.mjs';
@@ -8,7 +10,7 @@ import { helpCommand, myFilesCommand, preferredNameCommand, sessionsCommand, wel
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const hashEvent = id => createHash('sha256').update(id).digest('hex').slice(0, 12);
-const codexQueueNoticeDelay = 5000;
+const noticeDelay = 10_000;
 const sessionChoiceWindow = 5 * 60_000;
 const archiveCommand = /^(?:(?:(?:把)?(?:刚才的|这个|这份)?(?:文件|附件|图片))?(?:保存|存)到我的文件(?:夹)?|save to my files|\/save-file)[。！.!]?$/iu;
 const cfmWorkbenchCommand = /^(?:(?:打开\s*)?(?:(?:CFM|CodeFlowMu|我的)\s*)?工作台(?:呢|在哪(?:里)?)?|\/workbench|open workspace)[？?。！.!]?$/iu;
@@ -44,14 +46,10 @@ function mobileReply(output) {
 
 export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget, desktopTitle,
   assistantName, welcomeMessage, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
-  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine }) {
+  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine, sendGenerated, onPersonalEvidence }) {
   const t = (chinese, english) => localize(language, chinese, english);
   const interrupted = t('上一轮中途断开。请先在电脑上核对原会话，再决定是否重发。',
     'The previous turn was interrupted. Check the original chat on your computer before resending.');
-  const waitNotice = t('微信桥已收到，正在等待当前对话回复。', 'Weixin Bridge received your message and is waiting for the current chat to reply.');
-  const attachmentNotice = t('微信桥已收到附件消息，正在等待当前对话处理。',
-    'Weixin Bridge received your attachment and is waiting for the current chat to process it.');
-  const queueNotice = t('这条消息正在排队，轮到后会在这里回复。', 'Your message is queued. I’ll reply here when it’s your turn.');
   const askName = t('我该怎么称呼你？可以回复「叫我小林」，以后也可以这样改称呼。',
     'What should I call you? Reply “Call me Alex” to set or change your name.');
   const botRemarkTip = t('想给我换个备注名，可以点这条微信会话右上角的设置，再点「…」里的「备注名」。',
@@ -149,9 +147,6 @@ export function createConversationBridge({ store, channel, ask, account, convers
   const signature = (name, model) => conversationLabel(desktopTitle ? {...targets[0],name:desktopTitle()} : byName.get(name) ?? { name }, { assistantName, showHost, language, model });
   const greetingText = assistantName ? t('你好，我是' + assistantName + '。', 'Hi, I’m ' + assistantName + '.')
     : t('你好，微信桥已连接。', 'Hi, Weixin Bridge is connected.');
-  const arrival = assistantName ? t(assistantName + '收到，稍后回复。', assistantName + ' received your message and will reply shortly.') : waitNotice;
-  const attachmentArrival = assistantName ? t(assistantName + '收到附件，稍后回复。',
-    assistantName + ' received your attachment and will reply shortly.') : attachmentNotice;
   const jobs = new Map();
   let bindingWelcomeState;
   const send = (id, requestId, content) => channel('weixin_send_message', {
@@ -181,18 +176,26 @@ export function createConversationBridge({ store, channel, ask, account, convers
     saveDeliveries(id, updated);
   }
 
-  async function confirmWait(id, item, blocked) {
-    let notice = get('wait_notice', id);
-    if (item.receivedAt === undefined || notice === true || pendingDelivery(bindingWelcomeState)) return;
-    if (typeof notice === 'string') notice = { message: notice, mentionsQueue: false };
-    if (!notice) {
+  const timers = new Map();
+  function cancelNotice(id) {
+    clearTimeout(timers.get(id));
+    timers.delete(id);
+  }
+
+  async function notify(id,message) {
+    try { await send(id,hash([scope,id,'wait']),message); } catch { /* Best effort only. */ }
+  }
+
+  function scheduleNotice(id,item) {
+    if (item.receivedAt === undefined || timers.has(id) || get('wait_notice',id) || get('queue_notice',id)) return;
+    if (!pendingDelivery(bindingWelcomeState)) {
       let welcomeEvent = get('context', 'welcome_event');
       if (bindingWelcomeState !== 'accepted' && welcomeMessage && !welcomeEvent) {
         welcomeEvent = id;
         put('context', 'welcome_event', id);
       }
       const greeting = welcomeEvent === id && welcomeMessage;
-      let message = greeting || (item.attachments?.length ? attachmentArrival : arrival);
+      let message = greeting;
       let showRemarkTip = Boolean(greeting && askPreferredName);
       // An iLink acceptance is not proof the phone displayed the unsolicited welcome.
       if (askPreferredName && !get('context', 'preferred_name')) {
@@ -202,33 +205,32 @@ export function createConversationBridge({ store, channel, ask, account, convers
           put('context', 'name_prompt_event', id);
         }
         if (promptEvent === id) {
-          message = (greeting || greetingText) +
-            (item.attachments?.length ? '\n' + attachmentArrival : '') + '\n' + askName;
+          message = (greeting || greetingText) + '\n' + askName;
           showRemarkTip = true;
         }
       }
       if (showRemarkTip) message += '\n' + botRemarkTip;
-      notice = { message: blocked ? message + '\n' + queueNotice : message, mentionsQueue: blocked };
-      put('wait_notice', id, notice);
+      if (message) {
+        put('wait_notice',id,true);
+        void notify(id,message);
+        return;
+      }
     }
-    await sendNotice(id, 'wait', notice.message);
-    if (notice.mentionsQueue) put('queue_notice', id, true);
-    put('wait_notice', id, true);
-  }
-
-  async function sendNotice(id, suffix, message) {
-    try {
-      await send(id, hash([scope, id, suffix]), message);
-    } catch (error) {
-      if (!permanentDeliveryErrors.includes(error.message)) throw error;
-    }
-  }
-
-  async function confirmQueue(id, job) {
-    if (job?.waitingSince === undefined || Date.now() - job.waitingSince < codexQueueNoticeDelay ||
-        get('queue_notice', id)) return;
-    await sendNotice(id, 'queue', queueNotice);
-    put('queue_notice', id, true);
+    const timer=setTimeout(() => {
+      timers.delete(id);
+      try {
+        const latest=get('message',id);
+        if (!['queued','running'].includes(latest?.state) || get('wait_notice',id) || get('queue_notice',id)) return;
+        const job=jobs.get(id);
+        const queued=job?.waitingSince!==undefined || (!job && [...jobs.values()].some(j=>j.key===latest.targetKey));
+        const message=queued ? t('消息正在排队，轮到后会在这里回复。','Your message is queued. I’ll reply here when it’s your turn.')
+          : t((assistantName || '微信桥')+'正在处理，请稍候。',(assistantName || 'Weixin Bridge')+' is working on your message.');
+        put('wait_notice',id,true);
+        void notify(id,message);
+      } catch { /* A failed notice must never interrupt the answer. */ }
+    }, Math.max(0,item.receivedAt+noticeDelay+1-Date.now()));
+    timer.unref?.();
+    timers.set(id,timer);
   }
 
   async function prepareInput(id, item) {
@@ -297,7 +299,31 @@ export function createConversationBridge({ store, channel, ask, account, convers
     put('message', id, { state: 'reply', answer });
   }
 
+  async function deliverReply(id,item) {
+    const deliveries = [...(item.mediaReceipts ?? [])];
+    try {
+      const append = receipt => deliveries.push({ id: receipt.delivery_id, state: receipt.state });
+      if (item.answer) append(await send(id, hash([scope, id]), item.answer));
+      for (const link of item.links ?? []) {
+        try { append(await send(id, hash([scope, id, link.url]), link)); } catch (error) {
+          if (!permanentDeliveryErrors.includes(error.message)) throw error;
+          if (error.message !== 'origin_denied') deliveries.push({ state: 'failed' });
+          else if (item.workbenchLink) append(await send(id, hash([scope,id,'workbench-origin']),
+            t('这个工作台的网址还没加入微信桥允许的来源，请在电脑端检查网关设置。',
+              'The workspace address is not yet approved in Weixin Bridge. Check the gateway settings.')));
+        }
+      }
+      saveDeliveries(id, deliveries);
+    } catch (error) {
+      if (permanentDeliveryErrors.includes(error.message)) {
+        saveDeliveries(id, [{ state: 'failed' }]);
+      }
+      throw error;
+    }
+  }
+
   async function run(id, item, target, recover, job) {
+    const mediaReceipts=[];
     let answer;
     let model;
     let links;
@@ -322,9 +348,27 @@ export function createConversationBridge({ store, channel, ask, account, convers
         const onModel = showModel ? value => {
           model = confirmedConversationModel(value) ?? t('模型未确认', 'Model unconfirmed');
         } : undefined;
-        const response = await ask(target, input, { eventId: id, recover, onQueued, onTurnState,
-          sourceName: item.preferredName, hostReceipt: item.hostReceipt, onModel, language });
+        const personal = sendGenerated && target.kind==='codex-queue';
+        const enqueue = (name,data,type='file') => {
+          const digest=createHash('sha256').update(data).digest('hex');
+          const request_id=hash([scope,id,target.sessionId,type,name,digest]);
+          const receipt=sendGenerated({account_id:account,conversation_id:conversation,reply_to:id,
+            request_id,content:{type,name}},data);
+          if (!receipt?.delivery_id || ['failed','expired'].includes(receipt.state)) throw Error('delivery_failed');
+          mediaReceipts.push({id:receipt.delivery_id,state:receipt.state});
+        };
+        const question=item.text??'';
+        const file=personal && !/不要附件|不要文件|只要文字|仅回答|只要源码|不要生成|不要发|不用发|no attachment/iu.test(question) &&
+          /生成|制作|做一|做个|写一篇|写成|导出|转成|打包|整理成|发给|发到|重发|再发|补发|给我一|create|generate|export|send|make/iu.test(question) &&
+          roomFileRequest({event:{event_id:id,content:{text:question}},target,targetKey:target.sessionId,
+            name:'personal',personal:'private-'+scope,store,send:enqueue,resumeOnly:recover});
+        const prompt=file?.instruction ? input+'\n\n'+file.instruction.replaceAll('本群','本个人线路') : input;
+        const output = file?.reply ? file.reply() : await ask(target, prompt, { eventId: id, recover, onQueued, onTurnState,
+          ...(personal && {onEvidence:onPersonalEvidence,onGeneratedImage:data=>enqueue('generated'+imageSuffix(data),data,'image'),
+            onArticleImage:file?.onArticleImage}),
+          personalChat: true, sourceName: item.preferredName, hostReceipt: item.hostReceipt, onModel, language });
         if (model !== undefined) put('target_model', targetKey(target), confirmedConversationModel(model) ?? null);
+        const response=file?.finish ? file.finish(output) : output;
         const mobile = mobileReply(response);
         links = mobile.links;
         answer = mobile.text || t('宿主已完成本轮，没有可发送的文字答复。', 'The host completed this turn without a text reply.');
@@ -348,8 +392,10 @@ export function createConversationBridge({ store, channel, ask, account, convers
           'Another process is using this Codex chat. Release the chat on your computer and try again.')
         : connectionError ?? (recover ? interrupted : t('本轮未能确认结果。请在电脑上检查这段对话。', 'The reply could not be confirmed. Check the chat on your computer.'));
     }
+    cancelNotice(id);
     put('message', id, { ...item, state: 'reply', answer: (signature(item.name, model) + answer).slice(0, 4000),
-      ...(links?.length && { links }) });
+      ...(mediaReceipts.length && {mediaReceipts}), ...(links?.length && { links }) });
+    await deliverReply(id,get('message',id));
   }
 
   return {
@@ -458,13 +504,10 @@ export function createConversationBridge({ store, channel, ask, account, convers
         }
         if (item.state === 'queued' && !item.hostReceipt && !item.attachments?.length &&
             recordQuickAction(id,item.text,item.name)) item = get('message',id);
-        const blocked = item.state === 'queued' && [...jobs.values()].some(job => job.key === item.targetKey);
         if (item.state === 'queued' || item.state === 'running') {
-          try {
-            await confirmWait(id, item, blocked);
-            await confirmQueue(id, jobs.get(id));
-          } catch (error) { failures.push(error); }
-          item = get('message', id);
+          item = get('message',id);
+          if (item.state === 'queued' || item.state === 'running') scheduleNotice(id,item);
+          else if (item.state !== 'reply') continue;
         }
         if (jobs.has(id)) continue;
         if (item.state === 'host_line' || item.state === 'host_workbench' || item.state === 'archive' || item.state === 'workbench' || item.state === 'my_files') {
@@ -483,26 +526,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           continue;
         }
         if (item.state === 'reply') {
-          const deliveries = [];
-          try {
-            const append = receipt => deliveries.push({ id: receipt.delivery_id, state: receipt.state });
-            if (item.answer) append(await send(id, hash([scope, id]), item.answer));
-            for (const link of item.links ?? []) {
-              try { append(await send(id, hash([scope, id, link.url]), link)); } catch (error) {
-                if (!permanentDeliveryErrors.includes(error.message)) throw error;
-                if (error.message !== 'origin_denied') deliveries.push({ state: 'failed' });
-                else if (item.workbenchLink) append(await send(id, hash([scope,id,'workbench-origin']),
-                  t('这个工作台的网址还没加入微信桥允许的来源，请在电脑端检查网关设置。',
-                    'The workspace address is not yet approved in Weixin Bridge. Check the gateway settings.')));
-              }
-            }
-            saveDeliveries(id, deliveries);
-          } catch (error) {
-            if (permanentDeliveryErrors.includes(error.message)) {
-              saveDeliveries(id, [{ state: 'failed' }]);
-            }
-            failures.push(error);
-          }
+          try { await deliverReply(id,item); } catch(error) { failures.push(error); }
           continue;
         }
         if (!target || targetKey(target) !== item.targetKey) {
@@ -513,11 +537,12 @@ export function createConversationBridge({ store, channel, ask, account, convers
         if ([...jobs.values()].some(job => job.key === item.targetKey)) continue;
         const job = { key: item.targetKey };
         jobs.set(id, job);
-        job.completion = run(id, item, target, recover, job).finally(() => jobs.delete(id));
+        job.completion = run(id, item, target, recover, job).finally(() => { cancelNotice(id); jobs.delete(id); });
         job.completion.catch(() => {});
       }
       if (failures.length) throw failures[0];
     },
+    stopNotices: () => { for(const id of timers.keys())cancelNotice(id); },
     idle: () => Promise.allSettled([...jobs.values()].map(job => job.completion))
   };
 }

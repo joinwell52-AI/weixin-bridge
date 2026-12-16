@@ -43,7 +43,7 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.2.13](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.13/weixin-bridge-mcp-0.2.13.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.13).
+- **Offline package** — [Download 0.2.14](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.14/weixin-bridge-mcp-0.2.14.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.14).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -57,12 +57,18 @@ On a Codex or CodexMM group queue route, send “@小桥 Generate an HTML articl
 - **Resend.** Send “@小桥 Resend the HTML” to request the last HTML article this assistant shared in this group. Private files stay private.
 - **Preview on mobile.** My Files supports HTML previews up to 16 MiB. Ordinary pages display without scripts or external resources. Only verified bridge articles can run the built-in calculator. After downloading an original file, open it only if you trust its source.
 
-### Group AI capabilities
+### Weixin Bridge 0.2.14
 
-Send **/capabilities**, **AI能力** or **@小桥 AI能力** in a group. Only the requester receives the report. The command also appears in group help and the members list.
+- **Personal delivery** · Codex and CodexMM desktop queues can return generated images and files to the original private WeChat conversation. Supported formats include PDF, Word, Excel, PowerPoint, CSV, Markdown and TXT, up to 16 MiB per file.
+- **Interactive calculations** · Ask for an HTML quote with quantity, unit price, shipping and discount. The bridge sends an offline attachment and adds a reading link when the workspace relay is ready.
+- **Feature menu** · Send `/capabilities` or `/capabilities details` in a personal chat or group. Search, image and document features depend on the host tools and model.
+- **Personal chat response** · The message comes first and the tracking ID goes last. Work starts immediately. A single asynchronous notice appears only after a 10-second wait. Completed replies go straight to the outbound queue.
 
-- Check each assistant’s queue registration, last recorded host and model, and observed group activity including web search, image viewing, document excerpts supplied, image generation and delivery.
-- History spans model changes. It does not guarantee current availability. Unlisted capabilities are unverified. Delivery means the platform accepted the message.
+### Personal and group AI features
+
+Send `/capabilities` on a personal or group route to see the feature menu. No prior usage is required. Only the requester receives the menu.
+
+Send `/capabilities details` for examples and attachment formats. Search, image analysis, image generation and document processing depend on the model and host tools. Online reading requires a working workspace relay.
 
 ### Group files and late replies
 
@@ -141,7 +147,7 @@ The `weixin-bridge-service setup` command also creates a default local profile, 
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.13), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.14), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -149,7 +155,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.13'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.14'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

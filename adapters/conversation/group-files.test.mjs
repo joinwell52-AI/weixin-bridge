@@ -61,3 +61,29 @@ test('group output handoff rejects traversal, hard links, unrelated rooms, fake 
   assert.doesNotMatch(request('生成 HTML 图文','other').instruction,/previous2/);
   assert.doesNotMatch(request('生成 HTML 图文','art','other').instruction,/previous2/);
 });
+
+test('personal files use only the matching conversation and source, never a group',t=>{
+  const workspace=mkdtempSync(join(tmpdir(),'wxbr-personal-')),store=openStore(':memory:');
+  t.after(()=>{store.close();rmSync(workspace,{recursive:true,force:true});});
+  const sent=[];
+  const request=(text,personal='private-A',targetKey='thread')=>roomFileRequest({
+    event:{event_id:text,room:{room_id:'group'},content:{text}},target:{kind:'codex-queue',workspace},
+    personal,targetKey,name:'personal',store,send:(name,data)=>sent.push([name,data])
+  });
+  for(const [ext,body] of Object.entries({pdf:'%PDF-1.4',md:'# Hello',txt:'Hi',csv:'one,two',
+      docx:'PK\x03\x04[Content_Types].xmlword/document.xml',xlsx:'PK\x03\x04[Content_Types].xmlxl/workbook.xml',
+      pptx:'PK\x03\x04[Content_Types].xmlppt/presentation.xml'})){
+    const action=request('生成 '+ext);
+    const file='report.'+ext;
+    writeFileSync(join(workspace,action.instruction.match(/outputs\/wxbr-[a-f0-9]{64}/u)[0],file),body);
+    assert.match(action.finish('WXBR_FILE:'+file),/个人微信/u);
+    assert.equal(sent.at(-1)[1].toString(),body);
+  }
+  assert.equal(sent.length,7);
+  for(const [scope,thread] of [['private-B','thread'],['private-A','other'],[false,'thread']])
+    request('重发 PDF',scope,thread).reply();
+  assert.equal(sent.length,7);
+  request('重发 PDF').reply();
+  assert.equal(sent.length,8);
+  assert.ok(request('生成一篇文章').onArticleImage);
+});

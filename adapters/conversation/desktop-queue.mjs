@@ -1,4 +1,4 @@
-import { observeGroup } from '../../core/group-capabilities.mjs';
+import { observeGroup, observePersonal } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -130,6 +130,11 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
       let bridge;
       try {
         bridge = createConversationBridge({ store, channel: invoke, ask, account, conversation, language,
+          onPersonalEvidence:observePersonal(db,row,resolved,active),
+          sendGenerated:(args,data)=>{
+            if (!active()) throw Error('route_disconnected');
+            return channel.invoke(grant,'weixin_send_message',args,{session:key,data});
+          },
           targets: [target], initialTarget: title, desktopTitle:()=>displayTitle, assistantName: '小桥', showHost: true, showModel: true,
           ...formsActions(automaticWorkspace) });
         bridge.noteBindingWelcome(invoke('weixin_channel_status', {}).accounts.find(a => a.account_id === account)?.welcome_state);
@@ -162,7 +167,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
           if (events.length) invoke('weixin_ack_events', { ...route, cursor: next_cursor });
           await bridge.tick();
         }
-      } finally { await bridge?.idle(); store.close(); }
+      } finally { bridge?.stopNotices(); await bridge?.idle(); store.close(); }
     }
     const groups = db.prepare(`SELECT q.*,r.owner_account_id FROM codex_group_queues q
       JOIN rooms r USING(room_id) JOIN room_route_chat_ids c USING(room_id,window_id)

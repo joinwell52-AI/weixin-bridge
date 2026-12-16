@@ -175,7 +175,7 @@ export async function runConversationService({ config, signal, onReady, statusOn
   } finally {
     process.off('SIGTERM', abort);
     process.off('SIGINT', abort);
-    await bridge?.idle();
+    bridge?.stopNotices(); await bridge?.idle();
     try { await client?.close(); }
     finally { store?.close(); lock.close(); }
   }

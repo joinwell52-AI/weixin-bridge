@@ -152,22 +152,22 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
     eventId: 'offline-event', checkQueueConsumer: closedDesktop, onQueued: () => assert.fail('离线消息不应排队')
   }), /codex_desktop_closed/u);
   assert.equal(await askHost(activeCodex, '重启只读回执', {
-    eventId: 'original-event', recover: true, sourceName: '枫', checkQueueConsumer: closedDesktop
+    personalChat:true, eventId: 'original-event', recover: true, sourceName: '枫', checkQueueConsumer: closedDesktop
   }), '原会话回复');
   let model;
-  assert.equal(await askHost(activeCodex, '带称呼的消息', { eventId: 'named-event', sourceName: '枫', onModel: value => { model = value; } }), '原会话回复');
+  assert.equal(await askHost(activeCodex, '带称呼的消息', { personalChat:true, eventId: 'named-event', sourceName: '枫', onModel: value => { model = value; } }), '原会话回复');
   assert.equal(model, 'test-sol');
   assert.equal(await askHost(activeCodex, '继续读回执',
-    { eventId: 'named-event', recover: true, sourceName: '枫', language: 'en' }), '原会话回复');
+    { personalChat:true, eventId: 'named-event', recover: true, sourceName: '新称呼', language: 'en' }), '原会话回复');
   assert.equal(await askHost(activeCodex, 'Hello from WeChat',
-    { eventId: 'english-event', sourceName: 'Alex', language: 'en' }), '原会话回复');
+    { personalChat:true, eventId: 'english-event', sourceName: 'Alex', language: 'en' }), '原会话回复');
   assert.equal(await askHost(activeCodex, '恢复英文会话',
-    { eventId: 'english-event', recover: true, sourceName: 'Alex', language: 'zh-CN' }), '原会话回复');
+    { personalChat:true, eventId: 'english-event', recover: true, sourceName: 'Alex', language: 'zh-CN' }), '原会话回复');
   const forwarded = (await readFile(join(workspace, 'queued.jsonl'), 'utf8')).trim().split(/\r?\n/u).map(JSON.parse);
   assert.equal(forwarded.length, 3);
   assert.match(forwarded[0], /^【微信 WXBR [a-f0-9]{12}】\n从微信发来的话$/u);
-  assert.match(forwarded[1], /^【微信 · 枫 · WXBR [a-f0-9]{12}】\n带称呼的消息$/u);
-  assert.match(forwarded[2], /^【WeChat · Alex · WXBR [a-f0-9]{12}】\nHello from WeChat$/u);
+  assert.match(forwarded[1], /^带称呼的消息\n\n个人对话续聊。.*"枫"\n【WXBR [a-f0-9]{12}】$/u);
+  assert.match(forwarded[2], /^Hello from WeChat\n\nContinue this personal chat.*"Alex"\n【WXBR [a-f0-9]{12}】$/u);
   const phases = [];
   assert.equal(await askHost({ ...activeCodex, sessionId: 'delayed-thread' }, '等待现有对话', {
     eventId: 'delayed-event', onQueued: () => phases.push('queued'), onTurnState: value => phases.push(value)
@@ -176,11 +176,21 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
   assert.equal(await askHost({ ...activeCodex, sessionId:'delayed-thread' }, '', {
     eventId:'delayed-event', recover:true, checkOnce:true
   }), '原会话回复');
-  assert.equal((await readFile(join(workspace,'queued.jsonl'),'utf8')).trim().split('\n').length,4);
+  const question='本机什么版本？';
+  for (const eventId of ['same-one','same-two']) {
+    assert.equal(await askHost(activeCodex,question,{personalChat:true,eventId,queueTimeoutMs:3000}),'原会话回复');
+  }
+  const messages=(await readFile(join(workspace,'queued.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(messages.length,6);
+  for (const msg of messages.slice(-2)) {
+    assert.equal(msg.split('\n')[0],question);
+    assert.match(msg,/沿用当前会话的权限和工具.*\n【WXBR [a-f0-9]{12}】$/u);
+  }
+  assert.notEqual(messages[4],messages[5]);
 });
 
-test('微信原会话立即提示本地排队，Codex 尚未开始时只补一次提醒', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+test('十秒内不提示，超时每条只提示一次，正式答复无需再 tick', async t => {
+  t.mock.timers.enable({ apis: ['Date','setTimeout'], now: 1000 });
   const store = openStore(':memory:');
   t.after(() => store.close());
   const replies = [];
@@ -209,22 +219,20 @@ test('微信原会话立即提示本地排队，Codex 尚未开始时只补一�
   }
   await bridge.tick();
   const queueReplies = () => replies.filter(item => item.content.text.includes('正在排队')).map(item => item.reply_to);
-  assert.deepEqual(queueReplies(), ['second']);
-  t.mock.timers.tick(4000);
-  await bridge.tick();
-  assert.deepEqual(queueReplies(), ['second']);
-  t.mock.timers.tick(1000);
-  await bridge.tick();
-  await bridge.tick();
-  assert.deepEqual(queueReplies(), ['second', 'first']);
+  assert.equal(turns.has('first'),true);
+  t.mock.timers.tick(10000);
+  assert.equal(replies.length,0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(queueReplies(), ['first', 'second']);
   turns.get('first').phase('started');
   turns.get('first').done.resolve('第一条答复');
   await bridge.idle();
+  assert.match(replies.at(-1).content.text,/第一条答复/);
   await bridge.tick();
   turns.get('second').phase('started');
   t.mock.timers.tick(6000);
   await bridge.tick();
-  assert.deepEqual(queueReplies(), ['second', 'first']);
+  assert.deepEqual(queueReplies(), ['first', 'second']);
   turns.get('second').done.resolve('第二条答复');
   await bridge.idle();
   await bridge.tick();
@@ -320,8 +328,8 @@ test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复�
   assert.equal(delivered.find(item => item.reply_to === 'choose').content.text, '已切到「报表」。');
   assert.equal(delivered.findLast(item => item.reply_to === 'a').content.text, '【codex·小桥 · 对话 官网】官网的迟到答复');
   const report = delivered.filter(item => item.reply_to === 'b');
-  assert.equal(report[1].content.text, '【示例宿主·小桥 · 对话 报表】报表内容 手机地图 本地 PDF 仓库说明');
-  assert.deepEqual(report[2].content, { type: 'link', title: '手机地图', url: 'https://approved.test/map' });
+  assert.equal(report[0].content.text, '【示例宿主·小桥 · 对话 报表】报表内容 手机地图 本地 PDF 仓库说明');
+  assert.deepEqual(report[1].content, { type: 'link', title: '手机地图', url: 'https://approved.test/map' });
   assert.equal(delivered.filter(item => item.content.text === '你好，已接入本机 Codex。').length, 1);
   store.put(scope, 'message', 'interrupted', { name: '官网', state: 'running', text: '未知结果' });
   store.close();
@@ -340,6 +348,37 @@ test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复�
   await bridge.tick();
   await bridge.idle();
   assert.deepEqual(calls.at(-1), ['project-B', '我选2']);
+});
+
+test('等待提示卡住也不阻塞正式答复，十秒内完成的消息只投递答案', async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1000});
+  const store=openStore(':memory:');
+  t.after(()=>store.close());
+  const answers=[], notices=[], stuck=Promise.withResolvers();
+  const bridge=createConversationBridge({
+    store,account:'codex',conversation:'original',initialTarget:'test',
+    targets:[{name:'test',kind:'codex-queue',command:process.execPath,workspace:process.cwd()}],
+    ask(){const answer=Promise.withResolvers(); answers.push(answer);return answer.promise;},
+    async channel(_name,args){
+      notices.push(args.content.text);
+      if(args.content.text.includes('正在处理'))return stuck.promise;
+      return {state:'accepted'};
+    }
+  });
+  for (const id of ['fast','slow']){
+    bridge.receive({event_id:id,account_id:'codex',conversation_id:'original',can_reply:true,content:{type:'text',text:'测试'}});
+    await bridge.tick();
+    t.mock.timers.tick(10000);
+    assert.equal(notices.length,answers.length-1);
+    if(id==='slow')t.mock.timers.tick(15000);
+    answers.at(-1).resolve(id);
+    await bridge.idle();
+    assert.ok(notices.at(-1).endsWith(id));
+  }
+  t.mock.timers.tick(30000);
+  assert.equal(notices.length,3);
+  assert.match(notices[1],/正在处理/);
+  stuck.resolve({state:'accepted'});
 });
 
 test('重启后继续查询已排队的最终答复，结果未知时保留回执且不重发', async t => {
@@ -366,16 +405,15 @@ test('重启后继续查询已排队的最终答复，结果未知时保留回�
     content: { type: 'text', text: '查任务' } });
   await bridge.tick();
   await bridge.idle();
-  await bridge.tick();
   assert.equal(store.get(scope, 'message', 'source').state, 'delivering');
   const restarted = createConversationBridge(bindings);
   await restarted.tick();
   await restarted.tick();
-  assert.deepEqual(calls, ['weixin_send_message', 'weixin_send_message', 'weixin_delivery_status']);
+  assert.deepEqual(calls, ['weixin_send_message', 'weixin_delivery_status']);
   assert.deepEqual(store.get(scope, 'message', 'source'), { state: 'sent', deliveries: [{ id: 'final', state: 'unknown' }] });
 });
 
-test('纯图片消息立即确认，下载后自动进入指定会话，重放不重复', async t => {
+test('纯图片消息无多余提示，下载后自动进入指定会话，重放不重复', async t => {
   const root = await mkdtemp(join(tmpdir(), 'wx-conversation-media-test-'));
   const store = openStore(join(root, 'state.sqlite'));
   t.after(async () => { store.close(); await rm(root, { recursive: true, force: true }); });
@@ -398,7 +436,7 @@ test('纯图片消息立即确认，下载后自动进入指定会话，重放�
       assert.equal(target.sessionId, 'current');
       assert.equal(eventId, 'incoming-1');
       assert.ok(input.includes('图片：' + savedPhoto));
-      assert.match(deliveries[0].content.text, /已收到附件消息/u);
+      assert.equal(deliveries.length,0);
       return '看到了图片。';
     }
   });
@@ -413,7 +451,7 @@ test('纯图片消息立即确认，下载后自动进入指定会话，重放�
   await bridge.tick();
   assert.deepEqual(uploads, [{ account_id: 'codex', event_id: 'incoming-1', attachment_id: 'photo-1' }]);
   assert.deepEqual(deliveries.map(delivery => delivery.content.text), [
-    '微信桥已收到附件消息，正在等待当前对话处理。', '【当前对话】看到了图片。'
+    '【当前对话】看到了图片。'
   ]);
   assert.ok(deliveries.every(delivery => delivery.reply_to === 'incoming-1'));
 });
@@ -649,7 +687,7 @@ test('欢迎询问称呼，按微信绑定保存并在重启后继续转发', as
   const continued = start('welcome-already-accepted');
   continued.noteBindingWelcome('accepted');
   await deliver(continued, 'welcome-already-accepted', 'another-message', '继续聊');
-  assert.equal(sent.find(item => item.reply_to === 'another-message').content.text, '小桥收到，稍后回复。');
+  assert.deepEqual(sent.filter(item => item.reply_to === 'another-message').map(item=>item.content.text),[firstLabel+'收到。']);
   await deliver(welcomed, 'welcome-already-accepted', 'set-welcomed-name', '叫我木木');
   await deliver(welcomed, 'welcome-already-accepted', 'continue-after-welcome', '继续聊');
   assert.deepEqual(prompted.at(-1), ['welcome-already-accepted', '继续聊', '木木']);

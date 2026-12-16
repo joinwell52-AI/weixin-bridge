@@ -112,8 +112,8 @@ export function listFormTools(language) {
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['event', 'title', 'fields'],
       properties: {
-        event: { type: 'string', pattern: eventPattern, description: t('原微信消息标题中 WXBR 后的 12 位事件码。',
-          'The 12-character code after WXBR in the original WeChat message header.') },
+        event: { type: 'string', pattern: eventPattern, description: t('原微信消息末尾或旧版标题中 WXBR 后的 12 位事件码。',
+          'The 12-character code after WXBR at the end of the original WeChat message or in its legacy header.') },
         title: { type: 'string', minLength: 1, maxLength: 120 },
         initial_record: { type: 'object', additionalProperties: { type: 'string' },
           description: t('按字段 ref 提供初始记录，保存到即页后打开记录列表。',

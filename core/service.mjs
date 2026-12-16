@@ -99,7 +99,7 @@ async function runAccount(channel, id, storage, grants, signal, onExpired) {
   async function deliver() {
     while (!accountSignal.aborted) {
       await channel.drain(id, transport, grants, accountSignal);
-      await delay(750, null, { signal: accountSignal }).catch(() => {});
+      await channel.waitForDelivery(id,accountSignal);
     }
   }
   // Stop the sibling loop if a local storage error terminates either worker.

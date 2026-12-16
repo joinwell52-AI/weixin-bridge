@@ -72,16 +72,16 @@ function resolveIllustrations(doc,assets,question) {
   if(/图文|illustrated/iu.test(question)&&!doc.cover&&!doc.sections.some(s=>s.image))throw Error('missing_artwork');
 }
 
-export function roomFileRequest({event,target,targetKey,name,store,send,resumeOnly,assets=new Map()}) {
+export function roomFileRequest({event,target,targetKey,name,store,send,resumeOnly,personal=false,assets=new Map()}) {
   if (!send || target?.kind!=='codex-queue' || !target.workspace) return;
   const question=(event.content?.text??'').replace(/@[\p{L}\p{N}_-]+/gu,'').trim();
   if (!question || /不要发|别发|不用发|不要生成|无需发送|do not send|don't send/iu.test(question)) return;
-  const type=formats.get(question.match(/html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|csv|txt|\bmd\b/iu)?.[0].toLowerCase());
+  const type=formats.get(question.match(/html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|csv|txt|\bmd\b/iu)?.[0].toLowerCase()) ?? (personal && /图文文章|在线文章|图文报告|在线阅读|生成.{0,12}文章|写一篇.{0,80}文章/u.test(question) ? 'html' : undefined);
   if(type==='html' && /只要源码|只输出源码|不要附件|不要文件|只发源码|source code only/iu.test(question)) return;
   if (!type && !/文件|附件|文档|表格|演示文稿|\b(?:file|document)\b/iu.test(question)) return;
-  const scope=event.room.room_id, key=hash(JSON.stringify([scope,targetKey,name,event.event_id]));
+  const scope=personal ? personal : event.room.room_id, key=hash(JSON.stringify([scope,targetKey,name,event.event_id]));
   const index=hash(JSON.stringify([scope,targetKey,name]));
-  const result=label=>'《'+label+'》已加入群文件发送队列。';
+  const result=label=>'《'+label+(personal?'》已加入个人微信发送队列。':'》已加入群文件发送队列。');
   function deliver(ref) {
     const data=snapshot(target.workspace,ref);
     send(ref.name,data);
@@ -92,11 +92,12 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
   if (repeat) {
     const ref=store.get(scope,'public_file',index+':'+(type??'latest'));
     return {reply:()=>{
+      if (!ref && personal) return '当前个人线路没有可重发的匹配文件。';
       if(!ref) return '这位助手还没有在本群分享过匹配的文件。请在群里要求生成新文件，私聊里的文件需要先由本人分享。';
       try { return deliver(ref); } catch { return '原文件已变更、不可用或授权失效，未重新发送。'; }
     }};
   }
-  if (!/生成|制作|写一篇|做成|打包|整理为|转成|做[一份个成]|帮我做|做个|导出|输出|整理成|写成|发给|发到|给我|提供|create|generate|export|make|send|write/iu.test(question)) return;
+  if (!(personal && /生成|制作|转成|导出|写一篇|打包|给我一/u.test(question)) && !/生成|制作|写一篇|做成|打包|整理为|转成|做[一份个成]|帮我做|做个|导出|输出|整理成|写成|发给|发到|给我|提供|create|generate|export|make|send|write/iu.test(question)) return;
   const descriptions=[];
   if(type==='html' && !assets.size && /图文|题图|封面|配图|插图|illustrat|cover/iu.test(question)){
     const previous=store.get(scope,'public_file',index+':html');
@@ -145,7 +146,7 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
         return message;
       } catch(error) {
         if(error instanceof SyntaxError)return '助手返回的文章数据不是完整 JSON，未生成 HTML 文件。';
-        if(['not_found','route_disconnected','no_room_recipient'].includes(error.message))return '群聊授权或线路已变化，未能投递 HTML 文件。';
+        if(['not_found','route_disconnected','no_room_recipient'].includes(error.message))return personal ? '个人线路已变化，未能投递 HTML 文件。' : '群聊授权或线路已变化，未能投递 HTML 文件。';
         if(['EACCES','EPERM','ENOSPC','invalid_output'].includes(error.code??error.message))return '本机无法保存或校验 HTML 文件，未发送。';
         return '未能确认 HTML 文件入队结果，请先核对投递记录。';
       }
@@ -153,19 +154,19 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
   };
   try { folder(target.workspace,key,!resumeOnly); } catch { return {reply:()=> '本轮文件目录不可用，未发送附件。'}; }
   return {
-    instruction:'用户要求生成公开文件。仅可用宿主文档工具在当前项目的 outputs/wxbr-'+key+
+    instruction:personal ? '用户要求生成个人文件。请在当前项目 outputs/wxbr-'+key+'/ 下创建本轮要交付的文件。支持 PDF、DOCX、XLSX、PPTX、CSV、MD、TXT，单个不超过 16 MiB。生成成功后单独一行写 WXBR_FILE:文件名（含扩展名，不含目录）。微信桥会向当前个人微信发送附件。' : '用户要求生成公开文件。仅可用宿主文档工具在当前项目的 outputs/wxbr-'+key+
       '/ 目录创建本轮公开文件。只支持 PDF、DOCX、XLSX、PPTX、CSV、MD、TXT，单个不超过 16 MiB。生成成功后单独一行写 WXBR_FILE:文件名（含扩展名，不含目录）。微信桥负责发送，禁止读取其他目录或调用微信。未生成时说明原因。',
     finish(answer) {
       const file=String(answer??'').match(declaration)?.[1].trim();
       if (!file || !permitted(file) || (type && suffix(file)!==type))
-        return '未收到本轮可发送的文件，群里没有收到附件。请确认当前模型具备文档生成工具。';
+        return personal ? '未收到本轮有效文件，未发送附件。' : '未收到本轮可发送的文件，群里没有收到附件。请确认当前模型具备文档生成工具。';
       try {
         const data=snapshot(target.workspace,{key,name:file});
         send(file,data);
         const ref={key,name:file,digest:hash(data)};
         for(const ext of [suffix(file),'latest'])store.put(scope,'public_file',index+':'+ext,ref);
         return result(file);
-      } catch { return '文件校验或投递失败，请检查本轮文件、16 MiB 大小限制和群聊授权。'; }
+      } catch { return personal ? '文件校验或投递失败，请检查文件格式、16 MiB 限制和个人线路。' : '文件校验或投递失败，请检查本轮文件、16 MiB 大小限制和群聊授权。'; }
     }
   };
 }

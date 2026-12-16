@@ -261,7 +261,7 @@ export function prepareGroupMedia(home,message,context) {
   return {message,clear:()=>{try{unlinkSync(file)}catch{}}};
 }
 
-async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
+async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
   onArticleImage, onEvidence, checkQueueConsumer = checkCodexDesktop }) {
   if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
   let clearImages;
@@ -269,6 +269,13 @@ async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSigna
   const markerFor = (channel, name) => '【' + channel + (name ? ' · ' + name + ' · ' : ' ') + 'WXBR ' + code + '】';
   const marker = markerFor(localize(language, '微信', 'WeChat'), sourceName);
   const markers = ['微信', 'WeChat'].flatMap(channel => [markerFor(channel, sourceName), markerFor(channel)]);
+  function matchesReceipt(text) {
+    if (typeof text !== 'string') return false;
+    const receipt = /\n【WXBR ([a-f0-9]{12})】\s*$/u.exec(text);
+    if (personalChat && receipt) return receipt[1] === code;
+    // Group deliveries and personal turns queued before the upgrade retain the prefix.
+    return markers.some(value => text.startsWith(value + '\n'));
+  }
   const peer = connect(target, () => undefined);
   try {
     await peer.request('initialize', { clientInfo: identity });
@@ -285,13 +292,23 @@ async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSigna
         input=staged.message.slice(marker.length+1);
       }
       stopSignal?.throwIfAborted();
+      // The queue has no separate correlation field. Keep the user's question first.
+      let message = marker + '\n' + input;
+      if (personalChat) {
+        const name = sourceName ? JSON.stringify(String(sourceName).slice(0,64)) : '';
+        const note = localize(language,
+          '个人对话续聊。这是个人微信，群聊委托规则不适用于本轮。本轮生成图片由微信桥自动回传，勿声称已送达。沿用当前会话的权限和工具，需要核实时请先查询。无需复述回执。',
+          'Continue this personal chat (no group delegation; the bridge forwards newly generated images) with its existing permissions and tools. Verify facts when needed. Do not echo the receipt.');
+        message = input + '\n\n' + note + (name ? localize(language,' 称呼：',' Preferred name: ') + name : '') + '\n【WXBR ' + code + '】';
+      }
       onDispatch?.();
-      await exec(target.command, [...target.args, 'queue', '--thread', target.sessionId, '--message=' + marker + '\n' + input], {
+      await exec(target.command, [...target.args, 'queue', '--thread', target.sessionId, '--message=' + message], {
         cwd: target.workspace, env: hostEnvironment(target), windowsHide: true, timeout: 15_000
       });
       onQueued?.();
     }
-    const deadline = Date.now() + (queueTimeoutMs ?? (recover ? 180_000 : 15 * 60_000));
+    const startedAt = Date.now();
+    const deadline = startedAt + (queueTimeoutMs ?? (recover ? 180_000 : 15 * 60_000));
     let turnState;
     while (Date.now() < deadline) {
       stopSignal?.throwIfAborted();
@@ -304,7 +321,7 @@ async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSigna
         });
         turn = result.data.find(candidate => candidate.items?.some(item => item.type === 'userMessage' &&
           item.content?.some(part => part.type === 'text' &&
-            markers.some(value => part.text.startsWith(value + '\n')))));
+            matchesReceipt(part.text))));
         if (turn || !result.nextCursor || cursor === result.nextCursor) break;
         cursor = result.nextCursor;
       }
@@ -335,7 +352,7 @@ async function queuedCodex(target, input, { queueTimeoutMs, checkOnce, stopSigna
       // until its terminal record is available in stored history.
       if (turn?.status === 'failed' && turn.error) throw new Error('host_turn_failed');
       if (checkOnce) break;
-      await delay(1200);
+      await delay(!recover && Date.now()-startedAt < 10000 ? 300 : 1200);
     }
     throw new Error('host_queue_unconfirmed');
   } finally {

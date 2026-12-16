@@ -8,7 +8,7 @@
 2. Check the welcome message in WeChat. Reply “Call me Alex” to set a name that can appear in incoming desktop messages. You can use the same phrase to change it.
 3. Send a message in the WeChat chat to continue the linked desktop conversation. Send `/sessions` to list targets, then reply `I choose 2` to select the second. You can also send `/switch chat name` at any time.
 
-To set your own display name for the bot, edit its remark name in WeChat’s chat settings. When a desktop chat is busy, the bridge sends a queue notice and returns the reply to the originating WeChat conversation. Each paired account has separate inbound events and deliveries.
+To set your own display name for the bot, edit its remark name in WeChat’s chat settings. The bridge sends the answer as soon as it is ready. Ordinary chats get at most one progress notice, only after ten seconds. First-contact greetings and name prompts are separate. Each paired account has separate inbound events and deliveries.
 
 Replies show the chat that handled the message. A reply from an earlier turn keeps its original chat name even after you switch targets. You can use the title displayed in Codex when registering a chat.
 
@@ -112,7 +112,9 @@ Use /group history for the latest answered group question and /group history 2 f
 
 ### Check assistant capabilities
 
-Send /capabilities in a group. Only the requester receives the group roster, queue registration, last recorded host and model, observed tools and delivery history. A document excerpt supplied to a turn does not prove comprehension. Past activity does not guarantee current availability. Unlisted capabilities are unverified.
+Send `/capabilities` on a personal or group route to see the feature menu. No prior usage is required. Only the requester receives the menu.
+
+Send `/capabilities details` for examples and attachment formats. Search, image analysis, image generation and document processing depend on the model and host tools. Online reading requires a working workspace relay.
 
 ### Generate and resend group files
 
