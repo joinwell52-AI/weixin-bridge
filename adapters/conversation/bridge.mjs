@@ -358,13 +358,13 @@ export function createConversationBridge({ store, channel, ask, account, convers
           mediaReceipts.push({id:receipt.delivery_id,state:receipt.state});
         };
         const question=item.text??'';
-        const file=personal && !/不要附件|不要文件|只要文字|仅回答|只要源码|不要生成|不要发|不用发|no attachment/iu.test(question) &&
-          /生成|制作|做一|做个|写一篇|写成|导出|转成|打包|整理成|发给|发到|重发|再发|补发|给我一|create|generate|export|send|make/iu.test(question) &&
+        const autoReturn=personal && !/不要附件|不要文件|只要文字|只要文本|仅回答|只要源码|只输出源码|只发源码|不要生成|不要发|别发|不用发|无需发送|no attachment|text only|source code only|do not send|don't send/iu.test(question);
+        const file=autoReturn &&
           roomFileRequest({event:{event_id:id,content:{text:question}},target,targetKey:target.sessionId,
             name:'personal',personal:'private-'+scope,store,send:enqueue,resumeOnly:recover});
-        const prompt=file?.instruction ? input+'\n\n'+file.instruction.replaceAll('本群','本个人线路') : input;
-        const output = file?.reply ? file.reply() : await ask(target, prompt, { eventId: id, recover, onQueued, onTurnState,
-          ...(personal && {onEvidence:onPersonalEvidence,onGeneratedImage:data=>enqueue('generated'+imageSuffix(data),data,'image'),
+        const output = file?.reply ? file.reply() : await ask(target, input, { eventId: id, recover, onQueued, onTurnState,
+          ...(personal && {onEvidence:onPersonalEvidence,deliveryHint:file?.instruction}),
+          ...(autoReturn && {onGeneratedImage:data=>enqueue('generated'+imageSuffix(data),data,'image'),
             onArticleImage:file?.onArticleImage}),
           personalChat: true, sourceName: item.preferredName, hostReceipt: item.hostReceipt, onModel, language });
         if (model !== undefined) put('target_model', targetKey(target), confirmedConversationModel(model) ?? null);

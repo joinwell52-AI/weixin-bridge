@@ -1404,11 +1404,15 @@ test('desktop Queue resumes the registered personal cursor without replay and st
     titleReader:t=>desktopTitleReader(t,directory),
     resolveTarget: async id => { assert.equal(id, target.sessionId); return target; },
     ask: async (to, text, options) => {
-      if(text.startsWith('生成 HTML')) return JSON.stringify({title:'读物',summary:'摘要',sections:[{heading:'标题',text:'内容'}]});
+      if(text.startsWith('生成 HTML')) {
+        assert.equal(text,'生成 HTML');
+        assert.doesNotMatch(options.deliveryHint,/只返回|JSON|群聊|禁止/u);
+        return '# 读物\n\n## 标题\n\n内容';
+      }
       if(text.startsWith('生成 TXT')){
-        const folder=text.match(/outputs\/wxbr-[a-f0-9]{64}/u)[0];
+        const folder=options.deliveryHint.match(/outputs\/wxbr-[a-f0-9]{64}/u)[0];
         await writeFile(join(directory,folder,'demo.txt'),'hello');
-        return 'WXBR_FILE:demo.txt';
+        return '文档已经整理好了。';
       }
       seen.push([to.sessionId, text]);
       options.onEvidence({model:'private-model',drawing:true,search:true});

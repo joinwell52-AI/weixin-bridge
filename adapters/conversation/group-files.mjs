@@ -1,6 +1,6 @@
 import { article, verifiedArticle } from './offline-article.mjs';
 import { createHash } from 'node:crypto';
-import { writeFileSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
+import { readdirSync, writeFileSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
 import { extname, join, relative } from 'node:path';
 import { mediaLimit, imageSuffix, validFileName } from '../../core/media.mjs';
 
@@ -26,8 +26,9 @@ function folder(workspace, key, create) {
   return dir;
 }
 
-function snapshot(workspace,{key,name,digest}) {
-  if (!permitted(name)) throw Error('invalid_output');
+function snapshot(workspace,{key,name,digest},personal=false) {
+  const picture=personal && validFileName(name) && /[.](?:png|jpe?g|gif|webp)$/iu.test(name);
+  if (!picture && !permitted(name)) throw Error('invalid_output');
   const dir=folder(workspace,key,false), path=join(dir,name), before=lstatSync(path);
   if (!before.isFile() || before.nlink!==1 || relative(dir,realpathSync(path))!==name) throw Error('invalid_output');
   const fd=openSync(path,'r');
@@ -43,7 +44,12 @@ function snapshot(workspace,{key,name,digest}) {
     }
     if (fstatSync(fd).mtimeMs!==stat.mtimeMs || (digest && hash(data)!==digest)) throw Error('changed_output');
     const ext=suffix(name);
-    if (ext==='html' ? !verifiedArticle(data) : ext==='pdf' ? !data.subarray(0,5).equals(Buffer.from('%PDF-')) :
+    if (picture) {
+      if(imageSuffix(data) !== '.'+(ext==='jpeg'?'jpg':ext)) throw Error('invalid_image');
+      return data;
+    }
+    // Only the verified WXBR template can also receive an online preview.
+    if (ext==='html' ? !(personal ? /^\s*<(?:!doctype html|html\b)/iu.test(new TextDecoder('utf-8',{fatal:true}).decode(data)) : verifiedArticle(data)) : ext==='pdf' ? !data.subarray(0,5).equals(Buffer.from('%PDF-')) :
         officeParts[ext] ? data.readUInt32LE(0)!==0x04034b50 || !data.includes(officeParts[ext]) ||
           !data.includes('[Content_Types].xml') || data.includes('vbaProject.bin') :
         data.includes(0) || !new TextDecoder('utf-8',{fatal:true}).decode(data).trim()) throw Error('invalid_output');
@@ -75,16 +81,16 @@ function resolveIllustrations(doc,assets,question) {
 export function roomFileRequest({event,target,targetKey,name,store,send,resumeOnly,personal=false,assets=new Map()}) {
   if (!send || target?.kind!=='codex-queue' || !target.workspace) return;
   const question=(event.content?.text??'').replace(/@[\p{L}\p{N}_-]+/gu,'').trim();
-  if (!question || /不要发|别发|不用发|不要生成|无需发送|do not send|don't send/iu.test(question)) return;
-  const type=formats.get(question.match(/html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|csv|txt|\bmd\b/iu)?.[0].toLowerCase()) ?? (personal && /图文文章|在线文章|图文报告|在线阅读|生成.{0,12}文章|写一篇.{0,80}文章/u.test(question) ? 'html' : undefined);
+  if ((!personal && !question) || /不要发|别发|不用发|不要生成|无需发送|do not send|don't send/iu.test(question)) return;
+  const type=formats.get(question.match(/html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|csv|txt|\bmd\b/iu)?.[0].toLowerCase()) ?? (personal && /图文文章|在线文章|图文报告|在线阅读|(?:写|撰写|生成|创作|整理).{0,80}(?:文章|推文|稿件)|(?:write|draft|generate).{0,80}article/u.test(question) ? 'html' : undefined);
   if(type==='html' && /只要源码|只输出源码|不要附件|不要文件|只发源码|source code only/iu.test(question)) return;
-  if (!type && !/文件|附件|文档|表格|演示文稿|\b(?:file|document)\b/iu.test(question)) return;
+  if (!personal && !type && !/文件|附件|文档|表格|演示文稿|\b(?:file|document)\b/iu.test(question)) return;
   const scope=personal ? personal : event.room.room_id, key=hash(JSON.stringify([scope,targetKey,name,event.event_id]));
   const index=hash(JSON.stringify([scope,targetKey,name]));
   const result=label=>'《'+label+(personal?'》已加入个人微信发送队列。':'》已加入群文件发送队列。');
   function deliver(ref) {
-    const data=snapshot(target.workspace,ref);
-    send(ref.name,data);
+    const data=snapshot(target.workspace,ref,Boolean(personal));
+    send(ref.name,data,personal && /[.](?:png|jpe?g|gif|webp)$/iu.test(ref.name)?'image':'file');
     return result(ref.name);
   }
   const repeat=/^(?:请|麻烦|帮我)?(?:把|将)?(?:你做的|刚才的?|上次的?|刚做的|刚生成的|这份|那份)?(?:html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|md|csv|txt|文件|附件|文档|表格)(?:再|重新)?发(?:送)?(?:给大家|到群里?|给群里|一下|一次|出来)?(?:看看|一遍)?[。！？?!]?$/iu.test(question.replace(/\s/g,'')) ||
@@ -97,7 +103,8 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
       try { return deliver(ref); } catch { return '原文件已变更、不可用或授权失效，未重新发送。'; }
     }};
   }
-  if (!(personal && /生成|制作|转成|导出|写一篇|打包|给我一/u.test(question)) && !/生成|制作|写一篇|做成|打包|整理为|转成|做[一份个成]|帮我做|做个|导出|输出|整理成|写成|发给|发到|给我|提供|create|generate|export|make|send|write/iu.test(question)) return;
+  if (!personal && !/生成|制作|写一篇|做成|打包|整理为|转成|做[一份个成]|帮我做|做个|导出|输出|整理成|写成|发给|发到|给我|提供|create|generate|export|make|send|write/iu.test(question)) return;
+  if (personal) return personalOutputs({target,key,index,scope,store,send,question,type,resumeOnly});
   const descriptions=[];
   if(type==='html' && !assets.size && /图文|题图|封面|配图|插图|illustrat|cover/iu.test(question)){
     const previous=store.get(scope,'public_file',index+':html');
@@ -154,7 +161,7 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
   };
   try { folder(target.workspace,key,!resumeOnly); } catch { return {reply:()=> '本轮文件目录不可用，未发送附件。'}; }
   return {
-    instruction:personal ? '用户要求生成个人文件。请在当前项目 outputs/wxbr-'+key+'/ 下创建本轮要交付的文件。支持 PDF、DOCX、XLSX、PPTX、CSV、MD、TXT，单个不超过 16 MiB。生成成功后单独一行写 WXBR_FILE:文件名（含扩展名，不含目录）。微信桥会向当前个人微信发送附件。' : '用户要求生成公开文件。仅可用宿主文档工具在当前项目的 outputs/wxbr-'+key+
+    instruction:'用户要求生成公开文件。仅可用宿主文档工具在当前项目的 outputs/wxbr-'+key+
       '/ 目录创建本轮公开文件。只支持 PDF、DOCX、XLSX、PPTX、CSV、MD、TXT，单个不超过 16 MiB。生成成功后单独一行写 WXBR_FILE:文件名（含扩展名，不含目录）。微信桥负责发送，禁止读取其他目录或调用微信。未生成时说明原因。',
     finish(answer) {
       const file=String(answer??'').match(declaration)?.[1].trim();
@@ -167,6 +174,111 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
         for(const ext of [suffix(file),'latest'])store.put(scope,'public_file',index+':'+ext,ref);
         return result(file);
       } catch { return personal ? '文件校验或投递失败，请检查文件格式、16 MiB 限制和个人线路。' : '文件校验或投递失败，请检查本轮文件、16 MiB 大小限制和群聊授权。'; }
+    }
+  };
+}
+
+// Personal answers stay readable in the desktop thread. Render a second copy for
+// WeChat only after the host has finished, never from a path in a chat message.
+function personalArticle(text) {
+  const lines=text.trim().split(/\r?\n/u);
+  const title=lines[0].replace(/^#\s+/u,'').replaceAll('**','').trim();
+  const titled=title && title.length<=180 && lines.length>1 && (/^#\s/u.test(lines[0]) || !lines[1].trim());
+  if (titled) lines.shift();
+  let heading='正文',part=[];
+  const sections=[];
+  function flush() {
+    let body=part.join('\n').trim();
+    while(body.length) {
+      const cut=body.length>10000 ? 9999 : body.length;
+      sections.push({heading,text:body.slice(0,cut)});
+      body=body.slice(cut).trim();
+    }
+    part=[];
+  }
+  for(const line of lines) {
+    const match=line.match(/^#{1,6}\s+(.{1,160})$/u);
+    if(match){flush();heading=match[1];}
+    else part.push(line);
+  }
+  flush();
+  return {title:titled?title:'个人文章',sections};
+}
+
+function personalOutputs({target,key,index,scope,store,send,question,type,resumeOnly}) {
+  const workspace=target.workspace, assets=new Map(), sent=new Set();
+  const wantsArticle=(type==='html' || !type && /公众号|推文|长文|文章|图文|article/iu.test(question)) &&
+    /写|撰写|创作|生成|制作|整理|导出|做成|转成|create|generate|write|draft/iu.test(question);
+  // Ordinary chats do not create empty directories.
+  if (!resumeOnly && type && /生成|制作|导出|创建|打包|写一篇|create|generate|export/iu.test(question)) {
+    try { folder(workspace,key,true); } catch { /* The normal answer still works. */ }
+  }
+  function deliver(name,bytes,kind='file') {
+    const digest=hash(bytes);
+    if(sent.has(digest))return;
+    send(name,bytes,kind);
+    sent.add(digest);
+    const ref={key,name,digest};
+    for(const ext of [suffix(name),'latest'])store.put(scope,'public_file',index+':'+ext,ref);
+  }
+  const failed=[];
+  return {
+    instruction:'若产生应交付的文件，请将成品放在项目 outputs/wxbr-'+key+'/ 下，微信桥自动回传。回复格式遵循用户要求。'+
+      (wantsArticle?'文章可直接用正常正文和标题，微信桥会另行排版。':''),
+    onArticleImage(data) {
+      if(sent.has(hash(data)))return;
+      try {
+        send('generated'+imageSuffix(data),data,'image');
+        sent.add(hash(data));
+      } catch {failed.push('图片');}
+      if(assets.size<3 && imageSuffix(data)!=='.gif')assets.set('new'+(assets.size+1),data);
+    },
+    finish(output) {
+      let answer=String(output??'').trim();
+      // Finish legacy turns queued before the upgrade without requesting JSON again.
+      let doc;
+      if(wantsArticle && /^(?:\{|~~~json|\x60{3}json)/iu.test(answer)){
+        try {
+          const parsed=JSON.parse(answer.replace(/^(?:~~~|\x60{3})json\s*|\s*(?:~~~|\x60{3})$/giu,''));
+          if(typeof parsed?.title==='string' && Array.isArray(parsed.sections) && parsed.sections.every(s=>typeof s?.text==='string')){
+            doc=parsed;
+            answer=[doc.title,doc.summary,...doc.sections.flatMap(s=>[s.heading,s.text])].filter(Boolean).join('\n\n');
+          }
+        }catch{}
+      }
+      const declared=answer.match(declaration)?.[1]?.trim();
+      if(declared)answer=answer.replace(declaration,'').trim();
+      let names=[],hasHtml=false,markdown;
+      try { names=readdirSync(folder(workspace,key,false)).sort(); }
+      catch(e){if(e.code!=='ENOENT')failed.push('文件目录');}
+      if(declared && !names.includes(declared))failed.push('指定文件');
+      for(const name of names) {
+        const image=/[.](?:png|jpe?g|gif|webp)$/iu.test(name);
+        if(!image && !permitted(name))continue;
+        try {
+          const bytes=snapshot(workspace,{key,name},true);
+          deliver(name,bytes,image?'image':'file');
+          if(suffix(name)==='html')hasHtml=true;
+          if(suffix(name)==='md')markdown??=bytes.toString();
+        }catch{failed.push(name);}
+      }
+      const longArticle=answer.length>500 && /^# .+/u.test(answer) && /^## .+/mu.test(answer);
+      if((wantsArticle || longArticle) && !hasHtml && (doc || markdown || answer.length>=60 || /^#\s/u.test(answer)) && !/^(?:抱歉|很抱歉|请提供|请问|我无法|无法生成|I can’t|I cannot)/iu.test(answer)) {
+        try {
+          doc??=personalArticle(markdown||answer);
+          resolveIllustrations(doc,assets,'');
+          const data=article(doc);
+          const base=Array.from(doc.title.replace(/[^\p{L}\p{N}_-]+/gu,' ').trim()).slice(0,54).join('');
+          const name=base && permitted(base+'.html')?base+'.html':'个人文章.html';
+          const path=join(folder(workspace,key,true),name);
+          writeFileSync(path,data,{flag:'wx',mode:0o600});
+          deliver(name,data);
+          hasHtml=true;
+        }catch{failed.push('文章');}
+      }
+      const note=failed.length?'未能回传：'+failed.join('、').slice(0,180)+'。':sent.size && !answer?'已加入个人微信发送队列。':'';
+      if(hasHtml && answer.length>3500)answer=answer.slice(0,300)+'…\n完整内容见 HTML 附件。';
+      return [answer,note].filter(Boolean).join('\n\n');
     }
   };
 }

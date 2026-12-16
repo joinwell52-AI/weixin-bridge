@@ -262,7 +262,7 @@ export function prepareGroupMedia(home,message,context) {
 }
 
 async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
-  onArticleImage, onEvidence, checkQueueConsumer = checkCodexDesktop }) {
+  onArticleImage, deliveryHint, onEvidence, checkQueueConsumer = checkCodexDesktop }) {
   if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
   let clearImages;
   const code = createHash('sha256').update(eventId).digest('hex').slice(0, 12);
@@ -297,9 +297,9 @@ async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs
       if (personalChat) {
         const name = sourceName ? JSON.stringify(String(sourceName).slice(0,64)) : '';
         const note = localize(language,
-          '个人对话续聊。这是个人微信，群聊委托规则不适用于本轮。本轮生成图片由微信桥自动回传，勿声称已送达。沿用当前会话的权限和工具，需要核实时请先查询。无需复述回执。',
-          'Continue this personal chat (no group delegation; the bridge forwards newly generated images) with its existing permissions and tools. Verify facts when needed. Do not echo the receipt.');
-        message = input + '\n\n' + note + (name ? localize(language,' 称呼：',' Preferred name: ') + name : '') + '\n【WXBR ' + code + '】';
+          '个人对话续聊。这是个人微信，群聊委托规则不适用于本轮。按电脑端正常作答，微信桥负责回传，勿声称已送达。沿用当前会话的权限和工具，需要核实时请先查询。无需复述回执。',
+          'Continue this personal chat (no group delegation; the bridge handles delivery) with its existing permissions and tools. Verify facts when needed. Do not echo the receipt.');
+        message = input + '\n\n' + note + (deliveryHint ? ' '+deliveryHint : '') + (name ? localize(language,' 称呼：',' Preferred name: ') + name : '') + '\n【WXBR ' + code + '】';
       }
       onDispatch?.();
       await exec(target.command, [...target.args, 'queue', '--thread', target.sessionId, '--message=' + message], {

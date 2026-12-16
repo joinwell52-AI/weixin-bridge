@@ -87,3 +87,40 @@ test('personal files use only the matching conversation and source, never a grou
   assert.equal(sent.length,8);
   assert.ok(request('生成一篇文章').onArticleImage);
 });
+
+test('个人线路原文写作、自动排版、批量附件与失败隔离',t=>{
+  const workspace=mkdtempSync(join(tmpdir(),'wxbr-private-')),store=openStore(':memory:');
+  t.after(()=>{store.close();rmSync(workspace,{recursive:true,force:true});});
+  const sent=[];
+  const request=(text,event_id)=>roomFileRequest({
+    event:{event_id,content:{text}},target:{kind:'codex-queue',workspace},
+    personal:'private-owner',targetKey:'desktop',name:'personal',store,send:(name,data,type)=>sent.push({name,data,type})
+  });
+  const action=request('要给微信桥写一篇文章。直接在微信里拥有你的ai；还能群聊！共享ai订阅，等等优势！还有团队工作！','one');
+  assert.doesNotMatch(action.instruction,/JSON|禁止|群聊|WXBR_FILE/u);
+  const answer='# 微信桥来了\n\n## 团队工作\n\n在微信里继续电脑上的对话。';
+  const png=Buffer.from('89504e470d0a1a0a','hex');
+  action.onArticleImage(png);
+  action.onArticleImage(png);
+  assert.ok(action.finish(answer).startsWith(answer));
+  assert.deepEqual(sent.map(f=>f.type),['image','file']);
+  assert.match(sent[1].data.toString(),/<h1>微信桥来了<\/h1>/u);
+  assert.match(sent[1].data.toString(),/data:image\/png;base64/u);
+  const ordinary=request('平时怎么使用微信桥？','two');
+  assert.equal(ordinary.finish('普通回答'),'普通回答');
+  assert.equal(sent.length,2);
+  const docs=request('生成 PDF 和表格','three');
+  const dir=join(workspace,docs.instruction.match(/outputs\/wxbr-[a-f0-9]{64}/u)[0]);
+  writeFileSync(join(dir,'report.pdf'),'%PDF-1.7');
+  writeFileSync(join(dir,'table.csv'),'name,quantity');
+  writeFileSync(join(dir,'broken.xlsx'),'bad');
+  const secret=join(workspace,'old.md');
+  writeFileSync(secret,'unrelated');
+  linkSync(secret,join(dir,'alias.md'));
+  const reply=docs.finish('已整理好两份文件。');
+  assert.ok(reply.startsWith('已整理好两份文件。'));
+  assert.match(reply,/未能回传/u);
+  assert.deepEqual(sent.slice(2).map(f=>f.name),['report.pdf','table.csv']);
+  assert.equal(request('普通问题','four').finish('参考 [old.md]('+secret+')').includes('参考'),true);
+  assert.equal(sent.length,4);
+});
