@@ -323,7 +323,7 @@ async function main() {
     const revision = epoch && join(base, epoch);
     return new FileStorage(revision && existsSync(join(revision, 'credentials.json')) ? revision : base);
   };
-  let channel, server, qrPage, stopWatchingOrigins;
+  let updates, channel, server, qrPage, stopWatchingOrigins;
   const shutdown = new AbortController();
   const runningAccounts = new Set();
   const jobs = [];
@@ -364,7 +364,13 @@ async function main() {
     try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new RequestError('data_directory_in_use'); }
     const workspace = setup && configuration.autoWorkspace ? await import('./default-workspace.mjs') : undefined;
     const workspaceEnabled = workspace?.defaultWorkspaceEnabled(process.env.WX_MCP_CONFIG) ?? false;
-    channel = openChannel(join(directory, 'channel.sqlite'), { currentChat: setup && !adapter, workspaceEnabled, language });
+    if (desktopPairing && !adapter) {
+      const { updater } = await import('./auto-update.mjs');
+      updates = updater(directory,id,shutdown.signal,()=>shutdown.abort(), () =>
+        channel?.invoke(configuration.grants.get('local'),'weixin_channel_status',{}).accounts
+          .some(a=>a.account_id===id && a.state==='online'));
+    }
+    channel = openChannel(join(directory, 'channel.sqlite'), { updates, currentChat: setup && !adapter, workspaceEnabled, language });
     if (mode === 'revoke') {
       const credentials = storage(id);
       channel.revoke(id);
@@ -533,6 +539,7 @@ async function main() {
     if (server?.listening) await new Promise(done => server.close(done));
     channel?.close();
     lock.close();
+    updates?.restart();
   }
 }
 main().catch(error => {

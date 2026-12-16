@@ -1,3 +1,5 @@
+import bridgePackage from '../package.json' with {type:'json'};
+
 import { roomArticles } from './room-articles.mjs';
 import { capabilityReport, personalCapabilityReport } from './group-capabilities.mjs';
 import { collaborationPlan, groupBudget, quotaLimit, progressText } from './group-policy.mjs';
@@ -27,7 +29,7 @@ const contextualWelcomeRequest = 'welcome-on-first-message';
 const publicDelivery = ({ delivery_id, account_id, conversation_id, request_id, state, reconciliation }) =>
   ({ delivery_id, account_id, conversation_id, request_id, state, ...(reconciliation && { reconciliation }) });
 
-export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = false,
+export function openChannel(file, { updates, fetchAttachment = fetchMedia, currentChat = false,
   packetLimit = quotaLimit(), workspaceEnabled = false, language = defaultLanguage, routeGraceMs = 90_000 } = {}) {
   const db = new DatabaseSync(file);
   // Host registration and mobile commands write the same WAL as the iLink poller.
@@ -771,6 +773,12 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
     let answer;
     const name = preferredName(row.epoch);
     switch (command) {
+      case 'bridge_version':
+      case 'bridge_update': {
+        answer = t('本机微信桥','Weixin Bridge')+' v'+bridgePackage.version+'\n'+
+          (updates?.status(command==='bridge_update',t) ?? t('请在电脑端管理更新。','Manage updates on the computer.'));
+        break;
+      }
       case 'room_history': {
         const focus=get('SELECT route_key FROM active_windows WHERE epoch=?',row.epoch);
         const group=focus && roomByRouteKey(focus.route_key);
@@ -1177,6 +1185,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '「我的文件」打开个人文件夹',
           '「成员」查看成员，群内还可看 AI',
           '「AI能力」查看当前线路功能',
+          '「微信桥版本」「更新微信桥」',
           '「叫我小林」设置称呼',
           '',
           '【切换线路】',
@@ -1209,6 +1218,7 @@ export function openChannel(file, { fetchAttachment = fetchMedia, currentChat = 
           '/files · Personal folder',
           '/members · Accounts or group members',
           '/capabilities · Current route features',
+          '/bridge version · /bridge update',
           'Call me Alex · Set your name',
           '',
           'Switch routes',

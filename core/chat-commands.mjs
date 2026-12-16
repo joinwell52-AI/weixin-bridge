@@ -115,6 +115,8 @@ export function chatCommand(text) {
   if (workbenchCommand.test(text)) return 'workbench';
   if (myFilesCommand.test(text)) return 'files';
   if (welcomeCommand.test(text)) return 'welcome';
+  if (/^(?:微信桥版本|\/bridge version)[？?。！.!]?$/iu.test(text)) return 'bridge_version';
+  if (/^(?:更新微信桥|升级微信桥|\/bridge update)[。！!]?$/iu.test(text)) return 'bridge_update';
   if (helpCommand.test(text)) return 'help';
   if (/^(?:补看|补看群消息|\/group missed)$/iu.test(text)) return 'room_missed';
   if (/^(?:群聊记录|群聊问答|\/group history)(?:\s+[1-9]\d{0,3}){0,2}$/iu.test(text)) return 'room_history';
