@@ -47,7 +47,7 @@
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
-**[微信桥值得用吗？](https://joinwell52-ai.github.io/weixin-bridge/)**
+<h1 align="center"><a href="https://joinwell52-ai.github.io/weixin-bridge/">微信桥值得用吗？</a></h1>
 
 ## 群聊 HTML 文章 · 在线阅读与离线保存
 
