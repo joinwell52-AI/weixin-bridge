@@ -130,7 +130,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
       let bridge;
       try {
         bridge = createConversationBridge({ store, channel: invoke, ask, account, conversation, language,
-          onPersonalEvidence:observePersonal(db,row,resolved,active),
+          routeActive:active,onPersonalEvidence:observePersonal(db,row,resolved,active),
           sendGenerated:(args,data)=>{
             if (!active()) throw Error('route_disconnected');
             return channel.invoke(grant,'weixin_send_message',args,{session:key,data});

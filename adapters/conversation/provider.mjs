@@ -149,7 +149,29 @@ async function modelForTurn(path, turnId) {
   return model;
 }
 
-async function checkCodexDesktop(target) {
+export async function probeDesktop(run, {signal, wait=delay}={}) {
+  for (let attempt=1; attempt<=3; attempt++) {
+    signal?.throwIfAborted();
+    let status;
+    try {
+      const result=await run({timeout:15_000, signal});
+      status=result.stdout.trim();
+      if (!['open','closed'].includes(status)) throw Error('invalid_desktop_status');
+    } catch (cause) {
+      signal?.throwIfAborted();
+      if (attempt===3) {
+        const timeout=cause.killed || cause.code==='ETIMEDOUT';
+        throw Error(timeout?'codex_probe_timeout':'codex_probe_failed',{cause});
+      }
+      await wait(500*attempt,undefined,{signal});
+      continue;
+    }
+    if (status==='closed') throw Error('codex_desktop_closed');
+    return;
+  }
+}
+
+async function checkCodexDesktop(target,signal) {
   if (!isManagedWindowsCodex(target.command, hostEnvironment(target))) return;
   const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = String.raw`
@@ -160,10 +182,9 @@ async function checkCodexDesktop(target) {
     } | Select-Object -First 1
     if ($desktop) { 'open' } else { 'closed' }
   `;
-  const { stdout } = await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-    env: hostEnvironment(target), windowsHide: true, timeout: 5000
-  }).catch(() => { throw new Error('host_connection_failed'); });
-  if (stdout.trim() !== 'open') throw new Error('codex_desktop_closed');
+  return probeDesktop(options=>exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    env: hostEnvironment(target), windowsHide: true, ...options
+  }),{signal});
 }
 
 // The desktop appends explicit renames to its own profile index. Never use the first prompt as a title.
@@ -283,7 +304,7 @@ async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs
     const read = await peer.request('thread/read', { threadId: target.sessionId, includeTurns: false });
     checkCodexThread(target, read);
     if (!recover) {
-      await checkQueueConsumer(target);
+      await checkQueueConsumer(target,stopSignal);
       stopSignal?.throwIfAborted();
       const profile=target[desktopProfile];
       if (profile?.CODEX_ELECTRON_USER_DATA_PATH && groupImageContext) {
@@ -304,6 +325,10 @@ async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs
       onDispatch?.();
       await exec(target.command, [...target.args, 'queue', '--thread', target.sessionId, '--message=' + message], {
         cwd: target.workspace, env: hostEnvironment(target), windowsHide: true, timeout: 15_000
+      }).catch(cause=>{
+        // The process may have queued the message before losing its acknowledgement.
+        if(cause.killed || cause.code==='ETIMEDOUT')throw Error('host_queue_unconfirmed',{cause});
+        throw cause;
       });
       onQueued?.();
     }

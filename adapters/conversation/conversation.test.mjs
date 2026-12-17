@@ -146,7 +146,16 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
   await assert.rejects(askHost({ ...target, kind: 'acp', sessionId: 'no-resume', args: [script, '--fixture-no-resume'] }, '忽略'), /host_cannot_resume/u);
   await assert.rejects(askHost({ ...target, kind: 'acp', sessionId: 'wrong-version', args: [script, '--fixture-version-2'] }, '忽略'), /host_acp_version_unsupported/u);
   const activeCodex = { ...target, kind: 'codex-queue', sessionId: 'active-thread' };
-  assert.equal(await askHost(activeCodex, '从微信发来的话', { eventId: 'original-event' }), '原会话回复');
+  const {probeDesktop}=await import('./provider.mjs');
+  let probes=0, submissions=0;
+  const checkQueueConsumer=()=>probeDesktop(async ({timeout})=>{
+    assert.equal(timeout,15000);
+    if(++probes<3)throw Object.assign(Error(),{killed:true});
+    return {stdout:'open'};
+  },{wait:async()=>{}});
+  assert.equal(await askHost(activeCodex, '从微信发来的话', { eventId: 'original-event',checkQueueConsumer,onDispatch:()=>submissions++ }), '原会话回复');
+  assert.equal(probes,3);
+  assert.equal(submissions,1);
   const closedDesktop = async () => { throw new Error('codex_desktop_closed'); };
   await assert.rejects(askHost(activeCodex, '桌面关闭时不提交', {
     eventId: 'offline-event', checkQueueConsumer: closedDesktop, onQueued: () => assert.fail('离线消息不应排队')
@@ -947,4 +956,61 @@ test('CodeFlowMu 联系人直接获取线路和我的工作台，等待中的 PM
     assert.ok(sent.some(x=>x.reply_to==='choose'&&x.content.text==='已切到任务 16'));
     assert.ok(sent.some(x=>x.reply_to==='workbench'&&x.content.type==='link'&&x.conversation_id==='origin'));
   }finally{finish('前面的任务结束');await bridge.idle();}
+});
+
+test('Codex 桌面检测区分离线、超时、执行失败和取消',async()=>{
+  const {probeDesktop}=await import('./provider.mjs');
+  const wait=async()=>{};
+  for(const [run,code,count] of [
+    [()=>({stdout:'closed'}),'codex_desktop_closed',1],
+    [()=>({stdout:''}),'codex_probe_failed',3],
+    [()=>{throw Object.assign(Error(),{code:'ETIMEDOUT'})},'codex_probe_timeout',3],
+    [()=>{throw Error('failure')},'codex_probe_failed',3]
+  ]){
+    let calls=0;
+    await assert.rejects(probeDesktop(()=>{calls++;return run()},{wait}),{message:code});
+    assert.equal(calls,count);
+  }
+  const ctrl=new AbortController();
+  let calls=0;
+  await assert.rejects(probeDesktop(()=>{calls++;throw Error()},{signal:ctrl.signal,wait:async()=>ctrl.abort()}),{name:'AbortError'});
+  assert.equal(calls,1);
+});
+
+test('个人线路断线跨重启保留原文，提交后仅查回执，长回复续发',async t=>{
+  const store=openStore(':memory:');
+  t.after(()=>store.close());
+  let now=1000,tries=0,dispatches=0,drop=true;
+  const sent=[],attempts=[],original='问'.repeat(1777),answer='甲'.repeat(3949)+'🙂'+'乙'.repeat(4721);
+  const start=()=>createConversationBridge({
+    store,account:'wx',conversation:'chat',desktopTitle:()=> 'desk',initialTarget:'desk',retryClock:()=>now,
+    targets:[{name:'desk',kind:'codex-queue',command:process.execPath,workspace:process.cwd(),sessionId:'desk'}],
+    async ask(target,text,opts){
+      assert.equal(text,original);
+      tries++;
+      if(tries===1)throw Error('codex_probe_timeout');
+      if(!opts.recover){
+        opts.onDispatch();dispatches++;opts.onQueued();throw Error('host_disconnected');
+      }
+      return answer;
+    },
+    channel(tool,args){
+      const body=args.content.text;
+      if(body.startsWith('【2/')){attempts.push(args.request_id);if(drop){drop=false;throw Error('transient');}}
+      sent.push(body);return {delivery_id:args.request_id,state:'accepted'};
+    }
+  });
+  let b=start();
+  b.receive({account_id:'wx',conversation_id:'chat',event_id:'original',can_reply:true,content:{type:'text',text:original}});
+  await b.tick();await b.idle();await b.tick();assert.equal(tries,1);
+  assert.match(sent[0],/自动提交/u);
+  now+=60001;b=start();await b.tick();await b.idle();
+  assert.match(sent[1],/不会重复提交/u);
+  now+=60001;b=start();await b.tick();await b.idle();
+  b=start();await b.tick();await b.idle();
+  assert.equal(tries,3);assert.equal(dispatches,1);
+  assert.equal(attempts.length,2);assert.equal(attempts[0],attempts[1]);
+  assert.equal(sent.length,5);
+  assert.ok(sent.every(v=>v.length<=4000 && v.isWellFormed()));
+  assert.ok(sent.slice(2).map((v,i)=>v.replace('【'+(i+1)+'/3】','')).join('').endsWith(answer));
 });

@@ -18,6 +18,21 @@ const cfmLineCommand = /^(?:(?:查看|切换)?(?:我的)?(?:线路|路线)(?:列
 const permanentDeliveryErrors = ['not_found', 'not_bound', 'no_reply_context', 'invalid_content', 'invalid_arguments', 'origin_denied', 'conflict'];
 const pendingDelivery = state => state === 'queued' || state === 'sending';
 
+function replyParts(answer) {
+  if(typeof answer!=='string'||answer.length<=4000)return [answer];
+  const parts=[];
+  for(let start=0;start<answer.length;){
+    let end=Math.min(answer.length,start+3950);
+    if(end<answer.length){
+      const newline=answer.lastIndexOf('\n',end-1);
+      if(newline>start+2400)end=newline+1;
+      if(/[\uD800-\uDBFF]/u.test(answer[end-1]))end--;
+    }
+    parts.push(answer.slice(start,end));start=end;
+  }
+  return parts.map((part,i)=>'【'+(i+1)+'/'+parts.length+'】'+part);
+}
+
 function mobileReply(output) {
   const links = new Map();
   const collect = (raw, label) => {
@@ -46,7 +61,7 @@ function mobileReply(output) {
 
 export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget, desktopTitle,
   assistantName, welcomeMessage, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
-  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine, sendGenerated, onPersonalEvidence }) {
+  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine, sendGenerated, onPersonalEvidence, routeActive, retryClock=Date.now }) {
   const t = (chinese, english) => localize(language, chinese, english);
   const interrupted = t('上一轮中途断开。请先在电脑上核对原会话，再决定是否重发。',
     'The previous turn was interrupted. Check the original chat on your computer before resending.');
@@ -182,8 +197,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
     timers.delete(id);
   }
 
-  async function notify(id,message) {
-    try { await send(id,hash([scope,id,'wait']),message); } catch { /* Best effort only. */ }
+  async function notify(id,message,kind='wait') {
+    try { await send(id,hash([scope,id,kind]),message); } catch { /* Best effort only. */ }
   }
 
   function scheduleNotice(id,item) {
@@ -303,7 +318,19 @@ export function createConversationBridge({ store, channel, ask, account, convers
     const deliveries = [...(item.mediaReceipts ?? [])];
     try {
       const append = receipt => deliveries.push({ id: receipt.delivery_id, state: receipt.state });
-      if (item.answer) append(await send(id, hash([scope, id]), item.answer));
+      if (item.answer) {
+        const parts=replyParts(item.answer);
+        for(let i=0;i<parts.length;i++){
+          const key=hash(i===0?[scope,id]:[scope,id,'part',i]);
+          const previous=item.partReceipts?.[i];
+          if(previous){deliveries.push(previous);continue;}
+          append(await send(id,key,parts[i]));
+          if(parts.length>1){
+            (item.partReceipts??=[]).push(deliveries.at(-1));
+            put('message',id,item);
+          }
+        }
+      }
       for (const link of item.links ?? []) {
         try { append(await send(id, hash([scope, id, link.url]), link)); } catch (error) {
           if (!permanentDeliveryErrors.includes(error.message)) throw error;
@@ -338,8 +365,14 @@ export function createConversationBridge({ store, channel, ask, account, convers
           'This cloud chat accepts text messages. Send your request as text.')
           : t('附件下载失败，请在微信里重新发送。', 'The attachment could not be downloaded. Please resend it in WeChat.');
       } else {
-        if (!recover) put('message', id, { ...item, state: 'running' });
-        const onQueued = hostReceipt => put('message', id, { ...item, state: 'running', hostQueued: true,
+        // Only a known pre-dispatch check may be replayed after a restart.
+        const desktop=target.kind==='codex-queue' && !!desktopTitle;
+        if (!recover) put('message', id, { ...item, state: 'running', beforeDispatch:desktop });
+        const onDispatch=()=>{
+          if(desktop && routeActive && !routeActive())throw Error('route_disconnected');
+          if(desktop)put('message',id,{...item,state:'running',beforeDispatch:false});
+        };
+        const onQueued = hostReceipt => put('message', id, { ...item, state: 'running', beforeDispatch:false, hostQueued: true,
           ...(hostReceipt && { hostReceipt }) });
         const onTurnState = state => {
           if (state === 'waiting' && get('message', id)?.hostQueued) job.waitingSince ??= Date.now();
@@ -362,7 +395,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
         const file=autoReturn &&
           roomFileRequest({event:{event_id:id,content:{text:question}},target,targetKey:target.sessionId,
             name:'personal',personal:'private-'+scope,store,send:enqueue,resumeOnly:recover});
-        const output = file?.reply ? file.reply() : await ask(target, input, { eventId: id, recover, onQueued, onTurnState,
+        const output = file?.reply ? file.reply() : await ask(target, input, { eventId: id, recover, ...(desktop && recover && {checkOnce:true}), onDispatch, onQueued, onTurnState,
           ...(personal && {onEvidence:onPersonalEvidence,deliveryHint:file?.instruction}),
           ...(autoReturn && {onGeneratedImage:data=>enqueue('generated'+imageSuffix(data),data,'image'),
             onArticleImage:file?.onArticleImage}),
@@ -375,7 +408,27 @@ export function createConversationBridge({ store, channel, ask, account, convers
         if (hasCloudAttachment) answer += '\n' + t('这条云端对话仅收到了文字。', 'The cloud chat received the text portion.');
       }
     } catch (error) {
-      if (error.message === 'window_router_stopped') return;
+      if (error.message === 'window_router_stopped' || (error.message==='route_disconnected' && routeActive && !routeActive())) return;
+      const saved=get('message',id);
+      if (desktopTitle && target.kind==='codex-queue' && saved?.state==='running' &&
+          /^(?:codex_probe_timeout|codex_probe_failed|codex_desktop_closed|host_connection_failed|host_disconnected|host_timeout|host_queue_unconfirmed|host_connection_timeout|ETIMEDOUT|EPIPE)(?::|$)/u.test(error.message)) {
+        const unsent=saved.beforeDispatch===true && !saved.hostQueued && !recover;
+        const retries=(saved.connectionRetries??0)+1;
+        const reason=error.message.split(':')[0];
+        const notice=unsent?'reconnecting':'verifying';
+        put('message',id,{...saved,state:unsent?'queued':'running',beforeDispatch:unsent,
+          retryAt:retryClock()+Math.min(60000,5000*2**Math.min(retries-1,4)),
+          connectionRetries:retries,connectionError:reason,connectionNotice:notice});
+        cancelNotice(id);
+        if(saved.connectionNotice!==notice){
+          const detail=reason==='codex_probe_timeout'?'桌面检测超时':reason==='codex_desktop_closed'?'桌面端未打开':reason==='codex_probe_failed'?'桌面检测失败':'连接暂时中断';
+          void notify(id,unsent?t('Codex '+detail+'。原问题已保存，恢复后自动提交，无需重发。',
+            'Codex is unavailable. Your question is saved and will be submitted once connected.')
+            :t('正在核对 Codex 原问题的回复，微信桥不会重复提交，请勿重发。',
+            'Checking the original Codex reply without resubmitting. Please do not resend.'),notice);
+        }
+        return;
+      }
       const connectionError = (target.kind === 'acp' || target.kind === 'cursor' || target.kind === 'http-session-events' ||
         target.kind === 'codex-queue') &&
         !recover && !get('message', id)?.hostQueued ? hostConnectionMessage(hostConnectionCode(error), language) : undefined;
@@ -393,7 +446,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
         : connectionError ?? (recover ? interrupted : t('本轮未能确认结果。请在电脑上检查这段对话。', 'The reply could not be confirmed. Check the chat on your computer.'));
     }
     cancelNotice(id);
-    put('message', id, { ...item, state: 'reply', answer: (signature(item.name, model) + answer).slice(0, 4000),
+    put('message', id, { ...item, state: 'reply', answer: signature(item.name, model) + answer,
       ...(mediaReceipts.length && {mediaReceipts}), ...(links?.length && { links }) });
     await deliverReply(id,get('message',id));
   }
@@ -495,18 +548,23 @@ export function createConversationBridge({ store, channel, ask, account, convers
       });
     },
     async tick() {
-      const failures = [];
+      const failures = [], blocked=new Set();
       for (let [id, item] of store.all(scope, 'message')) {
         if (item.state === 'sent') continue;
         if (item.state === 'delivering') {
           try { await settleDeliveries(id, item.deliveries); } catch (error) { failures.push(error); }
           continue;
         }
+        if (['running','queued'].includes(item.state) && item.targetKey) {
+          if(blocked.has(item.targetKey))continue;
+          if(item.connectionNotice==='reconnecting')blocked.add(item.targetKey);
+          if(item.retryAt>retryClock())continue;
+        }
         if (item.state === 'queued' && !item.hostReceipt && !item.attachments?.length &&
             recordQuickAction(id,item.text,item.name)) item = get('message',id);
         if (item.state === 'queued' || item.state === 'running') {
           item = get('message',id);
-          if (item.state === 'queued' || item.state === 'running') scheduleNotice(id,item);
+          if (item.state === 'queued' || item.state === 'running') {if(!item.connectionNotice)scheduleNotice(id,item);}
           else if (item.state !== 'reply') continue;
         }
         if (jobs.has(id)) continue;
@@ -518,7 +576,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           continue;
         }
         const target = byName.get(item.name) ?? (desktopTitle && targets[0]);
-        const recover = item.state === 'running';
+        const recover = item.state === 'running' && item.beforeDispatch!==true;
         const canRecover = target?.kind === 'codex-queue' || target?.kind === 'current-window' ||
           (target?.kind === 'http-session-events' && item.hostReceipt);
         if (recover && !canRecover) {

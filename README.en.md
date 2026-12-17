@@ -43,7 +43,7 @@
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.2.17](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.17/weixin-bridge-mcp-0.2.17.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.17).
+- **Offline package** — [Download 0.2.18](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.18/weixin-bridge-mcp-0.2.18.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.18).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -57,7 +57,11 @@ On a Codex or CodexMM group queue route, send “@小桥 Generate an HTML articl
 - **Resend.** Send “@小桥 Resend the HTML” to request the last HTML article this assistant shared in this group. Private files stay private.
 - **Preview on mobile.** My Files supports HTML previews up to 16 MiB. Ordinary pages display without scripts or external resources. Only verified bridge articles can run the built-in calculator. After downloading an original file, open it only if you trust its source.
 
-### Weixin Bridge 0.2.17
+### Weixin Bridge 0.2.18
+
+- **Connection recovery** Personal desktop queues for Codex and CodexMM retain the original question on transient connection failures before submission. Once the route reconnects, the bridge submits it. If submission already started, the bridge checks the original turn without resubmitting.
+- **Desktop checks** Separate messages identify a closed desktop, a timeout or a failed check. Each process check allows 15 seconds with up to two retries for transient failures. This timeout applies only to connection checks.
+- **Long replies** Personal text replies over 4,000 UTF-16 code units are split into numbered parts, preferably at line breaks. Receipts let the bridge resume an interrupted enqueue. Platform acceptance does not confirm delivery to the phone.
 
 - **Relay settings** Ask your desktop assistant to open Weixin Bridge settings. View the active address, test connectivity and switch between free and self-hosted relays in a local browser. No desktop shortcut is required.
 - **Activation** The workspace switches after existing shares expire and queues are idle. Pairings and chat routes stay in place.
@@ -165,7 +169,7 @@ The `weixin-bridge-service setup` command also creates a default local profile, 
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.17), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.18), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -173,7 +177,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.17'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.18'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

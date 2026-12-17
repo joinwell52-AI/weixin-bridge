@@ -10,6 +10,8 @@ export function failureText(err,stage) {
   if (stage==='started') return /timeout|unconfirmed/.test(code)?'模型处理超时':'处理已开始，读取结果失败';
   if (stage==='queued'||stage==='waiting') return '已提交给桌面会话，但未能取回答案，请在电脑端查看原对话';
   if (stage==='dispatch') return '入队结果未确认，未重复提交';
+  if (code==='codex_probe_timeout') return 'Codex 桌面检测超时，未提交';
+  if (code==='codex_probe_failed') return 'Codex 桌面检测失败，未提交';
   if (/host_connection_failed|host_disconnected|host_timeout/.test(code)) return '连接宿主失败';
   return '未能确认会话或入队';
 }
