@@ -47,6 +47,8 @@
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
+**[微信桥值得用吗？](https://joinwell52-ai.github.io/weixin-bridge/)**
+
 ## 群聊 HTML 文章 · 在线阅读与离线保存
 
 开启默认工作台后，微信桥为每位群成员分别发送 HTML 附件和 HTTPS 在线阅读链接。手机点链接查看图文、图表和试算器，电脑可保存附件离线打开。链接默认有效 1 小时，沿用 `formLinkTtlSeconds`。拿到链接的人可以阅读，请勿转发。免费转发暂不可用时，附件照常排队，链接最多等待 24 小时。
