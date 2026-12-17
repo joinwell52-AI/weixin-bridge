@@ -1,15 +1,15 @@
-// The limit is a local estimate per recipient and inbound context, never a platform guarantee.
+// Only an explicit operator setting enables a local packet ceiling.
 export function quotaLimit(value=process.env.WX_GROUP_PACKET_LIMIT) {
   const n=Number(value);
-  return Number.isSafeInteger(n) && n>=2 && n<=100 ? n : 10;
+  return Number.isSafeInteger(n) && n>=2 && n<=100 ? n : Infinity;
 }
 export function groupBudget(db,epoch,reply,limit=quotaLimit()) {
   if(!reply) return {used:0,remaining:0,paused:true};
   const {used,blocked}=db.prepare(`SELECT count(CASE WHEN d.state IN ('accepted','unknown','sending') THEN 1 END) used,
     max(d.reconciliation='room_rejected_-2') blocked FROM deliveries d
     WHERE d.epoch=? AND d.reply=? AND NOT EXISTS(SELECT 1 FROM room_packet_parts p WHERE p.delivery_id=d.delivery_id)`).get(epoch,reply);
-  const remaining=blocked?0:Math.max(0,limit-used);
-  return {used,remaining,paused:!remaining};
+  const remaining=blocked ? 0 : Number.isFinite(limit) ? Math.max(0,limit-used) : null;
+  return {used,remaining,paused:remaining===0,blocked:Boolean(blocked)};
 }
 export function collaborationPlan(raw,available) {
   let question=raw.trim();

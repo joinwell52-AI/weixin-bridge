@@ -143,8 +143,8 @@ export function listFormTools(language) {
     }
   }, {
     name: 'weixin_share_file_link',
-    description: t('将已放入此账号发件目录的图片、PDF、微信桥 HTML 文章、Markdown 或 Word 文件以限时 HTTPS 链接发回原微信会话。',
-      'Send an expiring HTTPS link for a staged image, PDF, WXBR HTML article, Markdown or Word file to the original WeChat conversation. Stage it in the original account’s outgoing folder under the forms data directory.'),
+    description: t('将已放入此账号发件目录的图片、PDF、微信桥 HTML 文章、Markdown 或 Word 文件以限时 HTTPS 链接发回原微信会话。此工具不支持 Excel 链接。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。',
+      'Send an expiring HTTPS link for a staged image, PDF, WXBR HTML article, Markdown or Word file to the original WeChat conversation. Stage it in the original account’s outgoing folder under the forms data directory. Excel links are unsupported. Send the original .xlsx attachment for WeChat preview. Never convert it to PDF unless explicitly requested, even if link sharing is unavailable.'),
     inputSchema: {
       type: 'object', additionalProperties: false, required: ['event', 'name'], properties: {
         event: { type: 'string', pattern: eventPattern },

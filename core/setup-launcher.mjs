@@ -1,13 +1,13 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { closeSync, existsSync, openSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { RequestError } from './channel.mjs';
 import { createChannelClient } from './http.mjs';
-import { configureDefaultProfile, defaultAccount, readSetupState } from './setup.mjs';
+import { configureDefaultProfile, defaultAccount, readDefaultProfile, readSetupState } from './setup.mjs';
 
 const entry = fileURLToPath(new URL('./service.mjs', import.meta.url));
 const scanPattern = /^http:\/\/127\.0\.0\.1:\d{1,5}\/scan\/[a-f0-9-]{36}$/u;
@@ -41,9 +41,54 @@ export function launchDefaultSetup(options = {}) {
   return pending;
 }
 
+function record(dir, event, detail) {
+  try {
+    appendFileSync(join(dir, 'service.log'), JSON.stringify({time:new Date().toISOString(), event, ...detail})+'\n', {mode:0o600});
+  } catch { /* Logging must not prevent recovery. */ }
+}
+
+function missing(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return false; }
+  catch (error) { return error.code === 'ESRCH'; }
+}
+
+// While the host is open, detect a lost desktop worker even without any MCP calls.
+// Never terminate a live process on a slow HTTP response.
+export function watchSetup() {
+  let busy = false, retryAt = 0, failures = 0, stableSince = Date.now();
+  async function check() {
+    if (busy || Date.now() < retryAt) return;
+    busy = true;
+    try {
+      const profile = readDefaultProfile();
+      if (!profile) return;
+      const dir = profile.WX_MCP_DATA_DIR;
+      const state = readSetupState(dir);
+      if (!['starting','online'].includes(state?.state) || state.adapter === true) return;
+      if (!missing(state.pid)) {
+        if (Date.now()-stableSince > 60000) failures = 0;
+        return;
+      }
+      const accountId = state.account_id ?? defaultAccount;
+      if (!hasDefaultBinding(profile, accountId)) return;
+      stableSince = Date.now();
+      retryAt = stableSince + Math.min(120000, 5000 * 2 ** Math.min(failures++, 5));
+      await launchDefaultSetup({accountId, resumeOnly:true, noOpen:true, lostPid:state.pid});
+    } catch (error) {
+      retryAt = Math.max(retryAt, Date.now()+5000);
+      if (error.message !== 'setup_in_progress') console.error('wxbr_watchdog_retry');
+    } finally { busy = false; }
+  }
+  const timer = setInterval(check, 5000);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 async function stopExistingSetup(dir, settings) {
   const state = readSetupState(dir);
   if (Number.isInteger(state?.pid) && state.pid > 0 && state.pid !== process.pid) {
+    record(dir, 'pairing_replace', {pid:state.pid});
     try { process.kill(state.pid); } catch { /* Already exited. */ }
   }
   const until = Date.now() + 4000;
@@ -53,7 +98,7 @@ async function stopExistingSetup(dir, settings) {
   }
 }
 
-async function launch({ accountId: requestedAccountId = defaultAccount, repair = false, reuse = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, queueThread, mode } = {}) {
+async function launch({ accountId: requestedAccountId = defaultAccount, repair = false, reuse = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, queueThread, mode, lostPid } = {}) {
   const { settings, accountId } = await configureDefaultProfile(process.env, { accountId: requestedAccountId });
   const dir = settings.WX_MCP_DATA_DIR;
   const lock = new DatabaseSync(join(dir, 'setup-launch.sqlite'));
@@ -61,6 +106,12 @@ async function launch({ accountId: requestedAccountId = defaultAccount, repair =
     lock.exec('PRAGMA busy_timeout=3500');
     try { lock.exec('BEGIN EXCLUSIVE'); }
     catch { throw new RequestError('setup_in_progress'); }
+    if (lostPid !== undefined) {
+      const latest = readSetupState(dir);
+      if (latest?.pid !== lostPid || !['starting','online'].includes(latest.state) ||
+          latest.adapter || !missing(lostPid) ||
+          existsSync(fileURLToPath(new URL('../../../.wxbr-updating', import.meta.url)))) return;
+    }
     const account = await accountStatus(settings, accountId);
     const state = readSetupState(dir);
     const hasBinding = hasDefaultBinding(settings, accountId);
@@ -77,6 +128,7 @@ async function launch({ accountId: requestedAccountId = defaultAccount, repair =
       if (!forceScan) return { state: account.state, account_id: accountId };
       await stopExistingSetup(dir, settings);
     } else if (await accountStatus(settings, defaultAccount)) {
+      if (resumeOnly) return { state: 'starting', account_id: accountId };
       if (samePairing) return { state: 'pairing', account_id: accountId, scan_url: state.scan_url };
       await stopExistingSetup(dir, settings);
     }
@@ -101,6 +153,9 @@ async function launch({ accountId: requestedAccountId = defaultAccount, repair =
         detached: true, windowsHide: true, stdio: ['ignore', log, log]
       });
       await once(child, 'spawn');
+      const pid = child.pid;
+      record(dir,'spawn',{pid, parent:process.pid, accountId, reason:lostPid ? 'watchdog' : resumeOnly ? 'resume' : 'connect', lostPid});
+      child.once('exit',(code,signal)=>record(dir,'child_exit',{pid,code,signal}));
       child.unref();
     } finally { closeSync(log); }
 

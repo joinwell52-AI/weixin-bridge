@@ -1515,6 +1515,17 @@ test('Codex 群聊队列接收群主和成员的点名，只回群一次，忽�
     assert.deepEqual(images,[generatedPng]);assert.deepEqual(got.filter(x=>x.startsWith('【开心农场')),['【开心农场 · 小桥】\n收到1','【开心农场 · 小桥】\n收到2']);
   }
   assert.equal(db.prepare('SELECT cursor FROM codex_group_queues').get().cursor,3);
+  stop.abort();
+  await running;
+  channel.commitBatch('other','b','c',[{...message('renew','person-b'),text:'@小桥 续绑期间的消息'}]);
+  channel.bind('training','bot-new','person-a',undefined,{resume:true});
+  const renewed=channel.account('training');
+  assert.notEqual(renewed.epoch,owner.epoch);
+  const queue=db.prepare('SELECT * FROM codex_group_queues').get();
+  assert.equal(queue.epoch,renewed.epoch);
+  assert.equal(queue.cursor,3);
+  assert.equal(queue.window_id,target.sessionId);
+  assert.equal(channel.groupQueueEvent(grant,room.room_id,queue.cursor).seq,4);
 });
 test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变更后拒发', async t => {
   const {registerGroupQueue,registerQueue, watchDesktopQueues} = await load('adapters/conversation/desktop-queue.mjs');
@@ -1857,10 +1868,10 @@ test('群聊全体点名与 Markdown 只读预览', async t => {
 });
 
 
-test('群额度按账号暂停，重启不重投，继续私下恢复，拒收后等新上下文',async t=>{
+for (const packetLimit of [undefined,3]) test('群消息拒收后保留原文，重启不重投，换上下文恢复 '+(packetLimit??'默认不限量'),async t=>{
   const dir=await mkdtemp(join(tmpdir(),'wxbr-budget-'));
   const file=join(dir,'channel.sqlite');
-  const open=()=>openChannel(file,{currentChat:true,packetLimit:3});
+  const open=()=>openChannel(file,{currentChat:true,packetLimit});
   let ch=open();
   const db=new DatabaseSync(file);
   t.after(async()=>{db.close();ch.close();await rm(dir,{recursive:true,force:true});});
@@ -1875,21 +1886,36 @@ test('群额度按账号暂停，重启不重投，继续私下恢复，拒收�
   }
   const sent=[];
   const drain=(reject=false)=>ch.drain('other',{send:async item=>{
-    sent.push(item.body);if(reject){item.onRejected(-2);return 'failed';}return 'accepted';
+    sent.push(item.body);if(reject){item.onRejected(packetLimit ? -2 : '0_-2');return 'failed';}return 'accepted';
   }},new Map());
   send('other','在吗');
+  if (!packetLimit) {
+    for (let n=1;n<=15;n++) send('training','直接投递'+n);
+    await drain();
+    assert.equal(sent.length,15);
+    assert.doesNotMatch(sent.join(''),/连续接收上限|预计还可接收/);
+    sent.length=0;
+    send('other','下一轮');
+  }
   for(let n=1;n<=5;n++)send('training','测试'+n);
-  await drain();assert.equal(sent.length,3);assert.match(sent[1],/继续/);assert.match(sent[2],/上限/);
-  ch.close();ch=open();await drain();assert.equal(sent.length,3);
-  send('other','继续');await drain();assert.equal(sent.length,5);
+  await drain();
+  if(packetLimit){
+    assert.equal(sent.length,3);assert.match(sent[1],/继续/);assert.match(sent[2],/上限/);
+    ch.close();ch=open();await drain();assert.equal(sent.length,3);
+    send('other','继续');await drain();
+  }
+  assert.equal(sent.length,5);
   assert.match(sent.at(-1),/测试5/);
   assert.equal(db.prepare("SELECT count(*) n FROM room_messages WHERE body='继续'").get().n,0);
   send('other','新轮次');send('training','遭拒');send('training','暂存');
   await drain(true);assert.equal(sent.length,6);
+  ch.close();ch=open();
   await drain();assert.equal(sent.length,6);
   send('other','继续');await drain();
   assert.equal(sent.filter(x=>x.includes('暂存')).length,1);
-  assert.equal(sent.filter(x=>x.includes('漏发消息')&&x.includes('遭拒')).length,1);
+  assert.deepEqual(sent.slice(6),[sent[5],sent.find(x=>x.includes('暂存'))]);
+  assert.match(sent[5],/遭拒/);
+  await drain();assert.equal(sent.length,8);
 });
 test('入队确认前暂时断开只重试一次，提交后只查询原回合',async()=>{
   const {reliableAsk}=await load('adapters/conversation/group-delivery.mjs');

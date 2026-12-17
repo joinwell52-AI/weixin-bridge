@@ -130,6 +130,6 @@ My Files offers static HTML previews up to 16 MiB. Only a verified bridge articl
 
 ### Group collaboration and delivery
 
-Send “@collab @Alice @Bob Which plan should we choose?” to invite only those approved assistants. Send /members to check names and /collab status for a private progress report. The workbench shows owners, recent assignments, queued deliveries and your estimated allowance.
+Send “@collab @Alice @Bob Which plan should we choose?” to invite only those approved assistants. Send /members to check names and /collab status for a private progress report. The workbench shows owners, recent assignments, queued deliveries and the reason for any pause.
 
-WX_GROUP_PACKET_LIMIT defaults to 10 packets per recipient and inbound context. Set it to 2–100 in the channel environment and restart the service. This local estimate cannot change provider limits. Group replies are batched and the last two text packets carry a reminder. At the threshold or after rejection -2, later messages wait for fresh inbound activity. Send /group continue in that group to resume or /group missed to check confirmed failures. Media may expire. Unknown deliveries are never blindly replayed. Acceptance does not prove receipt on the phone.
+Group messages are sent without a default packet ceiling. Set WX_GROUP_PACKET_LIMIT to 2–100 only to opt into a local cap. Restart the service after changes. After WeChat rejects a packet with -2, that recipient’s rejected and later messages wait for fresh inbound activity. Send /group continue or speak in that group to resume in order. Restarting does not clear a rejection. Use /group missed to check confirmed failures. Media may expire. Unknown deliveries are never blindly replayed. Acceptance does not prove receipt on the phone.

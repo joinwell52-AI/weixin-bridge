@@ -301,8 +301,10 @@
           detail('@'+ai.name+' · '+(owner?.name??'')+(ai.queued?text(' · 已登记队列',' · queue registered'):text(' · 已批准',' · approved')));
         }
         if (r.budget) {
-          detail(text('我预计还能接收 ','My estimated remaining packets: ')+r.budget.remaining+text(' 条 · 待发 ',' · Pending ')+r.pending);
-          if (r.budget.remaining<=2) detail(text('在本群回复「继续」恢复接收','Send /group continue to resume.'));
+          detail(text('待发消息 ','Pending deliveries: ')+r.pending);
+          if (r.budget.blocked) detail(text('微信拒收，等待你在本群发言后补发','WeChat rejected delivery. Speak in this group to retry.'));
+          else if (r.budget.paused) detail(text('在本群发言或回复「继续」恢复接收','Send a message or /group continue to resume.'));
+          else if (Number.isFinite(r.budget.remaining)) detail(text('本机设置的剩余发送次数 ','Local sends remaining: ')+r.budget.remaining);
         }
         if (r.progress) {
           detail(text('最近协作 · ','Latest collaboration · ')+r.progress.phase);

@@ -161,7 +161,7 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
   };
   try { folder(target.workspace,key,!resumeOnly); } catch { return {reply:()=> '本轮文件目录不可用，未发送附件。'}; }
   return {
-    instruction:'用户要求生成公开文件。仅可用宿主文档工具在当前项目的 outputs/wxbr-'+key+
+    instruction:'用户要求生成公开文件。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。仅可用宿主文档工具在当前项目的 outputs/wxbr-'+key+
       '/ 目录创建本轮公开文件。只支持 PDF、DOCX、XLSX、PPTX、CSV、MD、TXT，单个不超过 16 MiB。生成成功后单独一行写 WXBR_FILE:文件名（含扩展名，不含目录）。微信桥负责发送，禁止读取其他目录或调用微信。未生成时说明原因。',
     finish(answer) {
       const file=String(answer??'').match(declaration)?.[1].trim();
@@ -223,7 +223,7 @@ function personalOutputs({target,key,index,scope,store,send,question,type,resume
   }
   const failed=[];
   return {
-    instruction:'若产生应交付的文件，请将成品放在项目 outputs/wxbr-'+key+'/ 下，微信桥自动回传。回复格式遵循用户要求。'+
+    instruction:'若产生应交付的文件，请将成品放在项目 outputs/wxbr-'+key+'/ 下，微信桥自动回传。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。回复格式遵循用户要求。'+
       (wantsArticle?'文章可直接用正常正文和标题，微信桥会另行排版。':''),
     onArticleImage(data) {
       if(sent.has(hash(data)))return;

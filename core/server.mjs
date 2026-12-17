@@ -10,7 +10,7 @@ import { RequestError } from './channel.mjs';
 import { listTools, validArguments } from './tools.mjs';
 import { localize, readLanguage } from './language.mjs';
 import { defaultAccount, initializeFreshProfile, readDefaultProfile, readSetupState } from './setup.mjs';
-import { hasDefaultBinding, launchDefaultSetup } from './setup-launcher.mjs';
+import { hasDefaultBinding, launchDefaultSetup, watchSetup } from './setup-launcher.mjs';
 import { defaultWorkspaceEnabled, readWorkspaceRuntime, workspaceRelayStarting } from './default-workspace.mjs';
 import { confirmedConversationModel, conversationLabel, conversationModelPattern, validConversationName } from '../adapters/conversation/config.mjs';
 import { runWindowTool } from '../adapters/conversation/window-queue.mjs';
@@ -74,7 +74,7 @@ const connectTool = {
     repair: { type: 'boolean' },
     reuse: { type: 'boolean', description: localize(language, '仅在明确要求复用已有在线绑定而不扫码确认时设为 true。', 'Set true only to explicitly reuse an existing online binding without QR confirmation.') },
     route_type: { enum: ['personal', 'group'], description: localize(language, '新聊天接入必选：个人线路或群聊线路。', 'Select a personal or group chat route when connecting a new chat.') },
-    window_id: { type: 'string', pattern: chatIdPattern.source, description: localize(language, '宿主提供的真实、稳定聊天 ID。', 'The real, stable chat ID supplied by the host.') },
+    window_id: { type: 'string', pattern: chatIdPattern.source, description: localize(language, '宿主聊天 ID。Codex/CodexMM 使用当前聊天命令环境的 $env:CODEX_THREAD_ID，严禁传微信 conversation_id、昵称或猜测值。', 'Host chat ID. For Codex/CodexMM use the current shell’s $env:CODEX_THREAD_ID. Never use a WeChat conversation_id, nickname or guess.') },
     group_name: { type: 'string', minLength: 1, maxLength: 60, description: localize(language, '群聊线路必填，由创建者指定的群聊名称。', 'Required for a group chat route. The creator names the group.') },
     mode: { enum: ['current_chat', 'cli_session'],
       description: localize(language, '由用户选择。扫码授权本身不会把消息自动推到当前 IDE 窗口。',
@@ -119,6 +119,7 @@ const tools = [...(useDefaultProfile ? [connectTool, initializeTool, settingsToo
 const instructions = localize(language, [
   '先用 weixin_channel_status 查账号，再用无参 weixin_connect 获取线路选项。用户未明确类型时原样展示 choices，第一步只有个人线路和群聊线路，禁止把扫码、复用账号、CLI 模式列成线路。第二步再选微信账号，按 choices.label 展示称呼、账号和状态，严禁擅自默认绑定。同一个微信号可有多个个人线路，每个话题对应独立聊天。群聊只能新建，必须提供独立新对话和群名。只选择群主微信号，禁止提供复用群聊选项。Codex 返回 codex-queue 时自动续聊，禁止另挂等待或重复回包。',
   '回复微信时，用原消息的账号、会话和 event_id 作为 reply_to。微信桥自动给文字回复加宿主署名。只有用户要求原样回复时，才传 verbatim: true。新安装扫码后，请用户在手机发「你好」。默认当前窗口模式下，微信桥处理欢迎语、帮助、线路、工作台、我的文件和称呼口令。',
+  '文件交付遵循用户指定格式。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。Word、PPT、PDF 发原文件，图片发原图。HTML 文章提供在线链接和原文件。在线填写、登记、提交优先用即页 weixin_create_form。Queue 由微信桥回传，勿重复发送。',
   '如果投递仍在排队，可用 weixin_delivery_status 查回执。只有消息已处理后，才用 weixin_ack_events 确认连续处理完成的游标。单纯查收时，不要确认未处理的消息。accepted 表示微信平台受理，手机实收需要核对。',
   '仅其他窗口模式下，用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。严禁用 AI 模型或子代理循环空等 weixin_read_events（会消耗模型额度）；支持后台命令的宿主必须运行内置零额度等待命令 weixin-bridge-service wait --title "<当前对话真实标题>" --host "<宿主名>"（底层使用 wait_ms 最长 20000 毫秒长轮询，绝不编造别称、不省略标题裸轮询），空结果在本地进程内静默循环（0 额度），仅在收到非空事件打印 JSON 并退出时唤醒主对话。多个聊天同时等待互不冲突，微信发「线路」按真实窗口名称列出、「选 1」切换，工作台也可点选切换；窗口主动断开时自动移除线路。收到消息则处理、回复原微信（通过 current_chat 传真实窗口名与模型名，正文不要重复手写抬头），并必须在当前聊天窗口同步展示收到的微信消息原文与回复内容（不可只藏在后台或折叠工具调用中），确认游标后再重新拉起本地等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
   '用户发「工作台」时调用 weixin_open_workbench。若转发不可用，明确告知链接尚未发出。',
@@ -126,6 +127,7 @@ const instructions = localize(language, [
 ].join('\n'), [
   'Check weixin_channel_status, then call weixin_connect without arguments for the two route choices. Unless specified, show only personal or group chat first. Ask about account reuse or QR pairing separately. Show account choice labels verbatim. Reusing authorization creates a distinct route, never a copy of an existing chat. Groups need a dedicated chat and name. In codex-queue mode never start a second listener or send duplicate replies.',
   'Reply using the original account, conversation and event_id as reply_to. Text replies are signed automatically. Set verbatim: true only when asked for an exact reply. After first-time pairing, ask the user to send “Hello” in WeChat. In the default current-chat setup, Weixin Bridge handles welcome, help, sessions, workspace, My files and preferred-name commands.',
+  'Honor the requested format. Send the original .xlsx attachment for WeChat preview. Never convert it to PDF unless explicitly requested, even if link sharing is unavailable. Send original Word, PowerPoint, PDF and image files. Deliver HTML articles as a link plus the original file. Prefer weixin_create_form for online entry and submission. Queue handles delivery, so do not send duplicates.',
   'If a delivery is queued, use weixin_delivery_status to check it. Use weixin_ack_events only after processing all messages through that cursor. When only checking messages, do not acknowledge unprocessed events. Accepted means WeChat accepted delivery. Confirm device receipt separately.',
   'Only for non-Queue windows, when the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. Never loop empty weixin_read_events calls with an AI model or subagent (that burns model quota); if the host can run background shell commands, run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` (long-polling with wait_ms up to 20000 ms; always read the real chat title from the host — never invent an alias or poll without a title). It loops locally with zero token usage and prints JSON and exits only when events arrive; actively disconnecting removes the route immediately. When a message arrives, handle it, reply in the original WeChat conversation (passing the real title and model in current_chat without duplicating the header in the body), always display both the received WeChat message and your reply visibly in the current chat transcript, acknowledge the event, then start the waiter again. If the host cannot keep a task running, report that messaging is on demand.',
   'For a workspace request, call weixin_open_workbench. If the relay is unavailable, say that no link was sent.',
@@ -133,8 +135,8 @@ const instructions = localize(language, [
 ].join('\n')) + (useDefaultProfile ? '\n' + localize(language,
   '用户明确要求初始化或从零测试时，用 weixin_initialize 创建独立配置。载入返回的配置后再扫码。',
   'Use weixin_initialize when the user explicitly asks for a fresh setup or test. Load the returned config before pairing.') + '\n' + localize(language,
-  '新聊天接入前先请用户选择个人线路或群聊线路。用真实 window_id；群聊还要请群主给群聊取名。微信已授权且用户选择该账号时传 reuse: true。扫码完成后以同样的线路参数和已确认的 account_id 重新调用一次，传 reuse: true 完成登记。若返回 codex-queue，禁止另起 wait。其他模式收到 listener_window_id 后用它启动 wait --window-id，并用返回的 account_id 启动 wait --account。群聊等待必须传 --profile-dir "<返回的 listener_profile_dir>"，标题使用返回的 group_name。',
-  'Before connecting a new chat, ask the user to choose a personal or group chat route. Use the real window_id and ask the group owner to name the group. Set reuse: true for an authorized account the user selected. After scanning, repeat the same route arguments with the confirmed account_id and reuse: true to register. Never start wait for codex-queue. For other modes start wait with the returned listener_window_id and account_id. For group listeners pass --profile-dir "<listener_profile_dir>" and use group_name as the title.') : '') +
+  '新聊天接入前先请用户选择个人线路或群聊线路。账号用 account_id，window_id 由宿主提供。Codex/CodexMM 在当前聊天执行 $env:CODEX_THREAD_ID 获取，禁止使用微信 conversation_id 或昵称；群聊还要请群主给群聊取名。微信已授权且用户选择该账号时传 reuse: true。扫码完成后以同样的线路参数和已确认的 account_id 重新调用一次，传 reuse: true 完成登记。若返回 codex-queue，禁止另起 wait。其他模式收到 listener_window_id 后用它启动 wait --window-id，并用返回的 account_id 启动 wait --account。群聊等待必须传 --profile-dir "<返回的 listener_profile_dir>"，标题使用返回的 group_name。',
+  'Before connecting a new chat, ask the user to choose a personal or group chat route. Use account_id for WeChat and the host thread for window_id (Codex: read $env:CODEX_THREAD_ID in this chat, never the WeChat conversation_id). Ask the group owner to name the group. Set reuse: true for an authorized account the user selected. After scanning, repeat the same route arguments with the confirmed account_id and reuse: true to register. Never start wait for codex-queue. For other modes start wait with the returned listener_window_id and account_id. For group listeners pass --profile-dir "<listener_profile_dir>" and use group_name as the title.') : '') +
   (windowTools.length ? '\n' + localize(language,
   '当前宿主已配置为窗口线路。仅用 weixin_window_receive 取得已分发给本窗口的微信消息，再用 weixin_window_reply 回传答复。原始收发游标由中央路由处理。',
   'This host is configured as a window route. Use weixin_window_receive for messages assigned to this window, then weixin_window_reply for answers. The central router owns the raw messaging cursor.') : '');
@@ -145,7 +147,7 @@ function pairingHostName() {
   const client = server.getClientVersion();
   const identity = [client?.name, client?.title].filter(Boolean).join(' ');
   if (/\b(?:antigravity|agy)\b/iu.test(identity)) return 'Antigravity IDE';
-  if (/\bcodex\b/iu.test(identity)) return 'Codex';
+  if (/\bcodex(?:mm)?\b/iu.test(identity)) return 'Codex';
   if (/\bcursor\b/iu.test(identity)) return 'Cursor';
   return client?.title || client?.name;
 }
@@ -157,12 +159,16 @@ function displayHost() {
 
 // Reject incompatible chats before launching a QR flow. The write transaction
 // checks again in case another window registers while pairing is under way.
-function checkExistingChat(args) {
+function checkExistingChat(args, nativeQueue) {
   const settings = readDefaultProfile();
   if (!settings || !existsSync(join(settings.WX_MCP_DATA_DIR, 'channel.sqlite'))) return;
   const db = new DatabaseSync(join(settings.WX_MCP_DATA_DIR, 'channel.sqlite'), { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout=3000');
+    if (nativeQueue && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'").get() &&
+        db.prepare('SELECT 1 FROM accounts WHERE conversation=? COLLATE NOCASE').get(args.window_id)) {
+      throw new RequestError('codex_thread_id_required');
+    }
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_route_chat_ids'").get()) return;
     const personal = db.prepare('SELECT account_id FROM personal_routes WHERE route_key=?').get(args.window_id);
     const group = db.prepare('SELECT r.name FROM room_route_chat_ids c JOIN rooms r ON r.room_id=c.room_id WHERE c.window_id=?').get(args.window_id);
@@ -332,6 +338,13 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
         '请用生成的配置替换宿主的微信桥 MCP 条目（包括环境变量），重新加载后调用 weixin_connect 打开扫码页。扫码后在手机发「你好」。旧配置和数据已保留。',
         'Replace the host’s Weixin Bridge MCP entry, including its environment variables, with the generated config. Reload it and call weixin_connect to open the scan page. After pairing, send “Hello” in WeChat. The old profile and data are preserved.') };
     } else if (useDefaultProfile && name === connectTool.name) {
+      const desktopCodex = process.platform === 'win32' && displayHost() === 'Codex';
+      const nativeQueue = desktopCodex && ['personal', 'group'].includes(args.route_type) &&
+        args.mode !== 'cli_session' && !windowTools.length;
+      if (nativeQueue && (typeof args.window_id !== 'string' ||
+          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu.test(args.window_id))) {
+        throw new RequestError('codex_thread_id_required');
+      }
       if (Object.keys(args).some(key => !['account_id', 'repair', 'reuse', 'mode', 'route_type', 'window_id', 'group_name'].includes(key)) ||
           (args.account_id !== undefined && (typeof args.account_id !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(args.account_id))) ||
           (args.repair !== undefined && typeof args.repair !== 'boolean') ||
@@ -355,7 +368,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
       if (args.route_type === 'group' && (windowTools.length || args.mode === 'cli_session')) {
         throw new RequestError('group_requires_independent_chat');
       }
-      if (args.route_type) checkExistingChat(args);
+      if (args.route_type) checkExistingChat(args, nativeQueue);
       if (args.mode === 'cli_session') await verifyCliSetup();
       if (args.route_type && !args.repair && !args.account_id && !args.reuse) {
         const settings = readDefaultProfile();
@@ -373,9 +386,6 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
           }, false);
         }
       }
-      const desktopCodex = process.platform === 'win32' && displayHost() === 'Codex';
-      const nativeQueue = desktopCodex && ['personal', 'group'].includes(args.route_type) &&
-        args.mode !== 'cli_session' && !windowTools.length;
       const target = nativeQueue ? await desktopQueueTarget(args.window_id).catch(() => {
         throw new RequestError('codex_queue_target_unavailable');
       }) : undefined;
@@ -429,6 +439,13 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   } catch (error) {
     isError = true;
     output = { code: error instanceof RequestError ? error.message : 'channel_unavailable' };
+    if (['codex_thread_id_required', 'codex_queue_target_unavailable'].includes(output.code)) {
+      output.field = 'window_id';
+      output.message = localize(language,
+        (output.code === 'codex_thread_id_required' ? '需要当前 Codex 聊天 ID。' : '未能验证 Codex Queue 目标，请核对桌面连接和聊天 ID。') +
+        '请在目标聊天执行 $env:CODEX_THREAD_ID，使用该值作为 window_id。不要使用微信 conversation_id、昵称或其他聊天的 ID。保留原账号授权，不要重新扫码或反复 repair。',
+        'Verify the desktop connection and read $env:CODEX_THREAD_ID in the intended Codex chat for window_id. Never use a WeChat conversation_id, nickname or another chat. Do not rescan or retry repair.');
+    }
     if (error instanceof RequestError && error.field) output.field = error.field;
     if (output.code === 'group_chat_already_bound') output.message = localize(language,
       '该对话已绑定群聊。请在新对话中创建另一个群聊。',
@@ -450,7 +467,8 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   }
   return formatToolResult(output, isError);
 });
-server.onclose=()=>settingsPage?.close();
+const stopWatching = useDefaultProfile && !process.env.WX_CONVERSATION_CONFIG ? watchSetup() : undefined;
+server.onclose=()=>{stopWatching?.(); settingsPage?.close();};
 await server.connect(new StdioServerTransport());
 // An initialized profile owns its queue registrations, independent of legacy CLI config.
 if (useDefaultProfile && !process.env.WX_CONVERSATION_CONFIG) {

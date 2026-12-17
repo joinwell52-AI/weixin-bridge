@@ -14,7 +14,7 @@ import { registerWindowTargets } from '../adapters/conversation/window-queue.mjs
 const root = process.env.WX_TEST_PACKAGE_ROOT ? resolve(process.env.WX_TEST_PACKAGE_ROOT) :
   fileURLToPath(new URL('../', import.meta.url));
 
-test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台进程', { timeout: 25000 }, async t => {
+test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台进程', { timeout: 45000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-no-terminal-'));
   const fixture = join(directory, 'mock.mjs');
   const sentFile = join(directory, 'sent.jsonl');
@@ -135,6 +135,18 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   const { accounts: [account] } = await tool(a, 'weixin_channel_status');
   assert.equal(account.state, 'online');
   assert.equal(account.welcome_state, 'queued');
+  if (process.platform === 'win32') {
+    const mm = await openClient('', 'codexmm');
+    assert.ok(account.conversation_id);
+    for (const window_id of [undefined, '老朱同志', account.conversation_id]) {
+      const bad = await mm.callTool({name:'weixin_connect', arguments:{
+        route_type:'personal', account_id:'weixin', reuse:true, window_id
+      }});
+      assert.equal(bad.structuredContent.code, 'codex_thread_id_required');
+      assert.equal(bad.structuredContent.field, 'window_id');
+      assert.match(bad.structuredContent.message, /CODEX_THREAD_ID/);
+    }
+  }
   await assert.rejects(readFile(sentFile), { code: 'ENOENT' });
   await writeFile(firstMessage, '');
   // Keep the initial personal greeting on its original route before switching to the new group.
@@ -259,6 +271,26 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
     })).state, 'accepted');
     assert.equal(queue.get(scope, windowQueueKey(panel), task.event_id).reply, 'panel reply');
   } finally { queue.close(); }
+  // Kill only the mock fixture service. No MCP call may be needed to wake it up.
+  const stateFile = join(profile, 'setup-state.json');
+  const beforeCrash = JSON.parse(await readFile(stateFile, 'utf8'));
+  assert.equal(beforeCrash.pid, initialAttempt.pid);
+  process.kill(beforeCrash.pid, 'SIGKILL');
+  let resumed;
+  for (let i=0; i<150; i++) {
+    await delay(100);
+    resumed = JSON.parse(await readFile(stateFile, 'utf8'));
+    if (resumed.pid !== beforeCrash.pid && resumed.state === 'online') break;
+  }
+  assert.notEqual(resumed.pid, beforeCrash.pid);
+  assert.equal(resumed.state,'online');
+  assert.equal(resumed.scan_url,undefined);
+  const restored=(await tool(cursorClient,'weixin_channel_status')).accounts[0];
+  assert.equal(restored.conversation_id,account.conversation_id);
+  assert.equal(restored.state,'online');
+  const recoveryLog=await readFile(join(profile,'service.log'),'utf8');
+  assert.equal(recoveryLog.split('"reason":"watchdog"').length,2);
+  assert.ok(recoveryLog.includes('"lostPid":'+beforeCrash.pid));
   // Default weixin_connect without reuse: true must require QR scan confirmation rather than silently reusing.
   const typeMenu = await tool(cursorClient, 'weixin_connect', { account_id: 'new' });
   assert.deepEqual(typeMenu.choices.map(c => c.route_type), ['personal', 'group']);

@@ -22,6 +22,32 @@ import { maxEventWaitMs, windowIdPattern } from './tools.mjs';
 import { namePrompt, remarkTip } from './chat-commands.mjs';
 
 let language = defaultLanguage;
+function diagnostic(event, detail = {}) {
+  console.error(JSON.stringify({time:new Date().toISOString(),pid:process.pid,event,...detail}));
+}
+function safeError(err) {
+  return typeof err?.code === 'string' && /^[A-Z_0-9]{2,48}$/.test(err.code) ? err.code : 'worker_error';
+}
+if (process.argv.includes('--desktop-pairing')) {
+  process.on('uncaughtExceptionMonitor', (err, origin)=>diagnostic('fatal',{origin,code:safeError(err)}));
+  process.on('exit', code=>diagnostic('exit',{code}));
+}
+
+async function supervise(task, signal, worker, onFailure) {
+  let wait = 1000;
+  while (!signal.aborted) {
+    const started = Date.now();
+    try { await task(); return; }
+    catch (err) {
+      if (signal.aborted) return;
+      onFailure?.();
+      if (Date.now()-started > 60000) wait=1000;
+      diagnostic('retry',{worker,code:safeError(err),wait});
+      await delay(wait, null, {signal}).catch(()=>{});
+      wait=Math.min(wait*2,30000);
+    }
+  }
+}
 const t = (chinese, english) => localize(language, chinese, english);
 const bindingWelcome = (setup = false) => t([
   setup ? '你好，我是小桥。微信已经连上啦！' : '你好，我是微信桥 · WXBR。微信已经连上啦！',
@@ -103,12 +129,14 @@ async function runAccount(channel, id, storage, grants, signal, onExpired) {
     }
   }
   // Stop the sibling loop if a local storage error terminates either worker.
-  const workers = [poll(), deliver()].map(worker => worker.catch(() => {
-    channel.setStatus(id, 'degraded');
+  let failure;
+  const workers = [poll(), deliver()].map(worker => worker.catch(error => {
+    if (!accountSignal.aborted) failure = error;
     local.abort();
   }));
   try {
     await Promise.all(workers);
+    if (failure && !expired) throw failure;
   } finally {
     if (!expired) {
       channel.setStatus(id, 'offline');
@@ -338,16 +366,16 @@ async function main() {
     if (runningAccounts.has(alias) || shutdown.signal.aborted) return;
     runningAccounts.add(alias);
     const { grants } = configuration;
-    jobs.push(runAccount(channel, alias, storage(alias), grants, shutdown.signal,
+    jobs.push(supervise(()=>runAccount(channel, alias, storage(alias), grants, shutdown.signal,
       desktopPairing && alias === id ? () => {
         setupState('expired');
         if (qrPage) qrPage.setStatus('bound_connection_unavailable');
-        shutdown.abort();
-      } : undefined)
-      .catch(() => { channel.setStatus(alias, 'degraded'); console.error(t('通道初始化失败：', 'Could not initialize channel: ') + alias); }));
+        diagnostic('authorization_expired',{account:alias});
+        if (![...runningAccounts].some(other=>other!==alias && channel.account(other)?.active)) shutdown.abort();
+      } : undefined), shutdown.signal, 'account:'+alias, ()=>channel.setStatus(alias, 'degraded')));
   }
   function setupState(state, scan_url) {
-    if (desktopPairing) writeSetupState(directory, { state, account_id: id, ...(scan_url && { scan_url }) });
+    if (desktopPairing) writeSetupState(directory, { state, adapter: Boolean(adapter), account_id: id, ...(scan_url && { scan_url }) });
   }
   async function listen() {
     const { port, grants } = configuration;
@@ -372,7 +400,7 @@ async function main() {
     const workspaceEnabled = workspace?.defaultWorkspaceEnabled(process.env.WX_MCP_CONFIG) ?? false;
     if (desktopPairing && !adapter) {
       const { updater } = await import('./auto-update.mjs');
-      updates = updater(directory,id,shutdown.signal,()=>shutdown.abort(), () =>
+      updates = updater(directory,id,shutdown.signal,()=>{setupState('updating');diagnostic('update');shutdown.abort();}, () =>
         channel?.invoke(configuration.grants.get('local'),'weixin_channel_status',{}).accounts
           .some(a=>a.account_id===id && a.state==='online'));
     }
@@ -468,7 +496,7 @@ async function main() {
     const { grants } = configuration;
     setupState('starting', qrPage?.url);
     const stopped = new Promise(resolve => {
-      function stop() { shutdown.abort(); resolve(); }
+      function stop(signal) { setupState('stopped'); diagnostic('stop',{signal}); shutdown.abort(); resolve(); }
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);
       shutdown.signal.addEventListener('abort', resolve, { once: true });
@@ -498,8 +526,8 @@ async function main() {
           try { registerQueue(db, channel.account(id), target); } finally { db.close(); }
         } catch { console.error('codex_queue_registration_failed'); }
       }
-      jobs.push(watchDesktopQueues({ channel, directory, grant: grants.get('local'), signal: shutdown.signal,
-        automaticWorkspace, language }).catch(() => console.error('codex_queue_supervisor_failed')));
+      jobs.push(supervise(()=>watchDesktopQueues({ channel, directory, grant: grants.get('local'), signal: shutdown.signal,
+        automaticWorkspace, language }), shutdown.signal, 'desktop_queue'));
     }
     let adapterReady = !adapter, adapterFailed = false;
     if (adapter) {
@@ -508,6 +536,16 @@ async function main() {
         adapterFailed = true;
         console.error(t('对话适配器启动失败。', 'The conversation adapter could not start.'));
       }));
+    }
+    if (desktopPairing && !qrPage && !adapter) {
+      jobs.push((async()=>{
+        while (!shutdown.signal.aborted) {
+          const account=channel.invoke(configuration.grants.get('local'),'weixin_channel_status',{}).accounts.find(a=>a.account_id===id);
+          if (account?.state==='online') { setupState('online'); diagnostic('online',{account:id}); return; }
+          if (account?.state==='expired') return;
+          await delay(500, null, {signal:shutdown.signal}).catch(()=>{});
+        }
+      })().catch(err=>diagnostic('status_error',{code:safeError(err)})));
     }
     if (connect && qrPage) {
       const grant = [...grants.values()].find(value => value.accounts.includes(id));

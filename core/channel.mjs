@@ -322,8 +322,7 @@ export function openChannel(file, { updates, fetchAttachment = fetchMedia, curre
     const now = Date.now();
     for (const [key,until] of waitingBatches) if (now-until>60000) waitingBatches.delete(key);
     if (!waitingBatches.has(batchKey)) {
-      const used = get("SELECT count(*) AS n FROM deliveries WHERE epoch=? AND reply=? AND state='accepted' AND delivery_id NOT IN (SELECT delivery_id FROM room_packet_parts)",epoch,item.reply).n;
-      waitingBatches.set(batchKey,now+(used>=Math.ceil(quotaLimit(packetLimit)*0.6) ? 45000 : 8000));
+      waitingBatches.set(batchKey,now+8000);
     }
     if (pending.length<expected.length && now<waitingBatches.get(batchKey)) return null;
     waitingBatches.delete(batchKey);
@@ -1466,6 +1465,14 @@ export function openChannel(file, { updates, fetchAttachment = fetchMedia, curre
         if (resume && get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_queue_routes'")) {
           run('UPDATE codex_queue_routes SET epoch=? WHERE account_id=? AND epoch=?', epoch, id, previous.epoch);
         }
+        // Same verified peer, same owner and same desktop chat. Keep the group cursor:
+        // a member can have an unanswered mention while the owner renews WeChat.
+        if (resume && get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_group_queues'")) {
+          run(`UPDATE codex_group_queues SET epoch=? WHERE epoch=? AND EXISTS (
+            SELECT 1 FROM rooms r JOIN room_route_chat_ids c USING(room_id)
+            WHERE r.owner_account_id=? AND r.room_id=codex_group_queues.room_id
+            AND c.window_id=codex_group_queues.window_id)`, epoch, previous.epoch, id);
+        }
         if (resume) run('INSERT INTO chat_preferences SELECT ?,preferred_name FROM chat_preferences WHERE epoch=?', epoch, previous.epoch);
         db.exec('COMMIT');
       } catch (error) {
@@ -1918,16 +1925,17 @@ export function openChannel(file, { updates, fetchAttachment = fetchMedia, curre
           save('failed'); continue;
         }
         const waitsForFirstMessage = isBindingWelcome && item.request_id === contextualWelcomeRequest;
-        if (roomReply && (isBindingWelcome || item.reconciliation==='room_rejected_-2' || item.reconciliation==='room_wait_budget')) {
+        if (roomReply && (isBindingWelcome || item.reconciliation==='room_rejected_-2' || item.reconciliation==='room_wait_budget' || item.reconciliation==='room_wait_context')) {
           const latest = lastReplyableEvent(row.epoch);
           if (latest && latest.id !== item.reply) {
             item.reply = latest.id;
+            item.reconciliation = null;
             run('UPDATE deliveries SET reply=?,reconciliation=NULL WHERE delivery_id=?',latest.id,item.delivery_id);
           }
         }
         const budget=roomReply && item.reply && groupBudget(db,row.epoch,item.reply,quotaLimit(packetLimit));
         if(budget?.paused){
-          if(!item.reconciliation)save('queued','room_wait_budget');
+          if(!item.reconciliation)save('queued',budget.blocked?'room_wait_context':'room_wait_budget');
           continue;
         }
         const target = waitsForFirstMessage
@@ -1955,7 +1963,7 @@ export function openChannel(file, { updates, fetchAttachment = fetchMedia, curre
             others.push(extra); combined.add(extra.id); body+='\n\n'+extra.text;
           }
         }
-        if (budget && content.type==='text' && budget.remaining<=2) {
+        if (budget && content.type==='text' && budget.remaining!==null && budget.remaining<=2) {
           const hint=budget.remaining===1?t('【微信桥】预计已达连续接收上限，回复「继续」恢复接收。','[WXBR] Send /group continue to resume.'):
             t('【微信桥】预计还可接收一条，回复「继续」刷新。','[WXBR] About one more message. Send /group continue.');
           if(body.length+hint.length<4000)body+='\n'+hint;
@@ -1971,7 +1979,15 @@ export function openChannel(file, { updates, fetchAttachment = fetchMedia, curre
           let rejected;
           const state = await transport.send({ onRejected: code => { rejected = code; }, id: item.delivery_id, peer: row.peer, token: target?.token, body,
             ...(attachment && { attachment }) });
-          if (state === 'failed' && roomReply && String(rejected)==='-2' && !isBindingWelcome) { save('queued','room_rejected_-2'); continue; }
+          // iLink can return ret, errcode, or both. Retain the original delivery
+          // and block only this recipient's rejected reply context, including merged replies.
+          if (state === 'failed' && roomReply && item.reply && String(rejected).split('_').includes('-2')) {
+            if (attachment && isBindingWelcome) {
+              run('INSERT OR IGNORE INTO room_media_wait VALUES (?,?)', item.delivery_id,Date.now()+86400000);
+            }
+            save('queued','room_rejected_-2');
+            continue;
+          }
           if (state === 'failed' && attachment && roomReply && isBindingWelcome && rejected) {
             run('INSERT OR IGNORE INTO room_media_wait VALUES (?,?)', item.delivery_id,Date.now()+86400000);
             save('queued','room_rejected_'+rejected);

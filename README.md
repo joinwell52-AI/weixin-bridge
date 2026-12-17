@@ -43,7 +43,7 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.2.18 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.18/weixin-bridge-mcp-0.2.18.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.18)。
+- **离线安装包** — [下载 0.2.19 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.19/weixin-bridge-mcp-0.2.19.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.19)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -57,7 +57,10 @@
 - **重发文章**　发「@小桥 再发一次 HTML」，取回这位助手在本群分享的最近一篇 HTML 文章。私聊文件不会自动带进群。
 - **手机预览**　在「我的文件」中可预览最大 16 MiB 的 HTML。普通网页仅静态展示，禁用脚本和外部资源。只有通过模板校验的微信桥文章可运行内置试算器。下载原件后请只打开可信文件。
 
-### 微信桥 0.2.18
+### 微信桥 0.2.19
+
+- **群聊直接发送**　默认取消每人 10 条的本地上限。微信返回 -2 后，仅暂停该成员的投递。该成员在群里发言或发「继续」，微信桥按顺序补发。其他成员照常接收。
+- **后台恢复**　默认配置下，MCP 运行期间会检查已绑定的后台服务是否退出并尝试恢复。Codex 和 CodexMM 接入时会检查聊天 ID。Excel 默认发送原文件。
 
 - **断线恢复**　Codex 和 CodexMM 的个人桌面队列在提交前遇到临时连接异常时，会保留原问题，原线路恢复后自动提交。看到“原问题已保存”时无需重发。已开始提交的消息只核对原回合，避免重复执行。
 - **连接提示**　区分桌面未打开、检测超时和检测执行失败。单次桌面进程检测最多 15 秒，临时失败再试两次。这个时间仅用于检测连接。
@@ -98,7 +101,7 @@
 
 - **群聊附件** — 每位助手每轮可返回一个文件，最大 16 MiB，支持 HTML、PDF、DOCX、XLSX、PPTX、CSV、MD 和 TXT。微信桥按成员分别排队投递。
 - **重发文件** — 发「@小桥 再发一次 PDF」可取回该助手通过此功能在本群分享的最近一份 PDF。私聊文件不会自动进入群聊。
-- **迟到的回复** — 桌面会话等待超时后，微信桥继续检查原任务，取回答案后再投递。接收额度暂停时，在群里发「继续」恢复接收。
+- **迟到的回复** — 桌面会话等待超时后，微信桥继续检查原任务，取回答案后再投递。群消息默认直接投递，不设 10 条上限。微信返回 `-2` 时，仅暂停该成员的投递。成员在群里发言或发「继续」后，微信桥自动补发被拒和排队的消息。
 
 升级请保留原数据目录，无需重新初始化或扫码。
 
@@ -173,7 +176,15 @@
 
 普通微信真机已验证扫码、文字收发、打开链接、在已有会话中主动通知、接收入站图片，以及同一宿主多聊天窗口按聊天分线路与切换。两个微信账号已接入同一本机 Codex 对话。Windows 安装回归验证了即页预填、修改保存及按原账号回读。CodeFlowMu 接入由项目方确认跑通。[分项验收记录](docs/acceptance.md)
 
+### 微信文件交付
+
+- **Excel** 直接发送可编辑的 `.xlsx` 原文件，在微信里点开预览。只有明确要求 PDF 时才转换。文件分享工具不支持 Excel 链接，不能因此擅自转换格式。
+- **Word、PPT、PDF 和图片** 直接发送原文件或原图。
+- **HTML 文章** 提供在线阅读链接和离线原文件。在线填写、登记或提交数据优先使用即页表单。
+
 ## 快速安装与连接
+
+**Codex / CodexMM 复用微信账号**　同一个微信可以接入多个独立聊天。选择个人线路和已有账号后，微信桥按聊天分别登记。宿主调用 `weixin_connect` 时，`account_id` 指定微信账号，`window_id` 指定目标 Codex 线程。若网关未代填，请在目标聊天的 PowerShell 工具中读取 `$env:CODEX_THREAD_ID`。不要填微信返回的 `conversation_id`、昵称或其他聊天 ID。遇到 ID 错误无需重新扫码。
 
 ### 在 MCP 宿主内一键连接（推荐，跨平台）
 
@@ -189,7 +200,7 @@
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.18) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.19) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -197,7 +208,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.18'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.19'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
