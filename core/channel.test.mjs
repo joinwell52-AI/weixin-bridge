@@ -1909,9 +1909,12 @@ for (const packetLimit of [undefined,3]) test('群消息拒收后保留原文，
   assert.equal(db.prepare("SELECT count(*) n FROM room_messages WHERE body='继续'").get().n,0);
   send('other','新轮次');send('training','遭拒');send('training','暂存');
   await drain(true);assert.equal(sent.length,6);
+  // Even a legacy timer that is already due must not trigger a send after upgrade.
+  db.exec(`CREATE TABLE IF NOT EXISTS room_retry (epoch TEXT,reply TEXT,attempts INTEGER,due INTEGER,PRIMARY KEY(epoch,reply));
+    INSERT OR REPLACE INTO room_retry SELECT epoch,reply,0,1 FROM deliveries WHERE reconciliation='room_rejected_-2'`);
   ch.close();ch=open();
-  await drain();assert.equal(sent.length,6);
-  send('other','继续');await drain();
+  await drain();await drain();assert.equal(sent.length,6);
+  send('other',packetLimit ? '继续' : '我回来了');await drain();
   assert.equal(sent.filter(x=>x.includes('暂存')).length,1);
   assert.deepEqual(sent.slice(6),[sent[5],sent.find(x=>x.includes('暂存'))]);
   assert.match(sent[5],/遭拒/);

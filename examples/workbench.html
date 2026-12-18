@@ -302,7 +302,7 @@
         }
         if (r.budget) {
           detail(text('待发消息 ','Pending deliveries: ')+r.pending);
-          if (r.budget.blocked) detail(text('微信拒收，等待你在本群发言后补发','WeChat rejected delivery. Speak in this group to retry.'));
+          if (r.budget.blocked) detail(text('消息已保留。在本群发言或发「继续」后自动补发','WeChat rejected delivery. Speak in this group to retry.'));
           else if (r.budget.paused) detail(text('在本群发言或回复「继续」恢复接收','Send a message or /group continue to resume.'));
           else if (Number.isFinite(r.budget.remaining)) detail(text('本机设置的剩余发送次数 ','Local sends remaining: ')+r.budget.remaining);
         }

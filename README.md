@@ -1,9 +1,11 @@
+<p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.md">简体中文</a> &nbsp; | &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md">English</a></strong></p>
+
 <p align="center">
-  <img src="docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="340">
+  <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="220">
 </p>
 <h1 align="center">微信桥 · Weixin Bridge MCP</h1>
-<p align="center"><strong>微信桥 + CodexMM，让多个 AI 模型在同一个微信窗口里聊天。点名提问、对比答案，或让小桥汇总大家的建议。</strong></p>
-<p align="center">把普通微信接到 Antigravity IDE、Codex、Cursor 和其他兼容的 AI 宿主——一个聊天一条线路，手机上随时切换、继续原来的对话。</p>
+<p align="center"><strong>微信桥 + CodexMM，让多个 AI 模型在同一个微信窗口里聊天。</strong></p>
+<p align="center"><strong>Use Weixin Bridge + CodexMM to chat with multiple AI models in one WeChat conversation.</strong></p>
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
   <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub 发布" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
@@ -11,7 +13,28 @@
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
 </p>
 
-**简体中文** · [English](README.en.md) · [多模型群聊](#codexmm) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [快速安装](#快速安装与连接) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
+## 快速上手 · Quick start
+
+| 功能 | Features |
+| --- | --- |
+| **个人聊天**　在微信里切换电脑上的对话，接着上次的话题聊。 | **Personal chats** — Switch between desktop conversations in WeChat and pick up where you left off. |
+| **多模型群聊**　用 CodexMM 给助手分配不同模型，点名提问或让小桥汇总。 | **Multi-model groups** — Assign models in CodexMM, mention an assistant or ask Xiaoqiao to summarize the discussion. |
+| **文件与表单**　收发图片和文件，在手机工作台填写表单。 | **Files and forms** — Exchange images and documents and fill out forms on your phone. |
+
+**首次安装 · First install** &nbsp; Node.js 22.13+
+
+```sh
+npm install -g --ignore-scripts weixin-bridge-mcp
+```
+
+1. 在 Codex、Cursor、Antigravity IDE 等 MCP 客户端添加本地 stdio 服务，启动命令填 `weixin-bridge-mcp`。<br>
+   Add a local stdio server in Codex, Cursor, Antigravity IDE or another MCP client. Set the command to `weixin-bridge-mcp`.
+2. 在目标聊天里说「连接微信」，选择个人或群聊线路。首次连接时扫码确认，再在微信里发「你好」。<br>
+   Ask the assistant in the chat you want to connect to run `weixin_connect`. Choose a personal or group route. For a new account, scan the QR code, confirm and send “Hello” in WeChat.
+
+[中文使用手册](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/user-manual.md) · [English user guide](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/user-manual.en.md) · [Full installation instructions](https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md#quick-start--installation)
+
+[多模型群聊](#codexmm) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [快速安装](#快速安装与连接) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
 
 ![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
 
@@ -43,7 +66,7 @@
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.2.19 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.19/weixin-bridge-mcp-0.2.19.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.19)。
+- **离线安装包** — [下载 0.2.20 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.20/weixin-bridge-mcp-0.2.20.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.20)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -59,7 +82,9 @@
 - **重发文章**　发「@小桥 再发一次 HTML」，取回这位助手在本群分享的最近一篇 HTML 文章。私聊文件不会自动带进群。
 - **手机预览**　在「我的文件」中可预览最大 16 MiB 的 HTML。普通网页仅静态展示，禁用脚本和外部资源。只有通过模板校验的微信桥文章可运行内置试算器。下载原件后请只打开可信文件。
 
-### 微信桥 0.2.19
+### 微信桥 0.2.20
+
+- **双语上手指南**　GitHub 和 npm 首页提供中英文功能介绍、安装命令和使用手册入口。
 
 - **群聊直接发送**　默认取消每人 10 条的本地上限。微信返回 -2 后，仅暂停该成员的投递。该成员在群里发言或发「继续」，微信桥按顺序补发。其他成员照常接收。
 - **后台恢复**　默认配置下，MCP 运行期间会检查已绑定的后台服务是否退出并尝试恢复。Codex 和 CodexMM 接入时会检查聊天 ID。Excel 默认发送原文件。
@@ -202,7 +227,7 @@
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.19) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.20) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -210,7 +235,7 @@
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.19'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.20'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
