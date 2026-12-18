@@ -49,6 +49,8 @@
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
+<h1 align="center"><a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">Is Weixin Bridge worth using?</a></h1>
+
 ## Group HTML articles · Read online or save offline
 
 With the default workspace enabled, each group member gets the HTML attachment and a separate HTTPS link. Tap the link to view images, charts and the calculator, or save the attachment for offline use. Links expire after one hour by default (`formLinkTtlSeconds`). Anyone with the link can read the article, so keep it private. If the relay is offline, the attachment still queues and the link waits up to 24 hours.
