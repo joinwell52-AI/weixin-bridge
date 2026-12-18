@@ -13,6 +13,8 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-087c62?style=flat-square"></a>
 </p>
 
+<p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/discussions/new?category=q-a">Ask a question</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/issues/new">Report an issue</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/compare">Open a pull request</a></strong></p>
+
 [Multi-model chat](#codexmm-group) · [Where to find Weixin Bridge](#where-to-find-weixin-bridge) · [Quick start](#quick-start--installation) · [User guide and tools](docs/user-manual.en.md) · [Verification](#verification)
 
 ![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
