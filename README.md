@@ -15,6 +15,8 @@
 
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/discussions/new?category=q-a">提问</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/issues/new">问题反馈</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/compare">提交 PR</a></strong></p>
 
+<p align="center"><a href="https://joinwell52-ai.github.io/weixin-bridge/"><img src="docs/assets/workbench-preview.png" width="600" alt="微信桥 · 在手机工作台选择对话和文件"></a></p>
+
 ## 快速上手 · Quick start
 
 | 功能 | Features |
