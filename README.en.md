@@ -4,8 +4,15 @@
   <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="220">
 </p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
-<p align="center"><strong>Use Weixin Bridge + CodexMM to chat with multiple AI models in WeChat. Ask one assistant, compare replies or get a joint answer.</strong></p>
-<p align="center">Connect personal WeChat to Antigravity IDE, Codex, Cursor, and other compatible AI hosts — one chat, one switchable route, right from your phone.</p>
+<p align="center"><strong>Continue your desktop Codex or Cursor conversation from WeChat.</strong></p>
+<p align="center">Weixin Bridge is an open-source MCP tool. Send instructions from your phone while your computer does the work. The Codex desktop queue can also send files back to WeChat.</p>
+
+**Try it**　[Connect your personal WeChat account](#quick-start--installation). Ask Codex on your computer to draft three paragraphs. Then send “Remove the second paragraph and send me the rest as a TXT file” in WeChat. Open the file on your phone and check that paragraphs one and three remain.
+
+Keep your computer awake and online with Codex running. CodexMM is optional. Use it to give different assistants different models for group tasks.
+
+If this helped, consider starring the project. If you get stuck, tell us which client you used and which step failed.
+
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
   <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
