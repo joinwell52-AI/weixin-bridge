@@ -4,8 +4,15 @@
   <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="220">
 </p>
 <h1 align="center">微信桥 · Weixin Bridge MCP</h1>
-<p align="center"><strong>微信桥 + CodexMM，让多个 AI 模型在同一个微信窗口里聊天。</strong></p>
-<p align="center"><strong>Use Weixin Bridge + CodexMM to chat with multiple AI models in one WeChat conversation.</strong></p>
+<p align="center"><strong>出门后，在个人微信里接着用电脑上的 Codex 和 Cursor。</strong></p>
+<p align="center">微信桥是一个开源 MCP 工具。手机上发消息，电脑接着做。使用 Codex 桌面队列时，做好的文件还能发回微信。</p>
+
+**第一次试用**　[安装并连接个人微信](#快速安装与连接)。在电脑上让 Codex 写三段话，接着在微信里说「删掉第二段，把剩下的存成 TXT 发我」。打开文件，看看第一段和第三段还在不在。
+
+电脑需保持唤醒、联网，Codex 需保持运行。个人续聊无需另装 CodexMM。想让不同模型分工，可以再看[多模型群聊](#codexmm)。
+
+如果这个小实验帮到了你，欢迎点一下右上角的 Star。遇到问题，请在下方反馈使用的客户端和卡住的步骤。
+
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
   <a href="https://github.com/joinwell52-AI/weixin-bridge/releases"><img alt="GitHub 发布" src="https://img.shields.io/github/v/release/joinwell52-AI/weixin-bridge?style=flat-square&amp;label=release&amp;color=087c62"></a>
