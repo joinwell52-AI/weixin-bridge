@@ -139,6 +139,15 @@
         <p id="file-help" class="instructions">在原微信会话发「工作台」，点微信桥发来的专属入口。</p>
         <a class="open" id="open-files" href="/workbench/files" data-en="Open My files" hidden>打开我的文件</a>
       </section>
+      <section class="panel" id="notices-panel" aria-labelledby="notices-heading" hidden>
+        <h2 id="notices-heading" data-en="My notifications">我的通知</h2>
+        <p class="status" id="notices-status"></p>
+        <p id="notices-types"></p>
+        <p id="notices-quiet"></p>
+        <h3 data-en="Recent notifications">最近通知</h3>
+        <ul id="notices-list"></ul>
+        <p class="instructions" data-en="Manage notifications in Weixin Bridge settings on your computer. Platform acceptance does not confirm receipt.">请在电脑「微信桥设置」管理通知。平台受理不代表手机已收到。</p>
+      </section>
       <section class="panel" id="members-panel" aria-labelledby="members-heading" hidden>
         <h2 id="members-heading" data-en="Members &amp; Group Chats">成员与群聊</h2>
         <p class="status" id="room-status" role="status"></p>
@@ -191,7 +200,38 @@
     let selecting = false;
     let selectionError = false;
     const text = (chinese, translated) => english ? translated : chinese;
+    function renderNotices(info) {
+      const panel = document.getElementById('notices-panel');
+      const items = document.getElementById('notices-list');
+      panel.hidden = !info;
+      items.replaceChildren();
+      for (const id of ['notices-status','notices-types','notices-quiet']) document.getElementById(id).textContent = '';
+      if (!info) return;
+      const modes = {follow:text('默认','Default'),custom:text('自定义','Custom'),off:text('全部关闭','Opted out'),
+        pending:text('待电脑端授权','Awaiting authorization'),legacy:text('保留原授权','Existing permissions')};
+      const types = {completion:text('任务完成','Completion'),scheduled:text('定时汇报','Reports'),alert:text('异常提醒','Alerts'),
+        approval:text('审批确认','Approvals'),progress:text('任务进度','Progress'),files:text('图片和文件','Attachments')};
+      const states = {queued:text('排队中','Queued'),sending:text('发送中','Sending'),accepted:text('平台已受理','Accepted'),
+        expired:text('已过期','Expired'),failed:text('未发出','Failed'),unknown:text('回执未知','Unconfirmed')};
+      document.getElementById('notices-status').textContent =
+        [info.enabled ? text('已开启','On') : text('已关闭','Off'),modes[info.mode]].join(' · ');
+      document.getElementById('notices-types').textContent = info.types.map(k=>types[k]).join(english?', ':'、');
+      const q = info.quiet;
+      document.getElementById('notices-quiet').textContent = q
+        ? (q.active?text('正在免打扰','Quiet hours active'):text('免打扰','Quiet hours'))+' · '+q.start+'–'+q.end+text('（电脑时间）',' (computer time)')
+        : info.enabled?text('未开启免打扰','Quiet hours off'):'';
+      for (const n of info.recent) {
+        const li = document.createElement('li');
+        const time = new Date(n.created).toLocaleString(english?'en-GB':'zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
+        li.textContent = [time,n.label,types[n.kind],states[n.state]].filter(Boolean).join(' · ');
+        items.append(li);
+      }
+      if (!items.children.length) {
+        const li=document.createElement('li');li.textContent=text('暂无通知','No notifications yet');items.append(li);
+      }
+    }
     function render() {
+      renderNotices(profile?.notifications);
       const nickname = profile?.preferredName;
       title.textContent = nickname
         ? text(nickname + '的工作台', nickname + '’s workspace')

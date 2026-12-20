@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { notificationProfile } from '../../core/notifications.mjs';
 import { groupBudget } from '../../core/group-policy.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -122,6 +123,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           const row = account.get(item.account);
           if (row?.epoch !== epoch) return { conversations: [] };
           const linked = boundConversationConfig(item, row.conversation, conversationEnv);
+          const notifications = notificationProfile(db,item.account,epoch);
           const profile = linked ? readConversationProfile(linked.config, linked.env, language) : { conversations: [] };
           const hasPreferences = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_preferences'").get();
           const preferredName = profile.preferredName ?? (hasPreferences
@@ -212,10 +214,10 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             const conversations = merged.map(({ route_key, label }) => ({
               name: route_key, label, selected: route_key === activeKey, listening: true
             }));
-            return { ...profile, conversations, ...(preferredName && { preferredName }), waitingWindows,
+            return { ...profile, notifications, conversations, ...(preferredName && { preferredName }), waitingWindows,
               selfAccount: item.account, members, rooms, personalAiRoutes, canSelect: conversations.length > 0 };
           }
-          return { ...profile, ...(preferredName && { preferredName }), waitingWindows,
+          return { ...profile, notifications, ...(preferredName && { preferredName }), waitingWindows,
             selfAccount: item.account, members, rooms, personalAiRoutes,
             canSelect: Boolean(linked && existsSync(conversationState(linked.config, linked.env).stateFile)) };
         },

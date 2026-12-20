@@ -1003,14 +1003,15 @@ test('个人线路断线跨重启保留原文，提交后仅查回执，长回�
   let b=start();
   b.receive({account_id:'wx',conversation_id:'chat',event_id:'original',can_reply:true,content:{type:'text',text:original}});
   await b.tick();await b.idle();await b.tick();assert.equal(tries,1);
-  assert.match(sent[0],/自动提交/u);
+  // 尚未提交的临时连接失败只在后台静默重试，不再向微信推送“原问题已保存”提示。
+  assert.equal(sent.length,0);
   now+=60001;b=start();await b.tick();await b.idle();
-  assert.match(sent[1],/不会重复提交/u);
+  assert.match(sent[0],/不会重复提交/u);
   now+=60001;b=start();await b.tick();await b.idle();
   b=start();await b.tick();await b.idle();
   assert.equal(tries,3);assert.equal(dispatches,1);
   assert.equal(attempts.length,2);assert.equal(attempts[0],attempts[1]);
-  assert.equal(sent.length,5);
+  assert.equal(sent.length,4);
   assert.ok(sent.every(v=>v.length<=4000 && v.isWellFormed()));
-  assert.ok(sent.slice(2).map((v,i)=>v.replace('【'+(i+1)+'/3】','')).join('').endsWith(answer));
+  assert.ok(sent.slice(1).map((v,i)=>v.replace('【'+(i+1)+'/3】','')).join('').endsWith(answer));
 });

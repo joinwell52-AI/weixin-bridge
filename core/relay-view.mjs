@@ -1,6 +1,7 @@
+import {noticeStyle,noticePanel,noticeScript} from './notification-view.mjs';
 export function relayView(nonce){
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>微信桥设置 · 转发服务</title>
+<title>微信桥设置 · 转发服务与主动通知</title>
 <style nonce="${nonce}">
 *{box-sizing:border-box}body{margin:0;background:#f4f7f8;color:#162d36;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}
 header{background:white;border-bottom:1px solid #e1e8ea}header div,main{max-width:900px;margin:auto;padding:0 24px}
@@ -20,9 +21,10 @@ button:hover{background:#f0f5f5}.primary{background:#00796a;color:white;border-c
 button:disabled{opacity:.55;cursor:wait}#feedback{color:#006659;min-height:24px;margin:12px 0}#feedback.error{color:#b32d28}
 #custom{margin-top:18px;padding-top:16px;border-top:1px solid #e5ebee}footer{flex-wrap:wrap}footer a{font-size:13px}
 @media(max-width:630px){header div,main{padding-left:14px;padding-right:14px}section{padding:15px}.grid{grid-template-columns:1fr}footer a{margin-left:0}#pending{margin-left:0}}
+${noticeStyle}
 </style>
 <header><div><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#00796a"/><path d="M6 24v-9m24 9v-9M6 19Q18 3 30 19M6 24Q18 8 30 24" stroke="white" stroke-width="2.4" stroke-linecap="round"/></svg>微信桥设置<small>WXBR　·　仅本机可访问</small></div></header>
-<main><h1>转发服务</h1><p>用于在微信中打开工作台、表单、文章和文件。普通聊天无需公网转发。</p>
+<main>${noticePanel}<div id="relayPanel"><h1>转发服务</h1><p>用于在微信中打开工作台、表单、文章和文件。普通聊天无需公网转发。</p>
 <div class="live" role="status"><b id="live">正在读取运行状态…</b><span id="host"></span><span id="pending" hidden></span></div>
 <form id="form"><section><h2>选择转发方式</h2>
 <div class="grid">
@@ -40,9 +42,9 @@ button:disabled{opacity:.55;cursor:wait}#feedback{color:#006659;min-height:24px;
 </div><p>私钥留在本机。请先在服务器上配置 HTTPS 和反向代理，转发至 127.0.0.1:<span id="port">18790</span>。</p></div>
 <div id="feedback" role="status" aria-live="polite"></div>
 <footer><button type="button" id="test">测试连接</button><button type="submit" class="primary">保存设置</button><a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/mobile-pages.md#使用自有服务器转发" rel="noreferrer" target="_blank">查看部署说明 ↗</a></footer>
-</section><p class="hint">保存后仅切换转发服务，保留微信绑定和群聊。已有分享链接将等待到期。此页面 30 分钟后失效。</p></form></main>
+</section><p class="hint">保存后仅切换转发服务，保留微信绑定和群聊。已有分享链接将等待到期。此页面 30 分钟后失效。</p></form></div></main>
 <script nonce="${nonce}">
-const $=id=>document.getElementById(id),form=$('form'),buttons=[...document.querySelectorAll('button')];
+const $=id=>document.getElementById(id),form=$('form'),buttons=[...form.querySelectorAll('button')];
 let loaded=false,working=false;
 function say(text,error=false){$('feedback').textContent=text;$('feedback').className=error?'error':''}
 function mode(){return Number(form.elements.mode.value)}
@@ -55,8 +57,8 @@ function values(){
  return {relayMode:mode(),origin:$('origin').value.trim(),tunnel:{host:$('sshHost').value.trim(),user:$('user').value.trim(),
  sshPort:$('sshPort').valueAsNumber,remotePort:$('remotePort').valueAsNumber,identityFile:$('identityFile').value.trim(),knownHostsFile:$('knownHostsFile').value.trim()}}
 }
-async function api(action){
- const r=await fetch(location.pathname,{method:'POST',headers:{'X-WXBR':'${nonce}','Content-Type':'application/json'},body:JSON.stringify({action,config:values()})});
+async function api(action,config=values()){
+ const r=await fetch(location.pathname,{method:'POST',headers:{'X-WXBR':'${nonce}','Content-Type':'application/json'},body:JSON.stringify({action,config})});
  const data=await r.json();if(!r.ok)throw Error(data.message||'请重新打开设置页面。');return data
 }
 function show(data){
@@ -87,6 +89,7 @@ async function act(action,target){
 form.addEventListener('input',()=>{toggle();say('有未保存的修改。')});
 form.onsubmit=e=>{e.preventDefault();act('save')};$('test').onclick=()=>act('test');
 document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>act('pick',b.dataset.pick));
+${noticeScript}
 act('status');const timer=setInterval(async()=>{if(!working&&loaded){try{show(await api('status'))}catch{clearInterval(timer);say('页面已失效，请重新打开微信桥设置。',true)}}},6000);
 </script></html>`;
 }

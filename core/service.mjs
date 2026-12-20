@@ -404,7 +404,7 @@ async function main() {
         channel?.invoke(configuration.grants.get('local'),'weixin_channel_status',{}).accounts
           .some(a=>a.account_id===id && a.state==='online'));
     }
-    channel = openChannel(join(directory, 'channel.sqlite'), { updates, currentChat: setup && !adapter, workspaceEnabled, language });
+    channel = openChannel(join(directory, 'channel.sqlite'), { notificationGrants:configuration?.grants, updates, currentChat: setup && !adapter, workspaceEnabled, language });
     if (mode === 'revoke') {
       const credentials = storage(id);
       channel.revoke(id);

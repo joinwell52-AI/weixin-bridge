@@ -33,6 +33,7 @@
 | --- | --- |
 | **个人聊天**　在微信里切换电脑上的对话，接着上次的话题聊。 | **Personal chats** — Switch between desktop conversations in WeChat and pick up where you left off. |
 | **多模型群聊**　用 CodexMM 给助手分配不同模型，点名提问或让小桥汇总。 | **Multi-model groups** — Assign models in CodexMM, mention an assistant or ask Xiaoqiao to summarize the discussion. |
+| **主动通知**　一次授权，同一微信账号的多条线路共用设置。 | **Proactive notifications** — Authorize once per account and view delivery status in the mobile workspace. |
 | **文件与表单**　收发图片和文件，在手机工作台填写表单。 | **Files and forms** — Exchange images and documents and fill out forms on your phone. |
 
 **首次安装 · First install** &nbsp; Node.js 22.13+
@@ -53,6 +54,16 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 ![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
 
 <a id="codexmm"></a>
+
+## 主动通知
+
+在电脑上说「微信桥设置」，打开「主动通知」。先选微信账号，打开「允许主动通知」并保存。同一账号的所有聊天线路共用一份设置，收到通知不会切换当前对话。
+
+- **全局默认** 初始接收任务完成、定时汇报、异常提醒、审批确认以及图片和文件。任务进度和免打扰初始关闭。
+- **按账号调整** 打开「自定义」可单独设置。取消自定义并保存，恢复全局默认。关闭主动通知会保留自定义内容，普通聊天照常收发。升级后原有专用授权保持原范围，直到你主动修改。
+- **手机查看** 在微信发「工作台」，打开「我的通知」，查看接收类型、免打扰和最近五条通知的投递状态。提供来源线路的通知会显示线路名称。权限只在电脑端修改。
+
+先在个人线路发一条消息，再用电脑上的「发送测试通知」核对收件。免打扰按电脑时间计算，期间的通知会排队。定时任务由宿主安排，微信桥负责投递。平台受理后仍需在微信确认收件。
 
 ## 微信桥 + CodexMM｜在微信里和多个 AI 模型聊天
 
@@ -80,7 +91,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.2.20 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.20/weixin-bridge-mcp-0.2.20.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.20)。
+- **离线安装包** — [下载 0.2.21 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.21/weixin-bridge-mcp-0.2.21.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.21)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -96,14 +107,16 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 - **重发文章**　发「@小桥 再发一次 HTML」，取回这位助手在本群分享的最近一篇 HTML 文章。私聊文件不会自动带进群。
 - **手机预览**　在「我的文件」中可预览最大 16 MiB 的 HTML。普通网页仅静态展示，禁用脚本和外部资源。只有通过模板校验的微信桥文章可运行内置试算器。下载原件后请只打开可信文件。
 
-### 微信桥 0.2.20
+### 微信桥 0.2.21
+
+- **主动通知**　新增全局默认、账号自定义、免打扰和个人工作台「我的通知」。
 
 - **双语上手指南**　GitHub 和 npm 首页提供中英文功能介绍、安装命令和使用手册入口。
 
 - **群聊直接发送**　默认取消每人 10 条的本地上限。微信返回 -2 后，仅暂停该成员的投递。该成员在群里发言或发「继续」，微信桥按顺序补发。其他成员照常接收。
 - **后台恢复**　默认配置下，MCP 运行期间会检查已绑定的后台服务是否退出并尝试恢复。Codex 和 CodexMM 接入时会检查聊天 ID。Excel 默认发送原文件。
 
-- **断线恢复**　Codex 和 CodexMM 的个人桌面队列在提交前遇到临时连接异常时，会保留原问题，原线路恢复后自动提交。看到“原问题已保存”时无需重发。已开始提交的消息只核对原回合，避免重复执行。
+- **断线恢复**　Codex 和 CodexMM 的个人桌面队列在提交前遇到临时连接异常时，会保留原问题并在后台静默重试，原线路恢复后自动提交，不再推送“桌面检测超时/原问题已保存”一类提示。已开始提交的消息只核对原回合，避免重复执行。
 - **连接提示**　区分桌面未打开、检测超时和检测执行失败。单次桌面进程检测最多 15 秒，临时失败再试两次。这个时间仅用于检测连接。
 - **长回复**　个人聊天的文字回复超过 4000 个 UTF-16 代码单元时，微信桥会优先按换行拆分并标注序号。每段单独记录投递回执，入队中断后可从未完成的段落继续。微信平台受理不代表手机已读。
 
@@ -241,7 +254,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.20) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.21) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -249,7 +262,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.20'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.2.21'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

@@ -109,7 +109,7 @@ if (useDefaultProfile && !forms) {
 }
 const settingsTool = {
   name:'weixin_relay_settings',
-  description:localize(language,'用户在电脑说「微信桥设置」「打开微信桥设置」或要求设置转发时，在本机浏览器打开微信桥设置，选择免费或自建转发。只能由电脑用户在页面上修改配置，不向微信发送管理链接。','Open local relay settings in the desktop browser. Never forward the administration URL.'),
+  description:localize(language,'用户在电脑说「微信桥设置」「打开微信桥设置」或要求设置主动通知、转发时，在本机浏览器打开微信桥设置，设置主动通知或选择转发方式。只能由电脑用户在页面上修改配置，不向微信发送管理链接。','Open local notification and relay settings in the desktop browser. Never forward the administration URL.'),
   inputSchema:{type:'object',properties:{},additionalProperties:false}
 };
 let settingsPage;
@@ -423,6 +423,11 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
         output = { ...output, mode: 'codex-queue', next_action: online ? 'check_queue_listener' : 'finish_wechat_pairing',
           message: localize(language, 'Codex 线路由微信桥通过 Queue 自动续聊，扫码后请在微信发「你好」。无需另挂静默等待。',
             'The bridge handles this Codex chat through Queue. Send Hello after pairing. Do not start a second listener.') };
+      }
+      if (!args.reuse && ['pairing','online'].includes(output.state)) {
+        output.notification_setup = localize(language,
+          '请提示用户可在电脑「微信桥设置 → 主动通知」选择此微信账号，打开主动通知，按需自定义。无需逐条线路配置。',
+          'Manage notifications for this account in desktop Weixin Bridge settings. Confirm defaults or customize once for all routes.');
       }
     } else {
       if (windowTools.length && routerOnlyTools.has(name)) throw new RequestError('window_route_required');

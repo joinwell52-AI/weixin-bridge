@@ -84,7 +84,7 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 
 相同宿主、账号绑定及请求编号内，同一会话、回复引用和规范化内容复用原投递。重复编号配不同内容返回 `conflict`。投递状态包括 `queued`、`sending`、`accepted`、`failed`、`unknown`、`expired`。平台返回成功码或有效服务端消息 ID 时为 `accepted`，手机收到和打开页面需单独核验。请求可能已发出而回执丢失时，保持 `unknown` 并停止重发。通道有查询能力时以投递 ID 对账。停服时，仅已开始发送且回执未确认的投递记为未知，尚未开始的项保留在队列中。当前 iLink 路径没有已确认可用的查询 API，故记录 `reconciliation: "unsupported"`。
 
-主动通知须由管理员给宿主启用 `allowProactive`，且原会话至少收到一条带微信上下文的消息。此时省略 `reply_to` 使用该会话最新可用的上下文，平台仍可拒绝。当前启用扫码主体的一对一机器人会话、文本和 HTTPS 链接。为宿主配置附件目录后，可收发图片与文件。[腾讯公开协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)
+主动通知须在本机设置页授权或由管理员给宿主启用 `allowProactive`，且原会话至少收到一条带微信上下文的消息。此时省略 `reply_to` 使用该会话最新可用的上下文，平台仍可拒绝。当前启用扫码主体的一对一机器人会话、文本和 HTTPS 链接。为宿主配置附件目录后，可收发图片与文件。[腾讯公开协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md)
 
 使用 `weixin_connect` 或 `setup` 的默认安装流程时，扫码页提示在原微信会话发「你好」。欢迎语在绑定事务中入队，每次绑定只创建一条。收到首条带回复上下文的消息后，通道自动使用该上下文发送欢迎语。手工 `bind` 或 `connect <account_id>` 保留原有的主动欢迎语流程。可通过 `welcome_state` 核对平台结果，`accepted` 表示平台受理，真机实收需另行确认。 [腾讯发送协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md#sendmessage)
 
@@ -110,3 +110,11 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 ### 微信内登记个人 AI
 
 在目标群聊发送「登记我的AI」，按私下返回的序号回复「登记我的AI 1 老朱助手」。检查群名和个人线路，5 分钟内回复「确认登记AI」或「取消登记AI」。群主自己登记立即生效。其他成员申请后，群主在同一群聊发「待审批AI」，再发「批准AI 老朱助手」。发「群成员」查看，发「撤销AI 老朱助手」撤销。被点名时，问题和最近最多 20 条群消息进入该个人聊天，回答公开给当前在群内的成员。无需工作台或公网转发。
+
+## 主动通知接口
+
+默认配置下用 `weixin_relay_settings` 打开本机设置页，设定全局默认和各微信账号的接收策略。授权账号共享其全部线路的设置，发送方仍须有对应账号权限。已授权任务调用 `weixin_send_message` 时省略 `reply_to`，使用 `notification_type` 指定 `completion`（完成）、`scheduled`（定时）、`alert`（异常）、`approval`（审批确认）或 `progress`（进度）。旧调用按页面设置的默认类型处理，初始为 completion。指定 `reply_to` 时请勿同时传通知类型。复用原 request_id 查询同一投递，使用 weixin_delivery_status 查看结果。
+
+未启用返回 reply_required，无个人来信上下文返回 no_reply_context，类型或附件被禁止时返回 notification_disabled 或 notification_media_disabled。独立宿主须先有 allowProactive 授权，设置页只能在其授权范围内调整。
+
+传入 `notification_route` 时使用实际登记的来源线路 ID（个人聊天的 window_id 或群聊的 room:… 线路标识）。文字通知会自动标注来源和类型。未提供时保留原有投递行为，不用当前选中的线路冒充来源。群后台任务按目标成员逐个投递，使用各自的账号、会话和 request_id。微信桥检查来源绑定、群成员资格及每位接收人的策略。普通回复沿用 reply_to，不传通知参数。

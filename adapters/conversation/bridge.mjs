@@ -420,11 +420,10 @@ export function createConversationBridge({ store, channel, ask, account, convers
           retryAt:retryClock()+Math.min(60000,5000*2**Math.min(retries-1,4)),
           connectionRetries:retries,connectionError:reason,connectionNotice:notice});
         cancelNotice(id);
-        if(saved.connectionNotice!==notice){
-          const detail=reason==='codex_probe_timeout'?'桌面检测超时':reason==='codex_desktop_closed'?'桌面端未打开':reason==='codex_probe_failed'?'桌面检测失败':'连接暂时中断';
-          void notify(id,unsent?t('Codex '+detail+'。原问题已保存，恢复后自动提交，无需重发。',
-            'Codex is unavailable. Your question is saved and will be submitted once connected.')
-            :t('正在核对 Codex 原问题的回复，微信桥不会重复提交，请勿重发。',
+        // 尚未提交的原问题由后台静默重试，不再推送“桌面检测超时/原问题已保存”一类提示。
+        // 只有已经开始提交的消息才提示正在核对原回复，避免重复提交。
+        if(!unsent && saved.connectionNotice!==notice){
+          void notify(id,t('正在核对 Codex 原问题的回复，微信桥不会重复提交，请勿重发。',
             'Checking the original Codex reply without resubmitting. Please do not resend.'),notice);
         }
         return;

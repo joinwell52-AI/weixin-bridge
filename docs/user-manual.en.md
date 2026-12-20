@@ -133,3 +133,14 @@ My Files offers static HTML previews up to 16 MiB. Only a verified bridge articl
 Send “@collab @Alice @Bob Which plan should we choose?” to invite only those approved assistants. Send /members to check names and /collab status for a private progress report. The workbench shows owners, recent assignments, queued deliveries and the reason for any pause.
 
 Group messages are sent without a default packet ceiling. Set WX_GROUP_PACKET_LIMIT to 2–100 only to opt into a local cap. Restart the service after changes. After WeChat rejects a packet with -2, that recipient’s rejected and later messages wait for fresh inbound activity. Send /group continue or speak in that group to resume in order. There are no timed retries for -2. Restarting does not clear a rejection. Use /group missed to check confirmed failures. Media may expire. Unknown deliveries are never blindly replayed. Acceptance does not prove receipt on the phone.
+
+## Proactive notifications
+
+Open Weixin Bridge settings on the computer and select 主动通知. Choose global defaults or a linked WeChat account. Confirm permissions once per account for all its routes. Upgrades preserve previous sender grants until you explicitly change the account policy.
+
+- Authorized accounts use global defaults automatically unless customized. Turn off customization to restore defaults. Completion, scheduled reports, alerts, approval requests and attachments are initially selected. Progress and quiet hours are off.
+- Custom settings apply only to this account. Opting out leaves normal replies and public group messages intact.
+- Quiet hours use the computer clock and may cross midnight. Queued notifications resume afterward, subject to a fresh permission check. Schedule tasks in the host.
+- Send a personal message first. The test button sends a real notification. Verify receipt in WeChat.
+
+Send /workbench and open My notifications to view your policy, categories, quiet hours and the last five notifications. This view is read-only. Receiving a notice does not switch your active route.
