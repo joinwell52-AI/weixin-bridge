@@ -48,7 +48,7 @@ export async function notificationSettings(directory,action,input){
       }
       options.push(entry);
       if(action==='notify-list'||input?.id!==row.id||input?.epoch!==row.epoch)continue;
-      if(['queue-approval-on','queue-approval-off','notify-start','notify-stop','notify-run'].includes(action))return await taskAction(db,row,hosts,action,input,context);
+      if(['desktop-approval-on','desktop-approval-off','queue-approval-on','queue-approval-off','notify-start','notify-stop','notify-run'].includes(action))return await taskAction(db,row,hosts,action,input,context);
       if(action==='notify-save'){
         if(typeof input.enabled!=='boolean'||typeof input.custom!=='boolean')fail('请检查通知开关。');
         const nextMode=input.enabled?(input.custom?'custom':'follow'):(input.custom?'muted':'off');

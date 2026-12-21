@@ -36,7 +36,7 @@ async function fixture(t){
  const remote=(command,signal)=>requestOperation({port:String(server.address().port),secret:host.secret},{...args,command},signal);
  return {dir,input,args,policy,ask,drain,sent,db,remote,channel};
 }
-const code=text=>text.match(/同意 ([0-9]{6})/)[1];
+const code=text=>text.match(/(?:编号|同意) ([0-9]{6})/)[1];
 test('ten concurrent permissions, out-of-order decisions, wrong sender, duplicate and list',async t=>{
  const {ask,drain,input,sent,db}=await fixture(t);
  const jobs=Array.from({length:10},()=>ask());
@@ -215,4 +215,54 @@ test('desktop worker routes both numbered replies to their own pending operation
   await until(()=>sent.some(m=>m.includes(i?'DENIED':'ALLOWED')));
  }
  assert.deepEqual(decisions,[true,false]);
+});
+test('desktop approval stays private on another route, revokes and persists beyond 30 minutes',async t=>{
+ const {channel,db,input,sent,dir,drain}=await fixture(t);
+ const {queueAuthorized}=await import('./operation-approval.mjs');
+ const {registerQueue}=await import('../adapters/conversation/desktop-queue.mjs');
+ const {hookAnswer,composerTurn}=await import('./desktop-approval.mjs');
+ const row=channel.account('a'),route='desktop-test',host={id:'local',accounts:['a']};
+ registerQueue(db,row,{sessionId:route,name:'Desktop'});
+ db.prepare('INSERT INTO queue_approval_routes VALUES(?,?,?)').run(row.epoch,route,0);
+ assert.equal(queueAuthorized(db,row.epoch,route,Date.now()+31*60000),true);
+ db.prepare('INSERT OR REPLACE INTO active_windows VALUES(?,?,?,?)').run(row.epoch,'other','Other',Date.now());
+ const ask=(identity='xyz')=>channel.requestDesktopOperation(host,{route,identity,command:'Write-Output WXBR-TEST'},new AbortController().signal);
+ assert.equal(ask(),null);
+ db.prepare('INSERT INTO desktop_approval_routes VALUES(?,?,?)').run(row.epoch,route,'xyz');
+ assert.equal(ask('wrong'),null);
+ for(const what of ['同意','拒绝','撤权']){
+  const pending=ask();await drain();
+  const id=code(sent.at(-1));
+  if(what==='撤权')db.exec('DELETE FROM desktop_approval_routes');
+  input((what==='拒绝'?'拒绝 ':'同意 ')+id);
+  assert.equal(hookAnswer(await pending).hookSpecificOutput.decision.behavior,what==='同意'?'allow':'deny');
+ }
+ assert.deepEqual(hookAnswer(null),{});
+ const file=join(dir,'log');
+ for(const source of ['composer','queue','automation_heartbeat_scheduled']){
+  writeFileSync(file,JSON.stringify({type:'event_msg',payload:{type:'task_started',turn_id:'t',turn_attribution:{turn_trigger:source}}}));
+  assert.equal(composerTurn(file,'t'),source==='composer');
+  assert.equal(composerTurn(file,'another'),false);
+ }
+});
+
+test('desktop permission input accepts explicit escalation but rejects scope changes',async()=>{
+ const {validDesktopTool}=await import('./desktop-approval.mjs');
+ const x={command:'Write-Output WXBR-TEST',description:'test',sandbox_permissions:'require_escalated'};
+ assert.equal(validDesktopTool(x),true);
+ for(const extra of [{prefix_rule:['node']},{sandbox_permissions:'unknown'},{command:'echo x; echo y'},{cwd:'elsewhere'}])
+   assert.equal(validDesktopTool({...x,...extra}),false);
+});
+
+test('short decisions only apply to one delivered request for this account',async t=>{
+ const {ask,input,drain,sent,db}=await fixture(t);
+ const waiting=()=>db.prepare("select count(*) n from operation_approvals where state='waiting'").get().n;
+ const a=ask(); input('同意');assert.equal(waiting(),1);await drain();
+ assert.match(sent[0],/直接回复/);input('拒绝','b');input('待授权');assert.equal(waiting(),1);
+ input('同意');assert.equal(await a,true);
+ const b=ask(),c=ask();await drain();input('同意');input('拒绝');await drain();
+ assert.equal(waiting(),2);assert.match(sent.at(-1),/待授权 2 项/);
+ input('拒绝 '+code(sent.filter(x=>x.includes('仅本次执行')).at(-1)));assert.equal(await c,false);
+ input('拒绝');assert.equal(await b,false);
+ const d=ask();await drain();input('/approve');assert.equal(await d,true);
 });

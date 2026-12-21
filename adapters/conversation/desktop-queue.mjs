@@ -61,6 +61,8 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
   try {
     queueRegistry(db);
     db.exec(approvalSchema+`
+      CREATE TRIGGER IF NOT EXISTS revoke_desktop_approval AFTER DELETE ON personal_routes
+      BEGIN DELETE FROM desktop_approval_routes WHERE route_key=OLD.route_key; END;
       CREATE TRIGGER IF NOT EXISTS revoke_queue_approval AFTER DELETE ON personal_routes
       BEGIN DELETE FROM queue_approval_routes WHERE route_key=OLD.route_key; END;`);
     const routes = db.prepare(`SELECT q.*, a.conversation FROM codex_queue_routes q

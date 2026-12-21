@@ -32,6 +32,10 @@ export function createChannelServer(channel, grants, shutdownSignal) {
         const disconnect=new AbortController();
         response.once('close',()=>disconnect.abort());
         const signal=shutdownSignal?AbortSignal.any([shutdownSignal,disconnect.signal]):disconnect.signal;
+        if(name==='desktop'){
+          const approved=await channel.requestDesktopOperation(host,args,signal);
+          return send(200,{approved:approved===null?null:approved===true});
+        }
         const approved=await channel.requestOperation(host,args,signal);
         return send(200,{approved:approved===true});
       }

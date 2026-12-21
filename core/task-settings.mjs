@@ -19,6 +19,7 @@ function plans(target,route){
 export function sources(db,row,hosts){
  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_watch'").get())return [];
  const routes=db.prepare('SELECT DISTINCT route_key FROM personal_routes WHERE account_id=? UNION SELECT route FROM task_watch WHERE epoch=? AND enabled=1').all(row.id,row.epoch);
+ const desktopReady=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_approval_routes'").get();
  const queueReady=db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('codex_queue_routes','queue_approval_routes')").get().n===2;
  const list=[];
  for(const {route_key:route} of routes){
@@ -37,7 +38,9 @@ export function sources(db,row,hosts){
    const state=!supported?'未接入或绑定失效':!w?'未开启':w.issue||(!p?.enabled?'已暂停':!p[schedule?(w.host==='growth'||db.prepare('SELECT 1 FROM task_review WHERE watch=?').get(w.id)?'approval':'scheduled'):'completion']?'对应通知类型已关闭':Date.now()-w.seen>30000?'等待后台连接':'监听中');
    const queue=queueReady&&!schedule&&db.prepare('SELECT 1 FROM codex_queue_routes WHERE route_key=? AND epoch=? AND account_id=?').get(route,row.epoch,row.id);
    const until=queue&&db.prepare('SELECT expires FROM queue_approval_routes WHERE route_key=? AND epoch=?').get(route,row.epoch)?.expires;
-   list.push({route,...(queue&&{queueApproval:until>Date.now()?until:0}),label:w?.label||(plan?'定时 · '+plan.name:r?.label),supported,state,watch:w?.id,schedule,
+   const pc=desktopReady&&queue&&db.prepare('SELECT identity FROM desktop_approval_routes WHERE route_key=? AND epoch=?').get(route,row.epoch);
+   list.push({route,...(queue&&{queueApproval:until===0?'on':until>Date.now()?until:0}),
+    ...(desktopReady&&queue&&{desktopApproval:pc?(pc.identity===target?.identity?'enabled':'invalid'):'off'}),label:w?.label||(plan?'定时 · '+plan.name:r?.label),supported,state,watch:w?.id,schedule,
     permission:p?.enabled?('允许'+(p.files?'文字及附件':'文字')+(quietNow(p)?' · 免打扰至 '+p.end:'')):'仅可回复',
     types:p?.enabled?['completion','scheduled','approval','alert'].filter(k=>p[k]):[]});
   }
@@ -62,6 +65,17 @@ export function enable(db,row,h,route,label,t,files,schedule='',review=false){
 export async function taskAction(db,row,hosts,action,input,context){
  const s=sources(db,row,hosts).find(x=>x.route===input.route&&x.watch===input.watch&&x.schedule===(input.schedule||''));
  if(!s)fail('线路已变化，请刷新。');
+ if(action==='desktop-approval-on'||action==='desktop-approval-off'){
+  if(!s.desktopApproval)fail('请检查个人线路和微信桥服务版本。');
+  if(action==='desktop-approval-off'){
+   db.prepare('DELETE FROM desktop_approval_routes WHERE route_key=? AND epoch=?').run(s.route,row.epoch);
+   return {message:'已关闭该线路的电脑操作授权。'};
+  }
+  const p=accountSettings(db,row)?.policy??defaults(db),target=desktop(s.route);
+  if(!target||!s.supported||!context||!p.enabled||!p.approval||!hosts.some(h=>h.id==='local'))fail('请检查个人线路、待确认通知和微信会话。');
+  db.prepare('INSERT OR REPLACE INTO desktop_approval_routes VALUES(?,?,?)').run(row.epoch,s.route,target.identity);
+  return {message:'已保存。首次使用请在 Codex /hooks 核对并信任微信桥 PermissionRequest。仅对之后发起的电脑任务生效。'};
+ }
  if(action==='queue-approval-off'||action==='queue-approval-on'){
   if(s.queueApproval===undefined)fail('仅支持已登记的个人 Queue 线路。');
   if(action==='queue-approval-off'){
@@ -70,8 +84,8 @@ export async function taskAction(db,row,hosts,action,input,context){
   }
   const p=accountSettings(db,row)?.policy??defaults(db);
   if(!context||!s.supported||!p.enabled||!p.approval||quietNow(p))fail('请检查个人线路、待确认通知和免打扰时段。');
-  db.prepare('INSERT OR REPLACE INTO queue_approval_routes VALUES (?,?,?)').run(row.epoch,s.route,Date.now()+1800000);
-  return {message:'已开放本线路 30 分钟。请在微信选中该线路，每次申请单独确认。'};
+  db.prepare('INSERT OR REPLACE INTO queue_approval_routes VALUES (?,?,?)').run(row.epoch,s.route,0);
+  return {message:'已开启，手动关闭或解绑时停止。请在微信选中该线路，每次申请单独确认。'};
  }
  if(action==='notify-stop'&&s.watch){
   atomic(db,()=>{

@@ -122,7 +122,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
   function showHelp(id) {
     const lines = [t('微信桥使用说明', 'Weixin Bridge guide')];
     if(requestApproval&&targets.some(target=>target.wechatApprovals===true))
-      lines.push('',t('【操作授权】','Operation approval'),t('待授权 · 同意 编号 · 拒绝 编号','/pending · /approve CODE · /deny CODE'));
+      lines.push('',t('【操作授权】','Operation approval'),t('待授权 · 同意 · 拒绝（多项请加编号）','/pending · /approve · /deny (add a code for multiple requests)'));
     if (openWorkbench) lines.push('', t('【常用入口】', 'Quick access'), t('「工作台」查看对话和文件', '/workbench · Chats and files'));
     lines.push('', t('【切换对话】', 'Switch chats'), t('「对话列表」查看已登记的对话','/sessions · List chats'),
       t('「我选2」切换到第 2 条','I choose 2 · Switch to chat 2'));

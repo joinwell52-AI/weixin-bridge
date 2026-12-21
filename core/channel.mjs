@@ -2,7 +2,7 @@ import bridgePackage from '../package.json' with {type:'json'};
 
 import { roomArticles } from './room-articles.mjs';
 import { capabilityReport, personalCapabilityReport } from './group-capabilities.mjs';
-import {approvalSchema,createApprovals,operationCommand} from './operation-approval.mjs';
+import {approvalSchema,createApprovals} from './operation-approval.mjs';
 import {taskSchema,taskPolicy} from './task-ledger.mjs';
 import {notificationSchema,notificationSource,notificationLabels,notificationPolicy,notificationError,quietNow,personalContext} from './notifications.mjs';
 import { collaborationPlan, groupBudget, quotaLimit, progressText } from './group-policy.mjs';
@@ -780,12 +780,12 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     return '「'+room.name+'」'+t('群聊问答','Group Q&A')+' '+page+'/'+pages.length+'\n'+pages[page-1]+
       (page<pages.length?'\n'+t('下一页发「群聊记录 ','Next: /group history ')+index+' '+(page+1)+t('」',''):'');
   }
-  function answerCommand(row, eventId, command, text) {
+  function answerCommand(row, eventId, command, text, time) {
     let answer;
     const name = preferredName(row.epoch);
     switch (command) {
       case 'operation_permission':
-        answer=approvals.respond(row,text.trim());
+        answer=approvals.respond(row,text.trim(),time);
         break;
       case 'bridge_version':
       case 'bridge_update': {
@@ -1281,6 +1281,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     readRoomArticle: articles.read,
     close: () => { approvals.close();db.close(); },
     requestOperation: approvals.request,
+    requestDesktopOperation: approvals.desktopRequest,
     account,
     // Internal only. The supervisor checks the bound desktop thread and owner epoch.
     // Internal desktop queue only. Resolve the sender from the original group turn, never from prompt text.
@@ -1545,7 +1546,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
               !number(message.time)) fail('invalid_upstream_message');
           const body = text ? { type: 'text', text: message.text } : { type: 'attachments' };
           let command = currentChat && message.token && !attachments.length && chatCommand(message.text);
-          if(message.token&&text&&!attachments.length&&operationCommand.test(message.text.trim()))command='operation_permission';
+          if(message.token&&text&&!attachments.length&&approvals.handles(row,message.text.trim()))command='operation_permission';
           const name = currentChat && preferredName(row.epoch);
           const activeRoute = !command ? resolveActiveRoute(row.epoch, Date.now(), row.id).active : undefined;
           const targetRoute = activeRoute?.route_key;
@@ -1609,7 +1610,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
               delegatedAccounts.add(delegate.id);
             }
             if (command) {
-              answerCommand(row, eventId, command, message.text);
+              answerCommand(row, eventId, command, message.text,message.time);
             } else if (inRoom && !text && attachments.length) {
               // Media is fetched asynchronously by relayRoomMedia(); announce it locally right away.
               const senderLabel = memberDisplayName(row);
