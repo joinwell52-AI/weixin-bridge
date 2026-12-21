@@ -69,6 +69,7 @@ export function createILinkTransport(credentials, request = fetch) {
             args => post('getuploadurl', args, signal, 10000), request, signal);
         } catch (error) {
           if (error instanceof SessionExpired) return 'expired';
+          if(!signal.aborted)onRejected?.('upload');
           return signal.aborted ? 'queued' : 'failed';
         }
       }
@@ -87,6 +88,9 @@ export function createILinkTransport(credentials, request = fetch) {
         return messageId(result.message_id) || (token && result.ret === 0) ? 'accepted' : 'unknown';
       } catch (error) {
         if (error instanceof SessionExpired) return 'expired';
+        if(['EAI_AGAIN','ENOTFOUND','ENETUNREACH','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code)){
+          onRejected?.('offline');return 'failed';
+        }
         throw error;
       }
     }

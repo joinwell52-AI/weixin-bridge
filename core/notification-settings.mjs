@@ -1,3 +1,4 @@
+import {sources,history,taskAction} from './task-settings.mjs';
 import {join} from 'node:path';
 import {existsSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
@@ -15,7 +16,7 @@ export async function notificationSettings(directory,action,input){
   const file=join(directory,'channel.sqlite');
   if(!env || !existsSync(file))fail('请先连接微信，并在个人聊天中发一条消息。');
   const {grants,port}=loadServiceConfig(env);
-  const db=new DatabaseSync(file,{readOnly:!['notify-save','notify-defaults'].includes(action)});
+  const db=new DatabaseSync(file,{readOnly:['notify-list','notify-test'].includes(action)});
   let test;
   try{
     db.exec('PRAGMA busy_timeout=3000');
@@ -36,8 +37,18 @@ export async function notificationSettings(directory,action,input){
       const context=!!db.prepare(personalContext).get(row.epoch);
       const entry={id:row.id,epoch:row.epoch,name:row.preferred_name||row.id,mode,custom,context,
         media:hosts.some(h=>!!h.mediaDirectory),policy};
+      entry.hosts=hosts.map(h=>h.id);
+      entry.permissions=hosts.map(h=>{
+        const p=notificationPolicy(db,h,row);
+        return h.id+' '+(p.enabled?(p.files?'文字及附件':'文字'):'仅回复');
+      });
+      if(action==='notify-list'){
+        entry.sources=sources(db,row,hosts);
+        entry.history=db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_watch'").get()?history(db,row):[];
+      }
       options.push(entry);
       if(action==='notify-list'||input?.id!==row.id||input?.epoch!==row.epoch)continue;
+      if(['notify-start','notify-stop','notify-run'].includes(action))return await taskAction(db,row,hosts,action,input,context);
       if(action==='notify-save'){
         if(typeof input.enabled!=='boolean'||typeof input.custom!=='boolean')fail('请检查通知开关。');
         const nextMode=input.enabled?(input.custom?'custom':'follow'):(input.custom?'muted':'off');

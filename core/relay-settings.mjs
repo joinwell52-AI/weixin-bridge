@@ -119,7 +119,7 @@ export async function openRelaySettings({directory=defaultProfileDirectory(),ope
       if(action==='status')return reply(200,status(directory));
       if(busy)fail('正在执行其他操作，请稍候。');
       acquired=busy=true;
-      if(['notify-list','notify-defaults','notify-save','notify-test'].includes(action))return reply(200,await notificationSettings(directory,action,config));
+      if(['notify-start','notify-stop','notify-run','notify-list','notify-defaults','notify-save','notify-test'].includes(action))return reply(200,await notificationSettings(directory,action,config));
       if(action==='pick')return reply(200,{path:await pickFile()});
       if(!['test','save'].includes(action))return reply(400,{});
       const old=read(file),next=normalize(config,old);

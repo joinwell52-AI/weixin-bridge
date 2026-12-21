@@ -1,0 +1,88 @@
+import {DatabaseSync} from 'node:sqlite';
+import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {desktop} from './task-events.mjs';
+import {policyFor,begin,finish,atomic} from './task-ledger.mjs';
+import {notificationPolicy,quietNow} from './notifications.mjs';
+const fail=userMessage=>{throw Object.assign(Error(userMessage),{userMessage})};
+
+function plans(target,route){
+ if(!target)return [];
+ try{
+  const state=new DatabaseSync(join(target.home,'sqlite','codex.db'),{readOnly:true});
+  try{return state.prepare("SELECT id,name FROM automations WHERE target_thread_id=? AND kind='heartbeat' AND status='ACTIVE'").all(route)}
+  finally{state.close()}
+ }catch{return []}
+}
+export function sources(db,row,hosts){
+ if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_watch'").get())return [];
+ const routes=db.prepare('SELECT DISTINCT route_key FROM personal_routes WHERE account_id=? UNION SELECT route FROM task_watch WHERE epoch=? AND enabled=1').all(row.id,row.epoch);
+ const list=[];
+ for(const {route_key:route} of routes){
+  const r=db.prepare('SELECT label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1').get(row.epoch,route,Date.now());
+  const watches=db.prepare('SELECT * FROM task_watch WHERE epoch=? AND route=? AND enabled=1').all(row.epoch,route);
+  if(!r&&!watches.length)continue;
+  const target=r?desktop(route):undefined;
+  const plansHere=plans(target,route);
+  const schedules=new Set([...(r?['']:[]),...plansHere.map(x=>x.id),...watches.map(x=>x.schedule)]);
+  for(const schedule of schedules){
+   const w=watches.find(x=>x.schedule===schedule);
+   const plan=plansHere.find(x=>x.id===schedule);
+   const h=hosts.find(x=>x.id===(w?.host||'local'));
+   const p=w?policyFor(db,w,h):h&&notificationPolicy(db,h,row);
+   const supported=!!target&&!!r&&(!schedule||!!plan)&&(!w||w.identity===target.identity);
+   const state=!supported?'未接入或绑定失效':!w?'未开启':w.issue||(!p?.enabled?'已暂停':!p[schedule?(w.host==='growth'||db.prepare('SELECT 1 FROM task_review WHERE watch=?').get(w.id)?'approval':'scheduled'):'completion']?'对应通知类型已关闭':Date.now()-w.seen>30000?'等待后台连接':'监听中');
+   list.push({route,label:w?.label||(plan?'定时 · '+plan.name:r?.label),supported,state,watch:w?.id,schedule,
+    permission:p?.enabled?('允许'+(p.files?'文字及附件':'文字')+(quietNow(p)?' · 免打扰至 '+p.end:'')):'仅可回复',
+    types:p?.enabled?['completion','scheduled','approval','alert'].filter(k=>p[k]):[]});
+  }
+ }
+ return list;
+}
+export function history(db,row){
+ return db.prepare(`SELECT r.started,r.ended,r.status,r.kind,w.label,p.name,p.status AS part,p.due,p.tries,d.delivery_id AS receipt
+ FROM (SELECT r.* FROM task_runs r JOIN task_watch w ON r.watch=w.id WHERE w.epoch=? AND r.status!='unmatched'
+ ORDER BY r.started DESC LIMIT 12) r JOIN task_watch w ON r.watch=w.id LEFT JOIN task_parts p ON p.run=r.id
+ LEFT JOIN deliveries d ON d.epoch=w.epoch AND d.host=w.host AND d.request_id=p.request ORDER BY r.started DESC,p.n`).all(row.epoch);
+}
+export function enable(db,row,h,route,label,t,files,schedule='',review=false){
+ const w={id:randomUUID(),account:row.id,epoch:row.epoch,conversation:row.conversation,route,host:h.id,schedule,label,enabled:1,files:+files};
+ const p=policyFor(db,w,h);
+ if(!p.enabled||!p[schedule?(review||h.id==='growth'?'approval':'scheduled'):'completion']||(files&&!p.files))fail('请先检查账号开关、通知类型和文件授权。');
+ if(!t)fail('此对话没有可用的结束事件。');
+ db.prepare("INSERT INTO task_watch VALUES(?,?,?,?,?,?,?,?,?,?,1,'',0,?)").run(w.id,row.id,row.epoch,row.conversation,route,h.id,schedule,label,t.size,t.identity,+files);
+ if(review)db.prepare('INSERT INTO task_review VALUES(?)').run(w.id);
+ return w;
+}
+export async function taskAction(db,row,hosts,action,input,context){
+ const s=sources(db,row,hosts).find(x=>x.route===input.route&&x.watch===input.watch&&x.schedule===(input.schedule||''));
+ if(!s)fail('线路已变化，请刷新。');
+ if(action==='notify-stop'&&s.watch){
+  atomic(db,()=>{
+   db.prepare('UPDATE task_watch SET enabled=0 WHERE id=?').run(s.watch);
+   db.prepare("UPDATE task_runs SET status='cancelled',ended=? WHERE watch=? AND ended IS NULL").run(Date.now(),s.watch);
+   db.prepare("DELETE FROM task_manifest WHERE run IN (SELECT id FROM task_runs WHERE watch=?)").run(s.watch);
+  });
+  return {message:'已停止该来源的自动通知。'};
+ }
+ if(!context||!s.supported)fail('请检查桌面对话并先在个人微信发一条消息。');
+ if(action==='notify-start'&&!s.watch&&typeof input.files==='boolean'){
+  const h=hosts.find(h=>h.id==='local');
+  if(!h)fail('缺少本机授权。');
+  atomic(db,()=>enable(db,row,h,s.route,s.label,desktop(s.route),input.files,s.schedule,!!s.schedule&&input.review===true));
+  return {message:'已授权这条个人线路，从下一次电脑任务开始监听。'};
+ }
+ if(action!=='notify-run'||!s.watch||s.schedule)fail('请先启用个人线路。');
+ const w=db.prepare('SELECT * FROM task_watch WHERE id=?').get(s.watch);
+ const p=policyFor(db,w,hosts.find(h=>h.id===w.host));
+ if(!p.enabled||!p.completion||!p.files||quietNow(p))fail('请检查任务完成、附件授权和免打扰。');
+ const turn=randomUUID();
+ begin(db,w,turn,Date.now());
+ try{
+  const {stdout}=await promisify(execFile)(process.execPath,['-e',"console.log('<!doctype html><meta charset=utf-8><h1>微信桥测试任务完成</h1><p>'+process.argv[1]+'</p>')",turn.slice(0,8)],{windowsHide:true,timeout:10000});
+  atomic(db,()=>finish(db,w,turn,Date.now(),'done',[{name:'微信桥测试-'+turn.slice(0,8)+'.html',data:Buffer.from(stdout)}]));
+  return {message:'测试任务已完成，请刷新通知记录核对。'};
+ }catch{atomic(db,()=>finish(db,w,turn,Date.now(),'failed'));fail('测试任务失败。')}
+}

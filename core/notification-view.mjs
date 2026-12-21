@@ -1,3 +1,4 @@
+import {taskScript} from './task-view.mjs';
 export const noticeStyle=`
 .tabs{display:flex;gap:22px;border-bottom:1px solid #d2dfe0;margin-bottom:20px}
 .tabs button{padding:8px 3px 12px;border:0;border-radius:0;background:none;color:#53707a;font-weight:600}
@@ -39,7 +40,12 @@ export const noticePanel=`<div class="tabs"><button id="relayTab" aria-pressed="
 <div id="noticeMsg" role="status"></div>
 <footer><button type="submit" class="primary" id="noticeSave" disabled>保存通知设置</button><button type="button" id="noticeTest" disabled>发送测试通知</button></footer>
 <p>定时任务由宿主安排。测试会向选中的微信发送一条真实消息。页面 30 分钟后失效。</p>
-</form></div>`;
+</form>
+<section id="taskPanel" hidden><h2>任务结束自动通知</h2>
+<p>旧版专用授权仅允许指定来源。单独开启一条线路不会授权其他对话。桌面仅监听已绑定对话的电脑输入，附件仅取本轮明确交付的 outputs 文件。微信问答不重复通知。</p>
+<div id="taskSources"></div><h2>最近通知记录</h2>
+<p>通道受理后请在微信核收。回执不明时请先核对原会话，避免重复发送。</p>
+<button id="taskRefresh" type="button">刷新记录</button><div id="taskHistory"></div></section></div>`;
 export const noticeScript=`
 const fields=['enabled','completion','scheduled','alert','approval','progress','files','quiet','start','end','fallback'];
 const modes={pending:'待授权',legacy:'保留原授权',follow:'默认',custom:'自定义',off:'已关闭'};
@@ -68,11 +74,12 @@ function fillPolicy(p){
  if($('files').disabled)$('files').checked=false;
  refreshNotice()
 }
+${taskScript}
 function loadAccount(){
  selected=entries.find(o=>o.id===$('noticeAccount').value);
  $('accountEnabled').checked=!!selected&&!['pending','off'].includes(selected.mode);
  $('customNotice').checked=!!selected?.custom;
- dirty=false;fillPolicy(selected?.policy||standard);message('')
+ renderTasks();dirty=false;fillPolicy(selected?.policy||standard);message('')
 }
 async function reloadNotices(id=''){
  const data=await api('notify-list',{});
@@ -107,7 +114,7 @@ async function applyNotice(test){
  const enabled=$('accountEnabled').checked,custom=$('customNotice').checked;
  if(test&&!confirm('向 '+selected.name+'（'+selected.id+'）发送一条微信测试通知？'))return;
  if(!test&&selected&&['pending','legacy','off'].includes(selected.mode)&&enabled&&
-   !confirm('允许已授权的任务向 '+selected.name+'（'+selected.id+'）主动发送通知？此设置适用于该微信账号的全部线路。'))return;
+   !confirm('允许已授权的任务向 '+selected.name+'（'+selected.id+'）主动发送通知？此设置适用于该微信账号的全部线路。允许的发送来源包括 '+selected.hosts.join('、')+'。'))return;
  const policy=Object.fromEntries(fields.map(k=>[k,$(k).type==='checkbox'?$(k).checked:$(k).value]));
  if(selected)policy.enabled=true;
  pendingNotice=true;refreshNotice();message(test?'正在查询微信回执…':'正在保存…');

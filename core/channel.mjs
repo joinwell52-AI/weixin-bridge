@@ -2,6 +2,7 @@ import bridgePackage from '../package.json' with {type:'json'};
 
 import { roomArticles } from './room-articles.mjs';
 import { capabilityReport, personalCapabilityReport } from './group-capabilities.mjs';
+import {taskSchema,taskPolicy} from './task-ledger.mjs';
 import {notificationSchema,notificationSource,notificationLabels,notificationPolicy,notificationError,quietNow,personalContext} from './notifications.mjs';
 import { collaborationPlan, groupBudget, quotaLimit, progressText } from './group-policy.mjs';
 import { groupDocument } from './group-document.mjs';
@@ -45,6 +46,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     if (waitingCols.length && !waitingCols.includes('route_key')) db.exec('DROP TABLE waiting_windows');
     db.exec(`
     ${notificationSchema}
+    ${taskSchema}
     CREATE TABLE IF NOT EXISTS accounts (
       id TEXT PRIMARY KEY, epoch TEXT NOT NULL, bot TEXT NOT NULL, peer TEXT NOT NULL,
       conversation TEXT NOT NULL, active INTEGER NOT NULL, cursor TEXT NOT NULL DEFAULT ''
@@ -1735,7 +1737,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         }
       }
     },
-    invoke(host, name, args, generated) {
+    invoke(host, name, args, generated, task) {
       if (name === 'weixin_channel_status') {
         const media = host.mediaDirectory ? ['image', 'file'] : [];
         return { accounts: host.accounts.map(id => {
@@ -1797,7 +1799,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       if (args.conversation_id !== row.conversation || !identifier(args.request_id)) fail('not_found');
       const reply = args.reply_to ?? null;
       if ((reply!==null && !reply) || (reply && (args.notification_type!==undefined || args.notification_route!==undefined))) fail('invalid_arguments');
-      const policy=!reply && notificationPolicy(db,host,row);
+      const scoped=task&&taskPolicy(db,host,row,args.request_id);
+      if(task&&(!scoped||reply||scoped.route!==args.notification_route||scoped.kind!==args.notification_type||
+        (args.content?.name&&(!Buffer.isBuffer(task.bytes)||!task.bytes.length||task.bytes.length>mediaLimit))))fail('invalid_arguments');
+      const policy=!reply && (scoped||notificationPolicy(db,host,row));
       const kind=args.notification_type ?? policy?.fallback;
       const target = reply ? event(reply, row.epoch) : get(personalContext,row.epoch);
       const targetMeta = reply && target && JSON.parse(target.content);
@@ -1843,7 +1848,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       const delivery_id = randomUUID();
       let data;
       if (content.name) {
-        try { data = generated?.data ?? snapshotMedia(host.mediaDirectory, content.name); }
+        try { data = task?.bytes ?? generated?.data ?? snapshotMedia(host.mediaDirectory, content.name); }
         catch { fail('attachment_unavailable'); }
       }
       db.exec('BEGIN IMMEDIATE');
@@ -1952,7 +1957,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         const host = grants.get(item.host);
         if (!isBindingWelcome && !host?.accounts.includes(id)) { save('failed'); continue; }
         if (!isBindingWelcome && !item.reply) {
-          const policy=notificationPolicy(db,host,row);
+          const job=taskPolicy(db,host,row,item.request_id);
+          const policy=job||notificationPolicy(db,host,row);
+          if(job&&!job.enabled){save('failed','task_revoked');continue;}
+          if(job?.due>Date.now())continue;
           const kind=get('SELECT kind FROM notification_kinds WHERE delivery_id=?',item.delivery_id)?.kind ?? policy.fallback;
           if(notificationError(policy,kind,JSON.parse(item.body).type)){save('failed');continue;}
           const route=get('SELECT route FROM notification_sources WHERE delivery_id=?',item.delivery_id)?.route;
@@ -2013,6 +2021,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           let rejected;
           const state = await transport.send({ onRejected: code => { rejected = code; }, id: item.delivery_id, peer: row.peer, token: target?.token, body,
             ...(attachment && { attachment }) });
+          if(state==='failed' && ['offline','upload'].includes(rejected) && !item.reply){
+            const job=get('SELECT tries FROM task_parts WHERE request=?',item.request_id);
+            if(job && (rejected==='offline'||job.tries<4)){
+              run('UPDATE task_parts SET tries=tries+1,due=? WHERE request=?',Date.now()+Math.min(300000,5000*2**Math.min(job.tries,6)),item.request_id);
+              save('queued','task_retry');
+              continue;
+            }
+          }
           // iLink can return ret, errcode, or both. Retain the original delivery
           // and block only this recipient's rejected reply context, including merged replies.
           if (state === 'failed' && roomReply && item.reply && String(rejected).split('_').includes('-2')) {

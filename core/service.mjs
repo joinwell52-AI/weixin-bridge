@@ -529,6 +529,10 @@ async function main() {
       jobs.push(supervise(()=>watchDesktopQueues({ channel, directory, grant: grants.get('local'), signal: shutdown.signal,
         automaticWorkspace, language }), shutdown.signal, 'desktop_queue'));
     }
+    if(setup){
+      const {watchTasks}=await import('./task-events.mjs');
+      jobs.push(supervise(()=>watchTasks(directory,channel,grants,shutdown.signal),shutdown.signal,'task_notifications'));
+    }
     let adapterReady = !adapter, adapterFailed = false;
     if (adapter) {
       jobs.push(adapter.runConversationService({ config: { ...profile, conversation: channel.account(id).conversation },
