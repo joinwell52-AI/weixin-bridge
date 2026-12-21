@@ -7,6 +7,12 @@
 <p align="center"><strong>Continue your desktop Codex or Cursor conversation from WeChat.</strong></p>
 <p align="center">Weixin Bridge is an open-source MCP tool. Send instructions from your phone while your computer does the work. The Codex desktop queue can also send files back to WeChat.</p>
 
+<p align="center">
+  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/gh-pages/weixin-bridge-workbench.jpg" width="210" alt="Weixin Bridge, your AI workspace (1:00, in Mandarin)"></a><br>
+  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ Weixin Bridge, your AI workspace (1:00, in Mandarin)</a></strong><br>
+  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Walkthrough, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, in Mandarin)</a>
+</p>
+
 **Try it**　[Connect your personal WeChat account](#quick-start--installation). Ask Codex on your computer to draft three paragraphs. Then send “Remove the second paragraph and send me the rest as a TXT file” in WeChat. Open the file on your phone and check that paragraphs one and three remain.
 
 Keep your computer awake and online with Codex running. CodexMM is optional. Use it to give different assistants different models for group tasks.

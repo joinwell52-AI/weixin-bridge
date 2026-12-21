@@ -7,6 +7,12 @@
 <p align="center"><strong>出门后，在个人微信里接着用电脑上的 Codex 和 Cursor。</strong></p>
 <p align="center">微信桥是一个开源 MCP 工具。手机上发消息，电脑接着做。使用 Codex 桌面队列时，做好的文件还能发回微信。</p>
 
+<p align="center">
+  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/gh-pages/weixin-bridge-workbench.jpg" width="210" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
+  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 微信桥，你的AI工作台！ (1:00)</a></strong><br>
+  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">实测图文与附件｜调查报告、Excel 价格表</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 微信桥操作实测 (1:07)</a>
+</p>
+
 **第一次试用**　[安装并连接个人微信](#快速安装与连接)。在电脑上让 Codex 写三段话，接着在微信里说「删掉第二段，把剩下的存成 TXT 发我」。打开文件，看看第一段和第三段还在不在。
 
 电脑需保持唤醒、联网，Codex 需保持运行。个人续聊无需另装 CodexMM。想让不同模型分工，可以再看[多模型群聊](#codexmm)。
@@ -21,11 +27,6 @@
 </p>
 
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/discussions/new?category=q-a">提问</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/issues/new">问题反馈</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/compare">提交 PR</a></strong></p>
-
-<p align="center">
-  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/gh-pages/wechat-cover.png" width="600" alt="点击观看微信桥产品实测 · Watch the Weixin Bridge demo"></a><br>
-  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 观看微信桥实测 · Watch demo (1:07)</a></strong>
-</p>
 
 ## 快速上手 · Quick start
 
