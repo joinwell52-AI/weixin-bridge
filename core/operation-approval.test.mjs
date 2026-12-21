@@ -131,3 +131,88 @@ test('a personal turn waits for each host decision and a normal turn sends no ap
  assert.deepEqual(decisions.map(x=>[x.account,x.conversation,x.event,x.label]),Array(2).fill(['user','chat','first','开发']));
  assert.equal(messages.length,2);assert.ok(messages.every(x=>x.includes('已结束')));
 });
+test('Queue approvals are local, personal, scoped to the selected route and revocable',async t=>{
+ const {ask,drain,input,sent,db,channel,args}=await fixture(t);
+ const {queueScope,queueAuthorized}=await import('./operation-approval.mjs');
+ const {registerQueue}=await import('../adapters/conversation/desktop-queue.mjs');
+ const row=channel.account('a'),key='test-personal';
+ registerQueue(db,row,{sessionId:key,name:'Test'});
+ const data={[queueScope]:key};
+ db.prepare("UPDATE events SET content=json_set(content,'$.route_key',?) WHERE id=?").run(key,args.event);
+ assert.equal(ask(data),false);
+ db.prepare('INSERT INTO queue_approval_routes VALUES (?,?,?)').run(row.epoch,key,Date.now()+60000);
+ assert.equal(queueAuthorized(db,row.epoch,key),true);
+ db.prepare('INSERT OR REPLACE INTO active_windows VALUES (?,?,?,?)').run(row.epoch,key,'Test',Date.now());
+ assert.equal(ask({route:key}),false);
+ const first=ask(data);await drain();input('同意 '+code(sent.at(-1)));assert.equal(await first,true);
+ const second=ask(data);await drain();input('拒绝 '+code(sent.at(-1)));assert.equal(await second,false);
+ const third=ask(data);await drain();db.prepare('DELETE FROM active_windows').run();
+ input('同意 '+code(sent.at(-1)));assert.equal(await third,false);
+});
+test('Queue RPC only resolves the matching client item and never grants session scope',async t=>{
+ const {queuedApprovalPeer}=await import('../adapters/conversation/provider.mjs');
+ const {dir}=await fixture(t);
+ const script=join(dir,'fake-queue.mjs');
+ writeFileSync(script,`
+ import {createInterface} from 'node:readline';
+ const send=x=>console.log(JSON.stringify(x));
+ const threadId='test',turnId='turn';
+ const request=(id,extra={})=>send({method:'item/commandExecution/requestApproval',id,params:{
+   threadId,turnId,kind:'command',environmentId:'local',itemId:'item'+id,cwd:process.cwd(),command:'git status',...extra}});
+ const result=[];
+ for await(const line of createInterface({input:process.stdin})){
+   const m=JSON.parse(line);
+   if(m.method==='thread/queue/add'){
+     const item={type:'userMessage',clientId:m.params.clientUserMessageId,content:m.params.input};
+     const start=row=>send({method:'item/started',params:{threadId,turnId,item:row}});
+     start({...item,clientId:'other'});request(20);
+     start(item);request(21,{turnId:'other'});request(22,{threadId:'other'});
+     request(23,{command:'echo hello; extra'});request(24);request(25,{command:'git diff'});
+     send({id:m.id,result:{queuedSubmission:m.params}});
+   }else if(m.id>=20){
+     result.push([m.id,m.result.decision]);
+     if(result.length===6)send({method:'done',params:result.sort()});
+   }
+ }`);
+ const peer=queuedApprovalPeer({command:process.execPath,args:[script],workspace:process.cwd(),sessionId:'test',kind:'codex-queue',wechatApprovals:true},async c=>c==='git status','mine');
+ t.after(()=>peer.close());
+ const done=new Promise(resolve=>peer.observe(m=>{if(m.method==='done')resolve(m.params)}));
+ await peer.submit('check');
+ assert.deepEqual(await done,[20,21,22,23,24,25].map(n=>[n,n===24?'accept':'decline']));
+});
+test('desktop worker routes both numbered replies to their own pending operations', {timeout:20000}, async t=>{
+ const {registerQueue,watchDesktopQueues}=await import('../adapters/conversation/desktop-queue.mjs');
+ const dir=mkdtempSync(join(tmpdir(),'wxbr-queue-auth-')),path=join(dir,'channel.sqlite');
+ const channel=openChannel(path,{currentChat:true}),db=new DatabaseSync(path);
+ const grant={id:'local',accounts:['a'],origins:[]},grants=new Map([['local',grant]]);
+ channel.bind('a','bot','peer');channel.setStatus('a','online');
+ const target={kind:'codex-queue',sessionId:'test-window',name:'Test',workspace:dir};
+ const row=channel.account('a'),stop=new AbortController(),sent=[],decisions=[];
+ registerQueue(db,row,target);
+ db.prepare('INSERT INTO queue_approval_routes VALUES(?,?,?)').run(row.epoch,target.sessionId,Date.now()+60000);
+ const running=watchDesktopQueues({channel,directory:dir,grant,signal:stop.signal,resolveTarget:async()=>target,
+  titleReader:()=>async()=>'',ask:async(_to,text,{approve})=>{
+    const ok=await approve('Write-Output WXBR-TEST',stop.signal);
+    decisions.push(ok);return ok?'ALLOWED':'DENIED'
+  }});
+ t.after(async()=>{stop.abort();await running;channel.close();db.close();rmSync(dir,{recursive:true,force:true})});
+ let n=0;
+ const send=text=>channel.commitBatch('a',channel.account('a').cursor,String(++n),[{id:String(n),peer:'peer',time:Date.now(),text,token:'token'}]);
+ async function until(fn){
+  for(let i=0;i<100;i++){
+   await channel.drain('a',{send:async x=>{sent.push(x.body);return 'accepted'}},grants);
+   if(fn())return;
+   await wait(50);
+  }
+  assert.fail(JSON.stringify({sent,decisions}));
+ }
+ await until(()=>db.prepare('SELECT 1 FROM chat_routes WHERE route_key=?').get(target.sessionId));
+ for(const [i,decision] of ['同意','拒绝'].entries()){
+  send('申请操作 '+i);
+  const notices=()=>sent.filter(m=>m.includes('仅本次执行'));
+  await until(()=>notices().length===i+1);
+  send(decision+' '+code(notices().at(-1)));
+  await until(()=>sent.some(m=>m.includes(i?'DENIED':'ALLOWED')));
+ }
+ assert.deepEqual(decisions,[true,false]);
+});

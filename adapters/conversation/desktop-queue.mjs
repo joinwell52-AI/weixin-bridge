@@ -1,3 +1,4 @@
+import {queueScope,queueAuthorized,approvalSchema} from '../../core/operation-approval.mjs';
 import { observeGroup, observePersonal } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
@@ -59,6 +60,9 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
   const workers = new Map();
   try {
     queueRegistry(db);
+    db.exec(approvalSchema+`
+      CREATE TRIGGER IF NOT EXISTS revoke_queue_approval AFTER DELETE ON personal_routes
+      BEGIN DELETE FROM queue_approval_routes WHERE route_key=OLD.route_key; END;`);
     const routes = db.prepare(`SELECT q.*, a.conversation FROM codex_queue_routes q
       JOIN accounts a ON a.id=q.account_id AND a.epoch=q.epoch AND a.active=1
       JOIN personal_routes p ON p.route_key=q.route_key AND p.account_id=q.account_id`);
@@ -117,7 +121,9 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
       if(resolved.sessionId!==key)throw Error('host_session_mismatch');
       const readTitle=titleReader(resolved);
       let displayTitle=title;
-      const target = { ...resolved, name: title };
+      const target = { ...resolved, name: title,
+        get wechatApprovals(){return active()&&queueAuthorized(db,row.epoch,key)}
+      };
       const registered=db.prepare('SELECT title FROM codex_queue_routes WHERE route_key=? AND account_id=? AND epoch=?');
       const rename=db.prepare('UPDATE codex_queue_routes SET title=? WHERE route_key=? AND account_id=? AND epoch=?');
       if (!active()) return;
@@ -130,6 +136,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
       let bridge;
       try {
         bridge = createConversationBridge({ store, channel: invoke, ask, account, conversation, language,
+          requestApproval:(args,abort)=>active()&&channel.requestOperation(grant,{...args,[queueScope]:key},abort),
           routeActive:active,onPersonalEvidence:observePersonal(db,row,resolved,active),
           sendGenerated:(args,data)=>{
             if (!active()) throw Error('route_disconnected');

@@ -2,7 +2,7 @@ import {displayableCommand} from '../../core/operation-approval.mjs';
 import { turnEvidence } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { execFile, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
 import { localize } from '../../core/language.mjs';
 import { askHttpSession } from './http-session.mjs';
 import { EventEmitter, on } from 'node:events';
@@ -295,7 +295,45 @@ export function prepareGroupMedia(home,message,context) {
   return {message,clear:()=>{try{unlinkSync(file)}catch{}}};
 }
 
-async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
+// Queue approvals must share the transport that owns the request. Correlate the
+// user item, not just the next turn in this thread (other clients can enqueue).
+export function queuedApprovalPeer(target,approve,clientId,stopSignal){
+  let turn,submitted;
+  const peer=connect(target,async({method,params:p},signal)=>{
+    if(method==='item/permissions/requestApproval')return {permissions:{},scope:'turn'};
+    if(method==='item/fileChange/requestApproval')return {decision:'decline'};
+    if(method!=='item/commandExecution/requestApproval')return;
+    if(!turn||turn!==p?.turnId||p.threadId!==target.sessionId||!p.itemId||
+      p.kind!=='command'||p.networkApprovalContext||(p.environmentId&&p.environmentId!=='local')||
+      typeof p.cwd!=='string'||!isAbsolute(p.cwd)||relative(target.workspace,p.cwd)!=='')return {decision:'decline'};
+    let command=p.command;
+    // Only unwrap Codex's exact local PowerShell launcher and literal output.
+    const shell=join(homedir(),'.cache','codex-runtimes','codex-primary-runtime','dependencies','native','powershell','pwsh.exe');
+    const prefix=[shell,shell.replaceAll('\\','\\\\')].map(path=>'"'+path+'" -Command ')
+      .find(part=>typeof command==='string'&&command.startsWith(part));
+    if(prefix){
+      const literal=command.slice(prefix.length).match(/^'([a-zA-Z][a-zA-Z0-9 ._-]*)'$/u)?.[1];
+      if(literal&&p.commandActions?.length===1&&p.commandActions[0].command===literal)command=literal;
+    }
+    const combined=stopSignal?AbortSignal.any([signal,stopSignal]):signal;
+    return {decision:await chooseOnce(target,approve,command,combined)&&turn===p.turnId?'accept':'decline'};
+  });
+  peer.observe(({method,params:p})=>{
+    if(p?.threadId!==target.sessionId)return;
+    if(method==='turn/completed'&&p.turn?.id===turn)turn=undefined;
+    if(method==='item/started'&&p.item?.type==='userMessage')
+      turn=submitted&&p.item.clientId===clientId&&p.item.content?.length===1&&p.item.content[0].text===submitted?p.turnId:undefined;
+  });
+  peer.submit=async message=>{
+    submitted=message;
+    const {queuedSubmission:q}=await peer.request('thread/queue/add',{threadId:target.sessionId,
+      clientUserMessageId:clientId,input:[{type:'text',text:message,text_elements:[]}]});
+    if(q?.clientUserMessageId!==clientId)throw Error('host_queue_unconfirmed');
+  };
+  return peer;
+}
+
+async function queuedCodex(target, input, { approve, personalChat = false, queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
   onArticleImage, deliveryHint, onEvidence, checkQueueConsumer = checkCodexDesktop }) {
   if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
   let clearImages;
@@ -310,9 +348,10 @@ async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs
     // Group deliveries and personal turns queued before the upgrade retain the prefix.
     return markers.some(value => text.startsWith(value + '\n'));
   }
-  const peer = connect(target, () => undefined);
+  const managed=!recover&&personalChat&&approve&&target.wechatApprovals===true;
+  const peer = managed?queuedApprovalPeer(target,approve,randomUUID(),stopSignal):connect(target, () => undefined);
   try {
-    await peer.request('initialize', { clientInfo: identity });
+    await peer.request('initialize', { clientInfo: identity,...(managed&&{capabilities:{experimentalApi:true}}) });
     peer.notify('initialized');
     const read = await peer.request('thread/read', { threadId: target.sessionId, includeTurns: false });
     checkCodexThread(target, read);
@@ -335,8 +374,17 @@ async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs
           'Continue this personal chat (no group delegation; the bridge handles delivery) with its existing permissions and tools. Verify facts when needed. Do not echo the receipt.');
         message = input + '\n\n' + note + (deliveryHint ? ' '+deliveryHint : '') + (name ? localize(language,' 称呼：',' Preferred name: ') + name : '') + '\n【WXBR ' + code + '】';
       }
+      if(managed){
+        const session=await peer.request('thread/resume',{threadId:target.sessionId,excludeTurns:true,
+          approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only'},60000);
+        checkCodexThread(target,session);
+        if(session.approvalPolicy!=='on-request'||session.approvalsReviewer!=='user'||session.sandbox?.type!=='readOnly'||
+           !target.wechatApprovals)throw Error('host_approval_unavailable');
+        stopSignal?.throwIfAborted();
+      }
       onDispatch?.();
-      await exec(target.command, [...target.args, 'queue', '--thread', target.sessionId, '--message=' + message], {
+      if(managed)await peer.submit(message);
+      else await exec(target.command, [...target.args, 'queue', '--thread', target.sessionId, '--message=' + message], {
         cwd: target.workspace, env: hostEnvironment(target), windowsHide: true, timeout: 15_000
       }).catch(cause=>{
         // The process may have queued the message before losing its acknowledgement.

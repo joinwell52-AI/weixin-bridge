@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {desktop} from './task-events.mjs';
 import {policyFor,begin,finish,atomic} from './task-ledger.mjs';
-import {notificationPolicy,quietNow} from './notifications.mjs';
+import {accountSettings,defaults,notificationPolicy,quietNow} from './notifications.mjs';
 const fail=userMessage=>{throw Object.assign(Error(userMessage),{userMessage})};
 
 function plans(target,route){
@@ -19,6 +19,7 @@ function plans(target,route){
 export function sources(db,row,hosts){
  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_watch'").get())return [];
  const routes=db.prepare('SELECT DISTINCT route_key FROM personal_routes WHERE account_id=? UNION SELECT route FROM task_watch WHERE epoch=? AND enabled=1').all(row.id,row.epoch);
+ const queueReady=db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('codex_queue_routes','queue_approval_routes')").get().n===2;
  const list=[];
  for(const {route_key:route} of routes){
   const r=db.prepare('SELECT label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1').get(row.epoch,route,Date.now());
@@ -34,7 +35,9 @@ export function sources(db,row,hosts){
    const p=w?policyFor(db,w,h):h&&notificationPolicy(db,h,row);
    const supported=!!target&&!!r&&(!schedule||!!plan)&&(!w||w.identity===target.identity);
    const state=!supported?'未接入或绑定失效':!w?'未开启':w.issue||(!p?.enabled?'已暂停':!p[schedule?(w.host==='growth'||db.prepare('SELECT 1 FROM task_review WHERE watch=?').get(w.id)?'approval':'scheduled'):'completion']?'对应通知类型已关闭':Date.now()-w.seen>30000?'等待后台连接':'监听中');
-   list.push({route,label:w?.label||(plan?'定时 · '+plan.name:r?.label),supported,state,watch:w?.id,schedule,
+   const queue=queueReady&&!schedule&&db.prepare('SELECT 1 FROM codex_queue_routes WHERE route_key=? AND epoch=? AND account_id=?').get(route,row.epoch,row.id);
+   const until=queue&&db.prepare('SELECT expires FROM queue_approval_routes WHERE route_key=? AND epoch=?').get(route,row.epoch)?.expires;
+   list.push({route,...(queue&&{queueApproval:until>Date.now()?until:0}),label:w?.label||(plan?'定时 · '+plan.name:r?.label),supported,state,watch:w?.id,schedule,
     permission:p?.enabled?('允许'+(p.files?'文字及附件':'文字')+(quietNow(p)?' · 免打扰至 '+p.end:'')):'仅可回复',
     types:p?.enabled?['completion','scheduled','approval','alert'].filter(k=>p[k]):[]});
   }
@@ -59,6 +62,17 @@ export function enable(db,row,h,route,label,t,files,schedule='',review=false){
 export async function taskAction(db,row,hosts,action,input,context){
  const s=sources(db,row,hosts).find(x=>x.route===input.route&&x.watch===input.watch&&x.schedule===(input.schedule||''));
  if(!s)fail('线路已变化，请刷新。');
+ if(action==='queue-approval-off'||action==='queue-approval-on'){
+  if(s.queueApproval===undefined)fail('仅支持已登记的个人 Queue 线路。');
+  if(action==='queue-approval-off'){
+   db.prepare('DELETE FROM queue_approval_routes WHERE route_key=? AND epoch=?').run(s.route,row.epoch);
+   return {message:'已关闭此线路的操作授权。'};
+  }
+  const p=accountSettings(db,row)?.policy??defaults(db);
+  if(!context||!s.supported||!p.enabled||!p.approval||quietNow(p))fail('请检查个人线路、待确认通知和免打扰时段。');
+  db.prepare('INSERT OR REPLACE INTO queue_approval_routes VALUES (?,?,?)').run(row.epoch,s.route,Date.now()+1800000);
+  return {message:'已开放本线路 30 分钟。请在微信选中该线路，每次申请单独确认。'};
+ }
  if(action==='notify-stop'&&s.watch){
   atomic(db,()=>{
    db.prepare('UPDATE task_watch SET enabled=0 WHERE id=?').run(s.watch);

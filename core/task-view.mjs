@@ -7,17 +7,24 @@ function renderTasks(){
  function line(el,t){const p=document.createElement('p');p.textContent=t;el.append(p);return p}
  line(root,'接收人 '+selected.name+' · 账号发送来源 '+selected.permissions.join('、'));
  for(const s of selected.sources){
-  const el=line(root,s.label+' ｜ '+s.permission+' ｜ '+s.state+' '+s.types.map(k=>states[k]).join('、')+' ');
+  const el=line(root,s.label+' ｜ 主动通知 '+s.permission+' ｜ '+s.state+' '+s.types.map(k=>states[k]).join('、')+' ');
   function button(label,action,files=false,review=false){
    const b=document.createElement('button');b.type='button';b.textContent=label;el.append(b);
    b.onclick=async()=>{
     if(dirty||pendingNotice)return message('请先保存账号设置。',true);
     if(s.schedule&&action==='notify-start'&&!confirm('请确认此任务已停止旧脚本发送，避免重复通知。'))return;
+    if(action==='queue-approval-on'&&!confirm('仅限当前个人线路从微信发起的新请求。请先结束此对话的桌面任务。微信桥将以只读沙箱和请求批准模式接管本轮 Queue。仅支持可完整显示的本地命令，不处理其他窗口已弹出的申请。'))return;
     if(!confirm(s.label+' → '+selected.name+'，确认'+label+'？'))return;
     const id=selected.id;b.disabled=true;
     try{const r=await api(action,{id,epoch:selected.epoch,route:s.route,schedule:s.schedule,watch:s.watch,files,review});await reloadNotices(id);message(r.message)}
     catch(e){message(e.message,true)}finally{b.disabled=false}
    }
+  }
+  if(s.queueApproval!==undefined){
+   if(s.queueApproval){
+    el.append(' 操作授权至 '+new Date(s.queueApproval).toLocaleTimeString()+' ');
+    button('关闭操作授权','queue-approval-off')
+   }else if(s.supported)button('开启操作授权 30 分钟','queue-approval-on')
   }
   if(s.watch){
    button('关闭自动通知','notify-stop');
