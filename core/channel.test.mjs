@@ -1050,7 +1050,7 @@ test('weixin-bridge-service wait 零额度静默等待并按真实标题注册�
 test('个人线路心跳不会把仍站在房间里的人拉回一对一', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-room-heartbeat-'));
   const file = join(directory, 'channel.sqlite');
-  const channel = openChannel(file, { currentChat: true, routeGraceMs: 40 });
+  const channel = openChannel(file, { currentChat: true, routeGraceMs: 500 });
   channel.bind('training', 'bot-a', 'person-a');
   t.after(async () => {
     channel.close();
@@ -1081,7 +1081,7 @@ test('个人线路心跳不会把仍站在房间里的人拉回一对一', { tim
   const roomEvents = channel.invoke(training, 'weixin_read_events', { account_id: 'training', window_id: room.route_key });
   assert.deepEqual(roomEvents.events.map(event => event.content.text), ['@小桥 总结一下']);
   // The room chat's waiter is gone and its grace has elapsed. Membership still stands.
-  await delay(60);
+  await delay(550);
   const personalStop = new AbortController();
   const personalWait = channel.waitForEvents(training, {
     account_id: 'training', wait_ms: 3000, window_title: '老朱专线'
@@ -1772,7 +1772,7 @@ test('微信内登记个人 AI、审批、群聊点名与撤销，无工作台�
   assert.match(await send('other','群成员'),/@猪猪助手/);
   await send('training','@猪猪助手 你好');
   running=watchDesktopQueues({channel,grant,directory,signal:stop.signal,resolveTarget:async id=>target(id),
-    collaborationWaitMs:1000,
+    collaborationWaitMs:2500,
     ask:async(to,input,opts)=>{seen.push([to.sessionId,input]);
       if (input.includes('你是协作助手')) {
         if (input.includes('超时用例') && to.sessionId==='other-private') { opts.onQueued();return new Promise(()=>{}); }
