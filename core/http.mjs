@@ -14,7 +14,7 @@ export function createChannelServer(channel, grants, shutdownSignal) {
       response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       response.end(JSON.stringify(data));
     };
-    if (request.method !== 'POST' || request.url !== '/v1/tools') return send(404, { code: 'not_found' });
+    if (request.method !== 'POST' || !['/v1/tools','/v1/operation-approval'].includes(request.url)) return send(404, { code: 'not_found' });
     const auth = request.headers.authorization;
     const host = auth?.startsWith('Bearer ') && credentials.get(digest(auth.slice(7)));
     if (!host || request.headers.origin) return send(403, { code: 'scope_denied' });
@@ -28,6 +28,13 @@ export function createChannelServer(channel, grants, shutdownSignal) {
         chunks.push(chunk);
       }
       const { name, args } = JSON.parse(Buffer.concat(chunks).toString('utf8')) ?? {};
+      if(request.url==='/v1/operation-approval'){
+        const disconnect=new AbortController();
+        response.once('close',()=>disconnect.abort());
+        const signal=shutdownSignal?AbortSignal.any([shutdownSignal,disconnect.signal]):disconnect.signal;
+        const approved=await channel.requestOperation(host,args,signal);
+        return send(200,{approved:approved===true});
+      }
       if (!validArguments(name, args)) return send(400, { code: 'invalid_arguments' });
       if (name === 'weixin_read_events' && args.window_title !== undefined &&
           (!args.window_title.trim() || !(args.wait_ms > 0))) return send(400, { code: 'invalid_arguments' });
@@ -49,6 +56,18 @@ export function createChannelServer(channel, grants, shutdownSignal) {
       send(503, { code: 'channel_unavailable' });
     }
   });
+}
+
+// Private host callback. Never expose an approval decision as a model-callable tool.
+export async function requestOperation({port,secret},args,signal){
+  if(!validPort(port)||!validSecret(secret)||!signal)return false;
+  try{
+    const response=await fetch('http://127.0.0.1:'+Number(port)+'/v1/operation-approval',{
+      method:'POST',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(95000)]),
+      headers:{authorization:'Bearer '+secret,'content-type':'application/json'},body:JSON.stringify({args})
+    });
+    return response.ok&&(await response.json()).approved===true;
+  }catch{return false}
 }
 
 export function createChannelClient({ port, secret }) {

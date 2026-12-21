@@ -2,6 +2,7 @@ import bridgePackage from '../package.json' with {type:'json'};
 
 import { roomArticles } from './room-articles.mjs';
 import { capabilityReport, personalCapabilityReport } from './group-capabilities.mjs';
+import {approvalSchema,createApprovals,operationCommand} from './operation-approval.mjs';
 import {taskSchema,taskPolicy} from './task-ledger.mjs';
 import {notificationSchema,notificationSource,notificationLabels,notificationPolicy,notificationError,quietNow,personalContext} from './notifications.mjs';
 import { collaborationPlan, groupBudget, quotaLimit, progressText } from './group-policy.mjs';
@@ -47,6 +48,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     db.exec(`
     ${notificationSchema}
     ${taskSchema}
+    ${approvalSchema}
     CREATE TABLE IF NOT EXISTS accounts (
       id TEXT PRIMARY KEY, epoch TEXT NOT NULL, bot TEXT NOT NULL, peer TEXT NOT NULL,
       conversation TEXT NOT NULL, active INTEGER NOT NULL, cursor TEXT NOT NULL DEFAULT ''
@@ -782,6 +784,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     let answer;
     const name = preferredName(row.epoch);
     switch (command) {
+      case 'operation_permission':
+        answer=approvals.respond(row,text.trim());
+        break;
       case 'bridge_version':
       case 'bridge_update': {
         answer = t('本机微信桥','Weixin Bridge')+' v'+bridgePackage.version+'\n'+
@@ -1268,11 +1273,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     outgoing.add(id);
     changes.emit('outgoing:'+id);
   }
+  const approvals=createApprovals(db,{account,event,enqueue:queueSystemText,
+    inRoom:row=>!!roomByRouteKey(get('SELECT route_key FROM active_windows WHERE epoch=?',row.epoch)?.route_key)});
   const articles = roomArticles(db);
   return {
     setArticleRelay: articles.setRelay,
     readRoomArticle: articles.read,
-    close: () => db.close(),
+    close: () => { approvals.close();db.close(); },
+    requestOperation: approvals.request,
     account,
     // Internal only. The supervisor checks the bound desktop thread and owner epoch.
     // Internal desktop queue only. Resolve the sender from the original group turn, never from prompt text.
@@ -1537,6 +1545,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
               !number(message.time)) fail('invalid_upstream_message');
           const body = text ? { type: 'text', text: message.text } : { type: 'attachments' };
           let command = currentChat && message.token && !attachments.length && chatCommand(message.text);
+          if(message.token&&text&&!attachments.length&&operationCommand.test(message.text.trim()))command='operation_permission';
           const name = currentChat && preferredName(row.epoch);
           const activeRoute = !command ? resolveActiveRoute(row.epoch, Date.now(), row.id).active : undefined;
           const targetRoute = activeRoute?.route_key;
@@ -1954,6 +1963,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           continue;
         }
         const isBindingWelcome = item.host === bindingHost;
+        if(isBindingWelcome&&item.request_id.startsWith('permission-')&&!approvals.canDeliver(item.request_id)){
+          save('expired');continue;
+        }
         const host = grants.get(item.host);
         if (!isBindingWelcome && !host?.accounts.includes(id)) { save('failed'); continue; }
         if (!isBindingWelcome && !item.reply) {

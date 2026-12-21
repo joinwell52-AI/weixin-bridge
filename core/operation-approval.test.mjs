@@ -1,0 +1,133 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {once} from 'node:events';
+import {DatabaseSync} from 'node:sqlite';
+import {setTimeout as wait} from 'node:timers/promises';
+import {openChannel} from './channel.mjs';
+import {createChannelServer,requestOperation} from './http.mjs';
+import {defaultPolicy} from './notifications.mjs';
+import {askHost} from '../adapters/conversation/provider.mjs';
+
+async function fixture(t){
+ const dir=mkdtempSync(join(tmpdir(),'wxbr-perm-')),file=join(dir,'channel.sqlite');
+ const host={id:'local',secret:'a'.repeat(40),accounts:['a','b'],origins:[]};
+ const grants=new Map([['local',host]]);
+ const channel=openChannel(file),db=new DatabaseSync(file);
+ const shutdown=new AbortController();
+ const server=createChannelServer(channel,grants,shutdown.signal).listen(0,'127.0.0.1');
+ await once(server,'listening');
+ t.after(()=>{shutdown.abort();server.close();server.closeAllConnections();channel.close();db.close();rmSync(dir,{recursive:true,force:true})});
+ const policy=p=>db.prepare("INSERT OR REPLACE INTO notification_accounts VALUES(?,'custom',?)").run(channel.account('a').epoch,JSON.stringify({...defaultPolicy,...p}));
+ let n=0;
+ function input(text,id='a'){
+  const row=channel.account(id),key=String(++n);
+  channel.commitBatch(id,row.cursor,key,[{id:key,peer:id,token:'token',text,time:Date.now()}]);
+  return db.prepare('select id from events where upstream_id=?').get(key).id;
+ }
+ for(const a of host.accounts)channel.bind(a,'bot'+a,a);
+ policy({});
+ const args={label:'个人开发',event:input('查看状态'),command:'git status',account:'a',conversation:channel.account('a').conversation};
+ const ask=(data={},signal=shutdown.signal)=>channel.requestOperation(host,{...args,...data},signal);
+ const sent=[];
+ const drain=async()=>channel.drain('a',{send:async x=>{sent.push(x.body);return 'accepted'}},grants);
+ const remote=(command,signal)=>requestOperation({port:String(server.address().port),secret:host.secret},{...args,command},signal);
+ return {dir,input,args,policy,ask,drain,sent,db,remote,channel};
+}
+const code=text=>text.match(/同意 ([0-9]{6})/)[1];
+test('ten concurrent permissions, out-of-order decisions, wrong sender, duplicate and list',async t=>{
+ const {ask,drain,input,sent,db}=await fixture(t);
+ const jobs=Array.from({length:10},()=>ask());
+ await drain();const codes=sent.map(code);
+ assert.equal(new Set(codes).size,10);
+ input('待授权');input('同意 '+codes[0],'b');input('拒绝 000000');input('拒绝 '+codes[9]);input('同意 '+codes[9]);
+ for(let i=8;i>=0;i--)input((i%2?'拒绝 ':'同意 ')+codes[i]);
+ assert.deepEqual(await Promise.all(jobs),codes.map((_,i)=>i%2===0));
+ assert.equal(db.prepare("select count(*) n from operation_approvals where state='approved'").get().n,5);
+});
+test('disabled, quiet, delegated or stale requests are denied and disconnect aborts',async t=>{
+ const {ask,drain,input,sent,policy,args,db}=await fixture(t);
+ policy({approval:false});assert.equal(ask(),false);
+ policy({quiet:true,start:new Date().toTimeString().slice(0,5),end:new Date(Date.now()+3600000).toTimeString().slice(0,5)});assert.equal(ask(),false);
+ policy({});assert.equal(ask({command:'echo secret'}),false);
+ assert.equal(ask({conversation:'wrong'}),false);
+ const abort=new AbortController(),job=ask({},abort.signal);
+ await drain();abort.abort();input('同意 '+code(sent[0]));assert.equal(await job,false);
+ db.prepare("update events set content=? where id=?").run(JSON.stringify({room_id:'group'}),args.event);
+ assert.equal(ask(),false);
+});
+for(const kind of ['acp','codex'])test(kind+' JSON-RPC waits for human and resumes exact request via private channel',async t=>{
+ const {remote,dir,input,sent,drain}=await fixture(t);
+ const script=join(dir,'fixture.mjs');
+ writeFileSync(script,`
+ import {createInterface} from 'node:readline';
+ const line=createInterface({input:process.stdin});
+ const send=m=>console.log(JSON.stringify(m));
+ const result=(id,value)=>send({id,result:value});
+ let prompt;
+ for await(const raw of line){
+  const {method,id,result:r}=JSON.parse(raw);
+  if(method==='initialize')result(id,{protocolVersion:1,agentCapabilities:{loadSession:true}});
+  if(method==='session/load')result(id,{});
+  if(method==='thread/resume')result(id,{thread:{id:'session',cwd:process.cwd()}});
+  if(method==='session/prompt'){
+   prompt=id;send({id:99,method:'session/request_permission',params:{sessionId:'session',toolCall:{toolCallId:'tool',kind:'execute',rawInput:{command:'git status'}},options:[{optionId:'forever',kind:'allow_always'},{optionId:'once',kind:'allow_once'}]}});
+  }
+  if(method==='turn/start'){
+   result(id,{turn:{id:'turn'}});
+   setTimeout(()=>send({id:99,method:'item/commandExecution/requestApproval',params:{threadId:'session',turnId:'turn',itemId:'cmd',cwd:process.cwd(),command:'git status'}}),50);
+  }
+  if(id===99&&prompt){
+   send({method:'session/update',params:{sessionId:'session',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:r.outcome.optionId||'denied'}}}});
+   result(prompt,{stopReason:'end_turn'});
+  }else if(id===99){
+   send({method:'item/completed',params:{threadId:'session',turnId:'turn',item:{type:'agentMessage',text:r.decision}}});
+   send({method:'turn/completed',params:{threadId:'session',turn:{id:'turn',status:'completed'}}});
+  }
+ }
+ `);
+ const target={kind,workspace:dir,sessionId:'session',args:[script],command:process.execPath,wechatApprovals:true};
+ const turn=askHost(target,'status',{approve:remote});
+ for(let i=0;i<80&&!sent.length;i++){await wait(50);await drain()}
+ assert.ok(sent.length>0);input('同意 '+code(sent[0]));
+ assert.equal(await turn,kind==='acp'?'once':'accept');
+ assert.equal(await askHost({...target,wechatApprovals:false},'status',{approve:remote}),kind==='acp'?'denied':'decline');
+});
+test('revoked and expired requests cannot be delivered or approved',async t=>{
+ const {ask,policy,drain,sent,db,input}=await fixture(t);
+ const job=ask();policy({approval:false});await drain();
+ assert.equal(await job,false);assert.deepEqual(sent,[]);
+ policy({});const next=ask();await drain();const value=code(sent[0]);
+ const original=Date.now;
+ try{Date.now=()=>original()+100000;input('同意 '+value);await drain()}
+ finally{Date.now=original}
+ assert.equal(await next,false);
+ assert.equal(db.prepare("select count(*) n from operation_approvals where state='approved'").get().n,0);
+});
+test('a personal turn waits for each host decision and a normal turn sends no approval',async t=>{
+ const {createConversationBridge}=await import('../adapters/conversation/bridge.mjs');
+ const {openStore}=await import('../adapters/store.mjs');
+ const store=openStore(':memory:');
+ const decisions=[],messages=[];
+ const bridge=createConversationBridge({store,account:'user',conversation:'chat',initialTarget:'开发',
+  targets:[{name:'开发',kind:'acp',sessionId:'demo',workspace:process.cwd(),command:process.execPath,wechatApprovals:true}],
+  async channel(name,args){messages.push(args.content.text);return {state:'accepted',delivery_id:args.request_id}},
+  async requestApproval(args){decisions.push(args);return decisions.length===1},
+  async ask(target,input,{approve,eventId}){
+   if(eventId==='first'){
+    const signal=new AbortController().signal;
+    assert.equal(await approve('git status',signal),true);
+    assert.equal(await approve('git diff --stat',signal),false);
+   }
+   return '已结束';
+  }});
+ t.after(()=>{bridge.stopNotices();store.close()});
+ for(const event_id of ['first','next']){
+  bridge.receive({account_id:'user',conversation_id:'chat',event_id,can_reply:true,content:{type:'text',text:'检查状态'}});
+  await bridge.tick();await bridge.idle();await bridge.tick();
+ }
+ assert.deepEqual(decisions.map(x=>[x.account,x.conversation,x.event,x.label]),Array(2).fill(['user','chat','first','开发']));
+ assert.equal(messages.length,2);assert.ok(messages.every(x=>x.includes('已结束')));
+});

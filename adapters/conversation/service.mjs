@@ -11,6 +11,7 @@ import { defaultLanguage, localize, readLanguage } from '../../core/language.mjs
 import { openStore } from '../store.mjs';
 import { createConversationBridge } from './bridge.mjs';
 import { conversationState, uniqueWindowTargets, validConversationName as validName, validConversationTarget } from './config.mjs';
+import {requestOperation} from '../../core/http.mjs';
 import { askHost } from './provider.mjs';
 import { openCfmWorkbench, openCfmLine } from './http-session.mjs';
 import { callFormApi } from './forms-client.mjs';
@@ -145,7 +146,9 @@ export async function runConversationService({ config, signal, onReady, statusOn
     registerWindowTargets(store, scope, config.targets);
     const ask = (target, input, options) => target.kind === 'current-window'
       ? askCurrentWindow(store, scope, target, input, options, stopped) : askHost(target, input, options);
-    bridge = createConversationBridge({ ...config, store, channel, ask, language, openHostWorkbench: openCfmWorkbench, openHostLine: openCfmLine, ...formsActions(automaticWorkspace) });
+    bridge = createConversationBridge({ ...config, store, channel, ask, language,
+      requestApproval:(args,signal)=>requestOperation({port:WX_MCP_PORT,secret:WX_MCP_TOKEN},args,AbortSignal.any([signal,stopped])),
+      openHostWorkbench: openCfmWorkbench, openHostLine: openCfmLine, ...formsActions(automaticWorkspace) });
     console.log(t('微信桥通用对话适配器已启动。', 'The Weixin Bridge conversation adapter is running.'));
     let previousError;
     while (!stopped.aborted) {

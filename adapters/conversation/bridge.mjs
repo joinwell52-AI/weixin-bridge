@@ -60,7 +60,7 @@ function mobileReply(output) {
 }
 
 export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget, desktopTitle,
-  assistantName, welcomeMessage, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
+  assistantName, welcomeMessage, requestApproval, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
   language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine, sendGenerated, onPersonalEvidence, routeActive, retryClock=Date.now }) {
   const t = (chinese, english) => localize(language, chinese, english);
   const interrupted = t('上一轮中途断开。请先在电脑上核对原会话，再决定是否重发。',
@@ -121,6 +121,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
 
   function showHelp(id) {
     const lines = [t('微信桥使用说明', 'Weixin Bridge guide')];
+    if(requestApproval&&targets.some(target=>target.wechatApprovals===true))
+      lines.push('',t('【操作授权】','Operation approval'),t('待授权 · 同意 编号 · 拒绝 编号','/pending · /approve CODE · /deny CODE'));
     if (openWorkbench) lines.push('', t('【常用入口】', 'Quick access'), t('「工作台」查看对话和文件', '/workbench · Chats and files'));
     lines.push('', t('【切换对话】', 'Switch chats'), t('「对话列表」查看已登记的对话','/sessions · List chats'),
       t('「我选2」切换到第 2 条','I choose 2 · Switch to chat 2'));
@@ -395,7 +397,13 @@ export function createConversationBridge({ store, channel, ask, account, convers
         const file=autoReturn &&
           roomFileRequest({event:{event_id:id,content:{text:question}},target,targetKey:target.sessionId,
             name:'personal',personal:'private-'+scope,store,send:enqueue,resumeOnly:recover});
-        const output = file?.reply ? file.reply() : await ask(target, input, { eventId: id, recover, ...(desktop && recover && {checkOnce:true}), onDispatch, onQueued, onTurnState,
+        const approve=async(command,signal)=>{
+          if(!requestApproval||target.wechatApprovals!==true||current()!==item.name||signal.aborted)return false;
+          cancelNotice(id);
+          const accepted=await requestApproval({account,conversation,event:id,label:item.name,command},signal);
+          return accepted===true&&!signal.aborted&&current()===item.name;
+        };
+        const output = file?.reply ? file.reply() : await ask(target, input, { eventId: id, approve, recover, ...(desktop && recover && {checkOnce:true}), onDispatch, onQueued, onTurnState,
           ...(personal && {onEvidence:onPersonalEvidence,deliveryHint:file?.instruction}),
           ...(autoReturn && {onGeneratedImage:data=>enqueue('generated'+imageSuffix(data),data,'image'),
             onArticleImage:file?.onArticleImage}),

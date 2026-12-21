@@ -1,3 +1,4 @@
+import {displayableCommand} from '../../core/operation-approval.mjs';
 import { turnEvidence } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { execFile, spawn } from 'node:child_process';
@@ -63,11 +64,14 @@ function connect(target, handleRequest) {
   const pending = new Map();
   let nextId = 0;
   let closed = false;
+  const lifetime=new AbortController();
+  const requests=new Map();
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
 
   function close() {
     if (closed) return;
     closed = true;
+    lifetime.abort();
     for (const request of pending.values()) request.finish(new Error('host_disconnected'));
     notifications.emit('close');
     lines.close();
@@ -86,11 +90,20 @@ function connect(target, handleRequest) {
     try { message = JSON.parse(line); } catch { return; }
     if (message === null || typeof message !== 'object') return;
     if (message.method && message.id !== undefined) {
-      const result = handleRequest(message);
-      if (!closed) write(result === undefined
-        ? { id: message.id, error: { code: -32601, message: 'Unsupported client request' } }
-        : { id: message.id, result });
+      if(requests.has(message.id))return close();
+      const controller=new AbortController();
+      requests.set(message.id,controller);
+      const signal=AbortSignal.any([controller.signal,lifetime.signal]);
+      const reply=result=>{
+        requests.delete(message.id);
+        if (!closed&&!signal.aborted) write(result === undefined
+          ? { id: message.id, error: { code: -32601, message: 'Unsupported client request' } }
+          : { id: message.id, result });
+      };
+      try{Promise.resolve(handleRequest(message,signal)).then(reply,()=>reply(undefined)).catch(close)}
+      catch{reply(undefined)}
     } else if (message.method) {
+      if(message.method==='serverRequest/resolved')requests.get(message.params?.requestId)?.abort();
       notifications.emit('notification', message);
     } else if (pending.has(message.id)) {
       const { finish, method } = pending.get(message.id);
@@ -386,10 +399,20 @@ async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs
   }
 }
 
-async function codex(target, input, onModel) {
-  const peer = connect(target, ({ method }) => {
-    if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
-      return { decision: 'decline' };
+async function chooseOnce(target,approve,command,signal){
+  if(target.wechatApprovals!==true||!approve||signal.aborted||!displayableCommand(command))return false;
+  try{return await approve(command,signal)===true&&!signal.aborted}catch{return false}
+}
+async function codex(target, input, onModel, approve) {
+  let activeTurn;
+  const peer = connect(target, async ({ method,params:p },signal) => {
+    if(method==='item/permissions/requestApproval')return {permissions:{},scope:'turn'};
+    if(method==='item/fileChange/requestApproval')return {decision:'decline'};
+    if(method==='item/commandExecution/requestApproval'){
+      const same=activeTurn&&p?.threadId===target.sessionId&&p.turnId===activeTurn&&p.itemId&&
+        (!p.kind||p.kind==='command')&&!p.networkApprovalContext&&!p.environmentId&&
+        typeof p.cwd==='string'&&isAbsolute(p.cwd)&&relative(target.workspace,p.cwd)==='';
+      return {decision:same&&await chooseOnce(target,approve,p.command,signal)?'accept':'decline'};
     }
   });
   try {
@@ -410,6 +433,7 @@ async function codex(target, input, onModel) {
         threadId: target.sessionId, cwd: target.workspace, input: [{ type: 'text', text: input }]
       });
       const turnId = started?.turn?.id;
+      activeTurn=turnId;
       if (!turnId) throw new Error('host_missing_turn');
       let answer = '';
       for await (const [{ method, params }] of events) {
@@ -439,9 +463,20 @@ function acpModel(state) {
   return typeof value === 'string' && !/^(?:auto|default)$/i.test(value) ? value : undefined;
 }
 
-function connectAcp(target) {
-  return connect(target, ({ method }) => {
-    if (method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
+function connectAcp(target, permission) {
+  return connect(target, async ({ method,params:p },signal) => {
+    if (method !== 'session/request_permission')return;
+    const cancel={outcome:{outcome:'cancelled'}};
+    if(!permission||p?.sessionId!==target.sessionId||!Array.isArray(p.options)||
+       p.toolCall?.kind!=='execute'||!p.toolCall.toolCallId)return cancel;
+    const raw=p.toolCall.rawInput;
+    if(!raw||Object.keys(raw).some(k=>!['command','cwd'].includes(k))||
+       (raw.cwd!==undefined&&raw.cwd!==target.workspace))return cancel;
+    const once=p.options.filter(o=>o?.kind==='allow_once');
+    const id=once[0]?.optionId;
+    if(once.length!==1||typeof id!=='string'||!id||p.options.filter(o=>o?.optionId===id).length!==1)return cancel;
+    return await chooseOnce(target,permission,raw.command,signal)?
+      {outcome:{outcome:'selected',optionId:id}}:cancel;
   });
 }
 
@@ -499,8 +534,9 @@ export async function listAcpSessions(target, cursor) {
   }
 }
 
-async function acp(target, input, onModel) {
-  const peer = connectAcp(target);
+async function acp(target, input, onModel, approve) {
+  let prompting=false;
+  const peer = connectAcp(target,(command,signal)=>prompting&&approve?.(command,signal));
   try {
     const { method } = await acpCapabilities(peer, target);
     const session = await restoreAcpSession(peer, method, target);
@@ -513,6 +549,7 @@ async function acp(target, input, onModel) {
           typeof params.update.content.text === 'string') answer.push(params.update.content.text);
     });
     try {
+      prompting=true;
       const completed = await peer.request('session/prompt', {
         sessionId: target.sessionId, prompt: [{ type: 'text', text: input }]
       }, turnTimeout);
@@ -557,8 +594,8 @@ export function askHost(target, input, options = {}) {
   if (target.kind === 'codex-queue') return queuedCodex(target, input, options);
   const channel = localize(options.language, '微信', 'WeChat');
   const message = options.sourceName ? '【' + channel + ' · ' + options.sourceName + '】\n' + input : input;
-  if (target.kind === 'codex') return codex(target, message, options.onModel);
+  if (target.kind === 'codex') return codex(target, message, options.onModel, options.approve);
   if (target.kind === 'http-session-events') return askHttpSession(target, message, options);
-  if (target.kind === 'cursor' || target.kind === 'acp') return acp(target, message, options.onModel);
+  if (target.kind === 'cursor' || target.kind === 'acp') return acp(target, message, options.onModel, options.approve);
   throw new Error('unsupported_host_protocol');
 }

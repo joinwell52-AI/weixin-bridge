@@ -79,6 +79,8 @@ function validHttpTarget(target) {
 export function validConversationTarget(target) {
   if (!target || !validConversationName(target.name) || !session(target.sessionId) ||
       (target.hostName !== undefined && (!validConversationName(target.hostName) || /\bwww\./iu.test(target.hostName)))) return false;
+  if(target.wechatApprovals!==undefined&&(!['acp','cursor','codex'].includes(target.kind)||
+    typeof target.wechatApprovals!=='boolean'))return false;
   if (target.kind === 'http-session-events') return validHttpTarget(target);
   if (target.kind === 'current-window') {
     return /^[A-Za-z0-9_-]{1,128}$/u.test(target.sessionId) &&
