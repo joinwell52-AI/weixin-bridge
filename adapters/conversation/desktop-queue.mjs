@@ -145,6 +145,10 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
             return channel.invoke(grant,'weixin_send_message',args,{session:key,data});
           },
           targets: [target], initialTarget: title, desktopTitle:()=>displayTitle, assistantName: '小桥', showHost: true, showModel: true,
+          saveOutput: (id, source) => {
+            if (!active() || !automaticWorkspace?.saveOutput) throw Error('files_unavailable');
+            return automaticWorkspace.saveOutput({ account, epoch: row.epoch, active, id, source });
+          },
           ...formsActions(automaticWorkspace) });
         bridge.noteBindingWelcome(invoke('weixin_channel_status', {}).accounts.find(a => a.account_id === account)?.welcome_state);
         while (active()) {

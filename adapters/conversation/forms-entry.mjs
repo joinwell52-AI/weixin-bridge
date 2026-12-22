@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { productSource } from './products.mjs';
 import { notificationProfile } from '../../core/notifications.mjs';
 import { groupBudget } from '../../core/group-policy.mjs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -106,12 +107,16 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
       const channelDbPath = join(env.WX_MCP_DATA_DIR, 'channel.sqlite');
       const db = new DatabaseSync(channelDbPath, { readOnly: true });
       const pageCapability = randomBytes(32).toString('base64url');
-      const pageService = createPageService({ directory: join(pageRoot, item.account, 'pages'), contextFile, capability: pageCapability });
       const account = db.prepare('SELECT epoch,conversation,peer FROM accounts WHERE id=? AND active=1');
+      let product = {};
+      try {
+        product = await productSource({ directory, epoch: account.get(item.account)?.epoch, identity, root: config.instantPageRoot });
+      } catch { console.error('Invalid product catalog for ' + item.account + '. Other forms remain available.'); }
+      const pageService = createPageService({ directory: join(pageRoot, item.account, 'pages'), contextFile, capability: pageCapability, productCatalog: product.productCatalog });
       const events = db.prepare("SELECT id FROM events WHERE epoch=? AND token<>'' ORDER BY seq DESC LIMIT 500");
       const eventContent = db.prepare('SELECT content FROM events WHERE epoch=? AND id=?');
       const binding = {
-        id: item.account, pageService, identity, db, mediaDirectory: mediaRoot(directory),
+        ...product, id: item.account, pageService, identity, db, mediaDirectory: mediaRoot(directory),
         resultDirectory: join(pageRoot, item.account, 'results'),
         channel: createChannelClient({ port: env.WX_MCP_PORT, secret: env.WX_MCP_TOKEN }),
         allows: epoch => account.get(item.account)?.epoch === epoch,
@@ -357,7 +362,11 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           const row = account.get(item.account);
           if (!row) return [];
           return events.all(row.epoch).filter(({ id }) => createHash('sha256').update(id).digest('hex').slice(0,12) === marker)
-            .map(({ id }) => ({ ...row, id, attachments: JSON.parse(eventContent.get(row.epoch, id).content).attachments }));
+            .map(({ id }) => {
+              const content = JSON.parse(eventContent.get(row.epoch, id).content);
+              return { ...row, id, attachments: content.attachments,
+                group: Boolean(content.room_id || content.delegated_room || content.route_key?.startsWith('room:')) };
+            });
         },
         readPackageRecords(packageId) {
           const contextsDir = join(pageRoot, item.account, 'pages', 'contexts');
@@ -394,7 +403,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
       }).catch(() => console.error(t('微信桥无法管理官方转发。', 'Weixin Bridge could not manage the official relay.')));
     }
     console.log(t('微信桥表单发布服务已就绪。', 'The Weixin Bridge form service is ready.'));
-    onReady?.(formLinkTtlSeconds);
+    onReady?.(formLinkTtlSeconds, publisher.saveOutput);
     if (signal) {
       try { await once(signal, 'abort', { signal }); }
       catch (error) { if (!signal.aborted) throw error; }

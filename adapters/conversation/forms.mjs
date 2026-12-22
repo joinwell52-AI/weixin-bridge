@@ -1,3 +1,4 @@
+import { productRequest } from './products.mjs';
 import { htmlType,previewPolicy,verifiedArticle } from './offline-article.mjs';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -107,11 +108,13 @@ export function listFormTools(language) {
   }) };
   return [{
     name: 'weixin_create_form',
-    description: t('调用即页创建手机表单并发回原微信。自动计算金额时，用 table 字段，在数字列设置 compute（例如 mul：单价 × 数量），并用 summary: sum 做汇总。新建登记册时省略 initial_values。',
-      'Create an Instant Page form and send it to the original WeChat chat. For calculated totals, use a table field with a numeric compute column (for example, mul for price × quantity) and summary: sum. Omit initial_values for a new record list.'),
+    description: t('个人商品页先传 event 和 list_products:true，再用同一 event 和 product_ref 发购买意向页，不传价格。调用即页创建手机表单并发回原微信。自动计算金额时，用 table 字段，在数字列设置 compute（例如 mul：单价 × 数量），并用 summary: sum 做汇总。新建登记册时省略 initial_values。',
+      'For products use event + list_products:true, then the same event + product_ref, never prices. Create an Instant Page form and send it to the original WeChat chat. For calculated totals, use a table field with a numeric compute column (for example, mul for price × quantity) and summary: sum. Omit initial_values for a new record list.'),
     inputSchema: {
-      type: 'object', additionalProperties: false, required: ['event', 'title', 'fields'],
+      type: 'object', additionalProperties: false, required: ['event'],
       properties: {
+        product_ref: {type:'string', minLength:1, maxLength:128},
+        list_products: {type:'boolean', const:true},
         event: { type: 'string', pattern: eventPattern, description: t('原微信消息末尾或旧版标题中 WXBR 后的 12 位事件码。',
           'The 12-character code after WXBR at the end of the original WeChat message or in its legacy header.') },
         title: { type: 'string', minLength: 1, maxLength: 120 },
@@ -350,15 +353,23 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
   }
 
   async function publish(args) {
-    if (!validArgs(args)) throw error('invalid_form_arguments');
+    const productMode = args && (Object.hasOwn(args,'product_ref') || Object.hasOwn(args,'list_products'));
+    if (productMode ? (Object.keys(args).length !== 2 || typeof args.event !== 'string' || !eventMarker.test(args.event) ||
+        !(args.list_products === true || (typeof args.product_ref === 'string' && args.product_ref.length > 0 && args.product_ref.length <= 128)))
+      : !validArgs(args)) throw error('invalid_form_arguments');
     const { binding, event } = originalEvent(args.event);
+    if (productMode) {
+      const selection = productRequest(binding,event,args,language);
+      if (args.list_products) return selection;
+      args = {event:args.event, ...selection};
+    }
     const token = shareToken(binding, event);
     const package_ref = 'form-' + token.slice(0, 28);
     const title = args.title.trim();
     const createdAt = Date.now();
     const base = { account: binding.id, epoch: event.epoch, origin, title, createdAt, expiresAt: createdAt + formLinkTtlSeconds * 1000 };
     const existing = getShare(token);
-    if (existing && Boolean(existing.pageId) !== Boolean(args.initial_values)) throw error('form_request_conflict');
+    if (existing && (existing.productRef !== args.product?.source_ref || Boolean(existing.pageId) !== Boolean(args.initial_values))) throw error('form_request_conflict');
     if (existing && !active(existing)) throw error('form_link_expired');
     const pageLanguage = languageFor(token, existing);
     const prepare = locale => args.initial_values
@@ -409,6 +420,16 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
     const { binding, event } = originalEvent(args.event);
     if (args.account_id !== undefined && args.account_id !== binding.id) throw error('original_wechat_event_not_found');
     return { binding, event };
+  }
+
+  // In-process only. The public API accepts neither paths nor output streams.
+  async function saveOutput({ account, epoch, active: current, id: eventId, source }) {
+    const binding = bindings.find(b => b.id === account);
+    const key = binding?.libraryKey?.(epoch);
+    if (!key || !current()) throw error('files_unavailable');
+    const id = createHash('sha256').update(JSON.stringify(['output',key,epoch,eventId,source.name])).digest('hex');
+    return myFiles.saveAttachment({ key, id, stillBound: () => current() && binding.libraryKey(epoch) === key,
+      download: async () => source });
   }
 
   async function openMyFiles(args) {
@@ -512,6 +533,7 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
     if (!share || share.account !== binding.id || share.epoch !== event.epoch || !binding.allows(share.epoch)) {
       throw error('review_not_found');
     }
+    if (share.productRef && event.group) throw error('review_not_found');
     if (share.pageId) return readReview(binding, share);
     if (!share.packageId || args.page_id) throw error('review_not_found');
     const records = (await binding.readPackageRecords?.(share.packageId)) ?? [];
@@ -532,6 +554,10 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
     if (result?.page_id !== share.pageId || !['open', 'submitted'].includes(result.state) ||
         (result.state === 'submitted' && !result.submission)) throw error('instant_page_invalid_result');
     const { submission } = result;
+    const selection = submission?.product_selection;
+    if (submission && share.productRef && (selection?.source_ref !== share.productRef ||
+        !Number.isSafeInteger(selection.total_minor) || selection.total_minor !== selection.unit_price_minor * selection.quantity))
+      throw error('instant_page_invalid_result');
     let saved_file;
     if (submission && binding.resultDirectory) {
       try {
@@ -540,20 +566,21 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
       } catch { reportExportError(); }
     }
     return { page_id: share.pageId, state: result.state,
-      ...(submission && { values: submission.values, submitted_at: submission.submitted_at }), ...(saved_file && { saved_file }) };
+      ...(submission && { values: submission.values, submitted_at: submission.submitted_at, ...(selection && {product_selection:selection}) }), ...(saved_file && { saved_file }) };
   }
 
-  return { browser, publish, publishFile, openMyFiles, openWorkbench, saveMyFile, readResult, idle: () => Promise.allSettled(pendingExports.values()) };
+  return { browser, publish, publishFile, saveOutput, openMyFiles, openWorkbench, saveMyFile, readResult, idle: () => Promise.allSettled(pendingExports.values()) };
 
   async function prepareReview(binding, event, args, title, base, existing, pageLanguage) {
     let page;
     try {
       page = await binding.pages.generate({ request_id: event.id, specification: {
-        title, purpose: reviewPurpose[pageLanguage ?? defaultLanguage],
-        ...(pageLanguage && { appearance: { locale: pageLanguage, translations: { purpose: reviewPurpose } } }),
+        title, purpose: args.product ? (language === 'en' ? 'Confirm interest only. No order or payment.' : '请预览并确认购买意向，不下单、不收款。') : reviewPurpose[pageLanguage ?? defaultLanguage],
+        ...(args.product && pageLanguage && {appearance:{locale:pageLanguage}}),
+        ...(!args.product && pageLanguage && { appearance: { locale: pageLanguage, translations: { purpose: reviewPurpose } } }),
         fields: args.fields, initial_values: args.initial_values,
-        blocks: args.fields.map(({ ref }) => ({ kind: 'input', field_ref: ref })),
-        actions: [reviewAction]
+        blocks: [...(args.product ? [args.product] : []), ...args.fields.map(({ ref }) => ({ kind: 'input', field_ref: ref }))],
+        actions: [args.product ? {kind:'submit_response',reference:'interest',label:language === 'en' ? 'Confirm interest' : '登记购买意向'} : reviewAction]
       } });
     } catch (cause) {
       throw new RequestError('instant_page_rejected_form', { cause });
@@ -563,7 +590,7 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
       throw error('instant_page_invalid_result');
     }
     if (existing && existing.pageId !== page.page_id) throw error('form_request_conflict');
-    return existing ?? { ...base, pageId: page.page_id, formPath: path };
+    return existing ?? { ...base, ...(args.product && {productRef:args.product.source_ref}), pageId: page.page_id, formPath: path };
   }
 
   async function prepareRegister(binding, args, title, package_ref, base, existing, token, pageLanguage) {

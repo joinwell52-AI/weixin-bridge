@@ -606,7 +606,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
 
       const source = await download();
       const { size } = source;
-      if (!Number.isSafeInteger(size) || size < 1 || size > mediaLimit || size > maxFile) {
+      if (!Number.isSafeInteger(size) || size < 1 || (!source.copyTo && size > mediaLimit) || size > maxFile) {
         throw new RequestError('attachment_size_limit');
       }
       if (size > remaining(folder)) throw new RequestError('files_quota_exceeded');
@@ -618,11 +618,13 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
         ? stem.slice(0, 120 - suffix.length).toWellFormed().replace(/\uFFFD$/u, '') + suffix
         : originalName);
 
-      const data = await readDownloadedAttachment(source.path, size);
+      const data = source.copyTo ? undefined : await readDownloadedAttachment(source.path, size);
       const file = await openFile(temporary, 'wx', 0o600);
       let info;
       try {
-        await file.writeFile(data);
+        if (source.copyTo) await source.copyTo(file);
+        else await file.writeFile(data);
+        if ((await file.stat()).size !== size) throw new RequestError('changed_output');
         await file.sync();
         info = await file.stat({ bigint: true });
       } finally { await file.close(); }

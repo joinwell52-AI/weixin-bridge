@@ -1,3 +1,4 @@
+import { open } from 'node:fs/promises';
 import { article, verifiedArticle } from './offline-article.mjs';
 import { createHash } from 'node:crypto';
 import { readdirSync, writeFileSync, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync } from 'node:fs';
@@ -11,6 +12,8 @@ const formats = new Map([['html','html'],['网页','html'],['pdf','pdf'],['word'
 const suffix = name => extname(name).slice(1).toLowerCase();
 const permitted = name => validFileName(name) && !/[\u202a-\u202e\u2066-\u2069]/u.test(name) &&
   formats.get(suffix(name)) === suffix(name);
+const personalFile = name => validFileName(name) && !name.startsWith('.') && name.isWellFormed() && !/[\u202a-\u202e\u2066-\u2069]/u.test(name);
+const personalVideo = name => /[.](mp4|mov|m4v|webm|mkv|avi|wmv|flv|mpg|mpeg|3gp|ts)$/iu.test(name);
 const declaration = /^WXBR_FILE[：:]\s*([^\r\n]+)$/imu;
 
 function folder(workspace, key, create) {
@@ -28,7 +31,8 @@ function folder(workspace, key, create) {
 
 function snapshot(workspace,{key,name,digest},personal=false) {
   const picture=personal && validFileName(name) && /[.](?:png|jpe?g|gif|webp)$/iu.test(name);
-  if (!picture && !permitted(name)) throw Error('invalid_output');
+  const video = personal && suffix(name)==='mp4';
+  if (personal ? !personalFile(name) : !permitted(name)) throw Error('invalid_output');
   const dir=folder(workspace,key,false), path=join(dir,name), before=lstatSync(path);
   if (!before.isFile() || before.nlink!==1 || relative(dir,realpathSync(path))!==name) throw Error('invalid_output');
   const fd=openSync(path,'r');
@@ -44,6 +48,15 @@ function snapshot(workspace,{key,name,digest},personal=false) {
     }
     if (fstatSync(fd).mtimeMs!==stat.mtimeMs || (digest && hash(data)!==digest)) throw Error('changed_output');
     const ext=suffix(name);
+    // Unrecognized types and extensionless files travel as opaque bytes.
+    if (personal && !picture && !video && !['html','pdf','docx','xlsx','pptx'].includes(ext)) return data;
+    if (video) {
+      const size = data.length >= 16 && data.readUInt32BE(0);
+      if (size < 16 || size > data.length || data.toString('latin1',4,8) !== 'ftyp' ||
+          !/(?:isom|iso[2-9]|mp4[12]|avc1|M4V |dash)/iu.test(data.toString('latin1',8,size)) ||
+          !data.includes('moov') || !data.includes('mdat')) throw Error('invalid_video');
+      return data;
+    }
     if (picture) {
       if(imageSuffix(data) !== '.'+(ext==='jpeg'?'jpg':ext)) throw Error('invalid_image');
       return data;
@@ -82,7 +95,7 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
   if (!send || target?.kind!=='codex-queue' || !target.workspace) return;
   const question=(event.content?.text??'').replace(/@[\p{L}\p{N}_-]+/gu,'').trim();
   if ((!personal && !question) || /不要发|别发|不用发|不要生成|无需发送|do not send|don't send/iu.test(question)) return;
-  const type=formats.get(question.match(/html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|csv|txt|\bmd\b/iu)?.[0].toLowerCase()) ?? (personal && /图文文章|在线文章|图文报告|在线阅读|(?:写|撰写|生成|创作|整理).{0,80}(?:文章|推文|稿件)|(?:write|draft|generate).{0,80}article/u.test(question) ? 'html' : undefined);
+  const type=personal && /mp4|视频|\bvideo\b/iu.test(question) ? 'mp4' : formats.get(question.match(/html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|csv|txt|\bmd\b/iu)?.[0].toLowerCase()) ?? (personal && /图文文章|在线文章|图文报告|在线阅读|(?:写|撰写|生成|创作|整理).{0,80}(?:文章|推文|稿件)|(?:write|draft|generate).{0,80}article/u.test(question) ? 'html' : undefined);
   if(type==='html' && /只要源码|只输出源码|不要附件|不要文件|只发源码|source code only/iu.test(question)) return;
   if (!personal && !type && !/文件|附件|文档|表格|演示文稿|\b(?:file|document)\b/iu.test(question)) return;
   const scope=personal ? personal : event.room.room_id, key=hash(JSON.stringify([scope,targetKey,name,event.event_id]));
@@ -93,13 +106,14 @@ export function roomFileRequest({event,target,targetKey,name,store,send,resumeOn
     send(ref.name,data,personal && /[.](?:png|jpe?g|gif|webp)$/iu.test(ref.name)?'image':'file');
     return result(ref.name);
   }
-  const repeat=/^(?:请|麻烦|帮我)?(?:把|将)?(?:你做的|刚才的?|上次的?|刚做的|刚生成的|这份|那份)?(?:html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|md|csv|txt|文件|附件|文档|表格)(?:再|重新)?发(?:送)?(?:给大家|到群里?|给群里|一下|一次|出来)?(?:看看|一遍)?[。！？?!]?$/iu.test(question.replace(/\s/g,'')) ||
+  const repeat=(personal && /^(?:请)?(?:重发|补发|再发|再发一次)(?:上次的|刚才的)?(?:视频|mp4)[。！？?!]?$/iu.test(question)) || /^(?:请|麻烦|帮我)?(?:把|将)?(?:你做的|刚才的?|上次的?|刚做的|刚生成的|这份|那份)?(?:html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|md|csv|txt|文件|附件|文档|表格)(?:再|重新)?发(?:送)?(?:给大家|到群里?|给群里|一下|一次|出来)?(?:看看|一遍)?[。！？?!]?$/iu.test(question.replace(/\s/g,'')) ||
     /^(?:(?:请)?(?:再发|补发|重发|再发一次|发一下)\s*(?:刚才的?|上次的?)?\s*(?:html|网页|pdf|docx|xlsx|pptx?|word|excel|markdown|md|csv|txt|文件|附件|文档|表格)|(?:resend|send again) (?:the )?(?:html|pdf|file|document|xlsx|docx|pptx|csv|markdown))[。！？?!]?$/iu.test(question);
   if (repeat) {
-    const ref=store.get(scope,'public_file',index+':'+(type??'latest'));
+    const ref=(personal && /视频/u.test(question) && store.get(scope,'public_file',index+':video')) || store.get(scope,'public_file',index+':'+(type??'latest'));
     return {reply:()=>{
       if (!ref && personal) return '当前个人线路没有可重发的匹配文件。';
       if(!ref) return '这位助手还没有在本群分享过匹配的文件。请在群里要求生成新文件，私聊里的文件需要先由本人分享。';
+      if (personal && ref.library) return '大文件《'+ref.name+'》已保存，请发送「我的文件」获取下载入口。';
       try { return deliver(ref); } catch { return '原文件已变更、不可用或授权失效，未重新发送。'; }
     }};
   }
@@ -205,25 +219,68 @@ function personalArticle(text) {
   return {title:titled?title:'个人文章',sections};
 }
 
+// Hand off only this turn's regular files. Recheck identity after opening and after copying.
+function largeOutput(workspace,key,name) {
+  const dir=folder(workspace,key,false), path=join(dir,name);
+  const before=lstatSync(path);
+  if (before.size<=mediaLimit) return;
+  if (!validFileName(name) || name.startsWith('.') || !before.isFile() || before.nlink!==1 ||
+      relative(dir,realpathSync(path))!==name) throw Error('invalid_output');
+  const unchanged = info => info.isFile() && info.nlink===1 && info.dev===before.dev && info.ino===before.ino &&
+    info.size===before.size && info.mtimeMs===before.mtimeMs && info.ctimeMs===before.ctimeMs;
+  return { name, size:before.size, async copyTo(destination) {
+    const input=await open(path,'r');
+    try {
+      if(!unchanged(await input.stat()) || folder(workspace,key,false)!==dir || relative(dir,realpathSync(path))!==name)
+        throw Error('changed_output');
+      const ext=suffix(name);
+      let tail=Buffer.alloc(0), total=0;
+      const markers=new Set(ext==='mp4'?['moov','mdat']:Object.hasOwn(officeParts,ext)?[officeParts[ext],'[Content_Types].xml']:[]);
+      for await(const chunk of input.createReadStream({autoClose:false,highWaterMark:512*1024,end:before.size-1})) {
+        if(!total) {
+          if(ext==='mp4' && (chunk.toString('latin1',4,8)!=='ftyp' || chunk.readUInt32BE(0)<16 ||
+              chunk.readUInt32BE(0)>before.size || !/(?:isom|iso[2-9]|mp4[12]|avc1|M4V |dash)/iu.test(chunk.toString('latin1',8,chunk.readUInt32BE(0)))))throw Error('invalid_video');
+          if(ext==='pdf' && chunk.toString('latin1',0,5)!=='%PDF-')throw Error('invalid_pdf');
+          if(Object.hasOwn(officeParts,ext) && chunk.readUInt32LE(0)!==0x04034b50)throw Error('invalid_office');
+          if(ext==='html' && !/^\s*<(?:!doctype html|html\b)/iu.test(chunk.toString('utf8')))throw Error('invalid_html');
+          if(/^(png|jpe?g|gif|webp)$/u.test(ext) && imageSuffix(chunk)!=='.'+(ext==='jpeg'?'jpg':ext))throw Error('invalid_image');
+        }
+        const bytes=Buffer.concat([tail,chunk]);
+        if(Object.hasOwn(officeParts,ext) && bytes.includes('vbaProject.bin'))throw Error('invalid_office');
+        for(const marker of markers)if(bytes.includes(marker))markers.delete(marker);
+        tail=bytes.subarray(-64);
+        await destination.writeFile(chunk);
+        total+=chunk.length;
+      }
+      if(markers.size || total!==before.size || !unchanged(await input.stat()) || !unchanged(lstatSync(path)))throw Error('changed_output');
+    } finally { await input.close(); }
+  }};
+}
+
 function personalOutputs({target,key,index,scope,store,send,question,type,resumeOnly}) {
   const workspace=target.workspace, assets=new Map(), sent=new Set();
   const wantsArticle=(type==='html' || !type && /公众号|推文|长文|文章|图文|article/iu.test(question)) &&
     /写|撰写|创作|生成|制作|整理|导出|做成|转成|create|generate|write|draft/iu.test(question);
   // Ordinary chats do not create empty directories.
-  if (!resumeOnly && type && /生成|制作|导出|创建|打包|写一篇|create|generate|export/iu.test(question)) {
+  if (!resumeOnly && (type || /文件|附件|压缩包|\b(?:file|archive)\b/iu.test(question)) && /发|传|生成|制作|导出|创建|打包|写一篇|send|create|generate|export/iu.test(question)) {
     try { folder(workspace,key,true); } catch { /* The normal answer still works. */ }
   }
   function deliver(name,bytes,kind='file') {
     const digest=hash(bytes);
-    if(sent.has(digest))return;
+    const identity=kind==='image'?digest:name+':'+digest;
+    if(sent.has(identity))return;
     send(name,bytes,kind);
-    sent.add(digest);
+    sent.add(identity);
     const ref={key,name,digest};
-    for(const ext of [suffix(name),'latest'])store.put(scope,'public_file',index+':'+ext,ref);
+    for(const ext of [suffix(name),...(personalVideo(name)?['video']:[]),'latest'])store.put(scope,'public_file',index+':'+ext,ref);
   }
-  const failed=[];
+  const failed=[],large=[];
   return {
-    instruction:'若产生应交付的文件，请将成品放在项目 outputs/wxbr-'+key+'/ 下，微信桥自动回传。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。回复格式遵循用户要求。'+
+    large,
+    noteSaved(source,stored) {
+      for(const ext of [suffix(source.name),...(personalVideo(source.name)?['video']:[]),'latest'])store.put(scope,'public_file',index+':'+ext,{library:true,name:stored.name});
+    },
+    instruction:'若产生应交付的文件，请将成品放在项目 outputs/wxbr-'+key+'/ 下，微信桥自动回传。不限文件格式或扩展名，超过 16 MiB 自动存入「我的文件」并发送下载入口。只放用户要求交付的成品，视频请复制指定的原文件到本轮目录，不转码、不只回文件名。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。回复格式遵循用户要求。'+
       (wantsArticle?'文章可直接用正常正文和标题，微信桥会另行排版。':''),
     onArticleImage(data) {
       if(sent.has(hash(data)))return;
@@ -249,13 +306,15 @@ function personalOutputs({target,key,index,scope,store,send,question,type,resume
       const declared=answer.match(declaration)?.[1]?.trim();
       if(declared)answer=answer.replace(declaration,'').trim();
       let names=[],hasHtml=false,markdown;
-      try { names=readdirSync(folder(workspace,key,false)).sort(); }
+      try { names=readdirSync(folder(workspace,key,false),{withFileTypes:true}).filter(entry=>!entry.isDirectory()).map(entry=>entry.name).sort(); }
       catch(e){if(e.code!=='ENOENT')failed.push('文件目录');}
       if(declared && !names.includes(declared))failed.push('指定文件');
       for(const name of names) {
         const image=/[.](?:png|jpe?g|gif|webp)$/iu.test(name);
-        if(!image && !permitted(name))continue;
+        if(!personalFile(name))continue;
         try {
+          const source=largeOutput(workspace,key,name);
+          if(source){large.push(source);if(suffix(name)==='html')hasHtml=true;continue;}
           const bytes=snapshot(workspace,{key,name},true);
           deliver(name,bytes,image?'image':'file');
           if(suffix(name)==='html')hasHtml=true;
@@ -276,6 +335,7 @@ function personalOutputs({target,key,index,scope,store,send,question,type,resume
           hasHtml=true;
         }catch{failed.push('文章');}
       }
+      if(type==='mp4' && /发给|发我|发到|发送|传给|send/iu.test(question) && !names.some(personalVideo) && !sent.size && !large.length) failed.push('本轮目录没有视频原文件');
       const note=failed.length?'未能回传：'+failed.join('、').slice(0,180)+'。':sent.size && !answer?'已加入个人微信发送队列。':'';
       if(hasHtml && answer.length>3500)answer=answer.slice(0,300)+'…\n完整内容见 HTML 附件。';
       return [answer,note].filter(Boolean).join('\n\n');

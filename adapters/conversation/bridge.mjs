@@ -61,7 +61,7 @@ function mobileReply(output) {
 
 export function createConversationBridge({ store, channel, ask, account, conversation, targets, initialTarget, desktopTitle,
   assistantName, welcomeMessage, requestApproval, askPreferredName = false, showHost = false, showModel = false, formShortcuts = {},
-  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine, sendGenerated, onPersonalEvidence, routeActive, retryClock=Date.now }) {
+  language = defaultLanguage, saveMyFile, openMyFiles, openWorkbench, openHostWorkbench, openHostLine, saveOutput, sendGenerated, onPersonalEvidence, routeActive, retryClock=Date.now }) {
   const t = (chinese, english) => localize(language, chinese, english);
   const interrupted = t('上一轮中途断开。请先在电脑上核对原会话，再决定是否重发。',
     'The previous turn was interrupted. Check the original chat on your computer before resending.');
@@ -409,7 +409,34 @@ export function createConversationBridge({ store, channel, ask, account, convers
             onArticleImage:file?.onArticleImage}),
           personalChat: true, sourceName: item.preferredName, hostReceipt: item.hostReceipt, onModel, language });
         if (model !== undefined) put('target_model', targetKey(target), confirmedConversationModel(model) ?? null);
-        const response=file?.finish ? file.finish(output) : output;
+        let response=file?.finish ? file.finish(output) : output;
+        if (personal && file?.large?.length) {
+          const saved=[], errors=[];
+          for (const source of file.large) {
+            try {
+              if (!saveOutput) throw Error('files_unavailable');
+              const stored=await saveOutput(id,source);
+              saved.push(stored.name);
+              file.noteSaved(source,stored);
+            } catch (e) {
+              const reason=e.message==='attachment_size_limit'?t('超过单文件上限','size limit'):
+                e.message==='files_quota_exceeded'?t('空间不足','quota exceeded'):
+                e.message==='files_unavailable'?t('文件服务不可用','storage offline'):t('未能保存','save failed');
+              errors.push(source.name+' ('+reason+')');
+            }
+          }
+          if (saved.length) {
+            let linked=false;
+            try {
+              const receipt=await openMyFiles({event:hashEvent(id),account_id:account});
+              linked=Boolean(receipt?.delivery_id && !['failed','expired'].includes(receipt.state));
+            } catch {}
+            response+='\n'+t('大文件已保存到「我的文件」','Saved in My files')+' · '+saved.join('、')+'\n'+
+              (linked?t('请打开「我的文件」链接下载原件。','Open the My files link to download.'):
+                t('入口发送未确认，请发送「我的文件」获取下载链接。','Send /files for a new download link.'));
+          }
+          if(errors.length) response+='\n'+t('未能交付','Not delivered')+' · '+errors.join('、');
+        }
         const mobile = mobileReply(response);
         links = mobile.links;
         answer = mobile.text || t('宿主已完成本轮，没有可发送的文字答复。', 'The host completed this turn without a text reply.');

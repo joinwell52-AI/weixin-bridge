@@ -508,7 +508,7 @@ async function main() {
     if (workspaceEnabled) {
       const { readWorkspaceRuntime, runDefaultWorkspace } = workspace;
       automaticWorkspace = () => readWorkspaceRuntime(directory);
-      jobs.push(runDefaultWorkspace({ channel, grant: grants.get('local'), directory,
+      jobs.push(runDefaultWorkspace({ registerOutput: save => { automaticWorkspace.saveOutput = save; }, channel, grant: grants.get('local'), directory,
         channelConfig: process.env.WX_MCP_CONFIG, signal: shutdown.signal, language,
         conversationEnv: profile ? process.env : undefined, handleWorkbenchCommands: !adapter,
         report: code => console.error(code === 'relay_rate_limited'

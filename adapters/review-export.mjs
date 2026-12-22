@@ -26,7 +26,8 @@ export function exportReviewResult({ directory, pageId, title = '核对表', cre
   }
   const temp = join(directory, '.' + randomUUID() + '.tmp');
   try {
-    const contents = { ...metadata, title, page_id: pageId, submitted_at: submission.submitted_at, values: submission.values };
+    const contents = { ...metadata, title, page_id: pageId, submitted_at: submission.submitted_at, values: submission.values,
+      ...(submission.product_selection && {product_selection:submission.product_selection}) };
     writeFileSync(temp, JSON.stringify(contents, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     renameSync(temp, path);
     return path;

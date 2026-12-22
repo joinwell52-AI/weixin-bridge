@@ -1,0 +1,28 @@
+name: Instant Page compatibility
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'package*.json'
+      - 'adapters/conversation/**'
+      - '.github/workflows/instant-page-compat.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - shell: pwsh
+        run: |
+          node -e "require('node:assert/strict').equal(require('./package.json').dependencies['instant-page-mcp'],require('./node_modules/instant-page-mcp/package.json').version)"
+          if ($LASTEXITCODE) { exit 1 }
+          $env:WX_TEST_IPM_ENTRY=(Resolve-Path -ErrorAction Stop node_modules/instant-page-mcp/bin/mcp.mjs).Path
+          node --test --test-concurrency=1 adapters/conversation/forms*.test.mjs adapters/codeflowmu/*.test.mjs

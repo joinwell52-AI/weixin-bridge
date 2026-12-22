@@ -124,3 +124,42 @@ test('个人线路原文写作、自动排版、批量附件与失败隔离',t=>
   assert.equal(request('普通问题','four').finish('参考 [old.md]('+secret+')').includes('参考'),true);
   assert.equal(sent.length,4);
 });
+
+test('personal MP4 originals are files, invalid bytes fail, resend is scoped',t=>{
+  const workspace=mkdtempSync(join(tmpdir(),'wxbr-mp4-')),store=openStore(':memory:'),sent=[];
+  t.after(()=>{store.close();rmSync(workspace,{recursive:true,force:true});});
+  const request=(text,event_id,personal='private-owner')=>roomFileRequest({
+    event:{event_id,content:{text}},target:{kind:'codex-queue',workspace},
+    personal,targetKey:'desktop',name:'personal',store,send:(name,data,type)=>sent.push({name,data,type})
+  });
+  const action=request('把新同事的视频发我','one');
+  const dir=join(workspace,action.instruction.match(/outputs\/wxbr-[a-f0-9]{64}/u)[0]);
+  const original=Buffer.concat([Buffer.from('000000106674797069736f6d00000000','hex'),Buffer.from('moovmdat')]);
+  writeFileSync(join(dir,'test.mp4'),original);
+  writeFileSync(join(dir,'bad.mp4'),'invalid');
+  assert.match(action.finish(''),/bad.mp4/);
+  assert.deepEqual(sent,[{name:'test.mp4',data:original,type:'file'}]);
+  request('重发视频','two','private-other').reply();
+  assert.equal(sent.length,1);
+  request('重发视频','three').reply();
+  assert.deepEqual(sent[0],sent[1]);
+  assert.match(request('把视频发给我','four').finish('视频.mp4'),/没有视频原文件/);
+});
+
+test('个人交付目录支持自定义扩展名、无后缀、归档、原始视频和二进制文件',t=>{
+  const workspace=mkdtempSync(join(tmpdir(),'wxbr-types-')),store=openStore(':memory:'),sent=[];
+  t.after(()=>{store.close();rmSync(workspace,{recursive:true,force:true});});
+  const request=(text,event_id)=>roomFileRequest({
+    event:{event_id,content:{text}},target:{kind:'codex-queue',workspace},
+    personal:'private-owner',targetKey:'desktop',name:'personal',store,send:(name,data,type)=>sent.push({name,data,type})
+  });
+  const action=request('发我这些文件','one');
+  const dir=join(workspace,action.instruction.match(/outputs\/wxbr-[a-f0-9]{64}/u)[0]);
+  const names=['README','raw.custom','video.MOV','压缩包.7z','项目.dwg','账本.csv','代码.tar.gz'].sort();
+  const bytes=Buffer.from([0,255,13,10,42]);
+  for(const name of [...names,'.env'])writeFileSync(join(dir,name),bytes);
+  action.finish('完成');
+  assert.deepEqual(sent,names.map(name=>({name,data:bytes,type:'file'})));
+  request('重发视频','two').reply();
+  assert.equal(sent.at(-1).name,'video.MOV');
+});

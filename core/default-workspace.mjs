@@ -70,7 +70,7 @@ function authorizeOrigin(file, grant, origin, previous) {
   grant.origins = host.origins;
 }
 
-export async function runDefaultWorkspace({ channel, grant, directory, channelConfig, signal, language, conversationEnv,
+export async function runDefaultWorkspace({ registerOutput, channel, grant, directory, channelConfig, signal, language, conversationEnv,
   handleWorkbenchCommands = true, report = () => {} }, {
   openTunnel = openQuickTunnel, startPublisher = serveFormPublisher, checkPublic = publicReady, call = callFormApi
 } = {}) {
@@ -192,7 +192,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         bindings: boundAccounts.map(id => ({ account: id, channelEnv: join(directory, 'channel.env') }))
       };
       const ready = Promise.withResolvers();
-      publisher = startPublisher(config, secret, { signal: lifetime, onReady: ready.resolve, conversationEnv, readRoomArticle:channel.readRoomArticle })
+      publisher = startPublisher(config, secret, { signal: lifetime, onReady: (ttl, save) => { registerOutput?.(save); ready.resolve(ttl); }, conversationEnv, readRoomArticle:channel.readRoomArticle })
         .then(() => { stop.abort(); ready.reject(new Error('form_service_unavailable')); },
           error => { stop.abort(); ready.reject(error); });
       const ttl = await ready.promise;
@@ -260,6 +260,7 @@ export async function runDefaultWorkspace({ channel, grant, directory, channelCo
         retryMs = Math.max(retryMs, 300_000);
       }
     } finally {
+      registerOutput?.(undefined);
       channel.setArticleRelay?.(null);
       clearInterval(starting);
       stop.abort();
