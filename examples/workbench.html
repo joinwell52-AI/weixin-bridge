@@ -25,6 +25,8 @@
     .brand { display: block; flex: none; width: clamp(8rem, 38vw, 11rem); height: auto; }
     .header-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
     button { font: inherit; }
+    #desk-detail{grid-template-columns:minmax(0,1fr);margin-top:16px}
+    #desk-detail .panel:not(.current-panel){display:none}
     [hidden] { display: none !important; }
     button { cursor: pointer; }
     button:focus-visible, a:focus-visible { outline: 3px solid #338a6d; outline-offset: 3px; }
@@ -132,7 +134,9 @@
   <main class="wrap">
     <h1 id="workspace-title">我的工作台</h1>
     <div id="desk-home" hidden></div>
-    <div class="grid">
+    <p class="instructions" id="workspace-message" role="status"></p>
+    <button class="locale" id="desk-back" type="button" data-en="‹ Back to workspace" hidden>‹ 返回工作台</button>
+    <div class="grid" id="desk-detail" hidden>
       <section class="panel" aria-labelledby="routes">
         <h2 id="routes" data-en="Conversations">对话列表</h2>
         <p class="status" id="route-status" role="status">授权后显示已登记的对话。</p>
@@ -243,15 +247,15 @@
     function renderDesk(){
       const home=document.getElementById('desk-home');
       const selected=profile?.conversations?.find(x=>x.selected);
-      const key=JSON.stringify([english,profile?.desk,selected,renderDeskAvailability()]);
+      const key=JSON.stringify([english,!!profile,profile?.desk,selected,renderDeskAvailability()]);
       if(key===deskKey)return;
       deskKey=key;
-      home.replaceChildren();home.hidden=!profile?.desk;
+      home.replaceChildren();home.hidden=!profile;
       if(home.hidden)return;
       const make=(parent,tag,content,cls)=>{
         const el=document.createElement(tag);el.className=cls||'';el.textContent=content;parent.append(el);return el;
       };
-      if(profile.desk.error){make(home,'p',text('暂时无法读取应用，已显示标准工作台。','Apps unavailable. Showing the standard workspace.'));return}
+      if(profile.desk?.error)make(home,'p',text('暂时无法读取应用，已显示标准工作台。','Apps unavailable. Showing the standard workspace.'));
       const bar=make(home,'div','','desk-active');
       const copy=make(bar,'div','');
       make(copy,'small',text('当前 AI 对话','Current AI chat'));
@@ -259,8 +263,11 @@
       make(bar,'a',text('切换','Switch')).href='#routes';
       const targets={chat:'routes',files:'files',members:'members-heading',notifications:'notices-heading'};
       const translations={chat:['AI 对话','AI chats'],files:['我的文件','My files'],members:['成员与群聊','Groups'],notifications:['我的通知','Notifications']};
+      const entries=profile.desk?.items??Object.keys(targets).map((target,i)=>({
+        target,group:'work',label:translations[target][0],icon:['💬','📁','👥','🔔'][i]
+      }));
       for(const group of ['work','apps']){
-        const items=profile.desk.items.filter(x=>x.group===group&&
+        const items=entries.filter(x=>x.group===group&&
           !(x.target==='notifications'&&document.getElementById('notices-panel').hidden)&&!(x.target==='members'&&membersPanel.hidden));
         if(!items.length)continue;
         make(home,'h2',group==='work'?text('常用工作','Work'):text('我的应用','My apps'));
@@ -278,6 +285,38 @@
         }
       }
     }
+    const detail=document.getElementById('desk-detail');
+    const home=document.getElementById('desk-home');
+    const back=document.getElementById('desk-back');
+    const message=document.getElementById('workspace-message');
+    function showView(){
+      const hash=location.hash;
+      const active=profile&&hash&&Array.from(detail.children).find(panel=>
+        !panel.hidden && hash==='#'+panel.getAttribute('aria-labelledby') &&
+        Array.from(home.querySelectorAll('a')).some(a=>a.getAttribute('href')===hash));
+      for(const panel of detail.children)panel.classList.toggle('current-panel',panel===active);
+      detail.hidden=back.hidden=!active;
+      title.hidden=!!active;
+      home.hidden=!profile||!!active;
+      message.hidden=!!profile;
+      message.textContent=profile?'':unavailable?
+        text('暂时无法连接工作台，请稍后刷新。','Workspace unavailable. Please refresh later.'):fileHelp.textContent;
+    }
+    home.addEventListener('click',event=>{
+      const href=event.target.closest('a')?.getAttribute('href');
+      if(!href?.startsWith('#'))return;
+      event.preventDefault();
+      history.pushState({fromHome:true},'',href);
+      showView();
+      window.scrollTo(0,0);
+      back.focus({preventScroll:true});
+    });
+    back.onclick=()=>{
+      if(history.state?.fromHome)history.back();
+      else {history.replaceState(null,'',location.pathname);showView()}
+    };
+    window.addEventListener('popstate',showView);
+    window.addEventListener('hashchange',showView);
     function renderDeskAvailability(){return [document.getElementById('notices-panel').hidden,membersPanel.hidden]}
     function render() {
       renderNotices(profile?.notifications);
@@ -344,6 +383,7 @@
       const rooms = profile?.rooms ?? [];
       membersPanel.hidden = !profile || (members.length === 0 && rooms.length === 0);
       renderDesk();
+      showView();
       memberList.replaceChildren();
       members.forEach(m => {
         const li = document.createElement('li');
