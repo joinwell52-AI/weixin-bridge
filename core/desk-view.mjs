@@ -47,7 +47,7 @@ export const deskPanel = `<div id="deskPanel" hidden>
 <div id="deskImport" hidden class="entry"></div><div id="deskRows"></div></div>
 <aside class="preview" id="deskPreview"></aside></div>
 </div>
-<div class="saveDesk"><p role="status" id="deskMsg"></p><div class="toolbar" id="deskBar" hidden><button id="deskSave">保存修改</button><button id="deskUndo">撤销未保存修改</button><button id="deskRestore">补回默认入口</button></div></div></div>`;
+<div class="saveDesk"><p role="status" id="deskMsg"></p><div class="toolbar" id="deskBar" hidden><button id="deskSave">保存修改</button><button id="deskUndo">撤销未保存修改</button></div></div></div>`;
 export const deskScript =
   iconScript +
   '\n' +
@@ -439,10 +439,6 @@ export const deskScript =
       dirty = false;
       msg('已撤销');
       draw();
-    };
-    el('Restore').onclick = () => {
-      for (const x of meta.defaults) if (!items.some((y) => y.id === x.id)) items.push({ ...x });
-      changed();
     };
     el('Register').onclick = () => {
       const label = prompt('报告名称');
