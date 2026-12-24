@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { defaultWorkspaceEnabled, runDefaultWorkspace } from './default-workspace.mjs';
+import {relayRuntime,setupEnvironment} from './relay-runtime.mjs';
+import { defaultWorkspaceEnabled, runDefaultWorkspace,monitorRelay } from './default-workspace.mjs';
 
 test('首次微信来信自动开通工作台，后续口令复用同一发布服务', { timeout: 7000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-default-workspace-'));
@@ -266,4 +267,46 @@ test(reason + ' 期间逐条回复口令，恢复后补发链接', { timeout: 70
     }
   });
   assert.deepEqual(links, ['/v1/workbench/open', '/v1/workbench/open', '/v1/files/open']);
+});
+
+test('不同宿主使用同一 Windows SSH 程序，剔除编辑器注入的变量',()=>{
+ const base={SystemRoot:'C:/Windows',USERPROFILE:'C:/Example'};
+ const start=name=>relayRuntime({...base,HOME:name,PATH:'D:/'+name,SSH_AUTH_SOCK:name,WX_MCP_TOKEN:name},'win32',()=>true);
+ assert.deepEqual(start('Cursor'),start('Codex'));
+ assert.ok(start('Cursor').command.endsWith('OpenSSH'+String.fromCharCode(92)+'ssh.exe'));
+ assert.equal(start('Cursor').env.HOME,base.USERPROFILE);
+ const setup=setupEnvironment({NODE_OPTIONS:'--inspect',WX_MCP_DATA_DIR:'data'});
+ assert.equal(setup.NODE_OPTIONS,undefined);assert.equal(setup.WX_MCP_DATA_DIR,'data');
+});
+test('探测成功后清零，仅连续三次失败才触发重建',async()=>{
+ let n=0,fault;
+ await monitorRelay(async()=>{if(++n!==3)throw Error('offline')},new AbortController().signal,x=>fault=x,1);
+ assert.equal(n,6);assert.equal(fault.reason,'public_probe_failed');
+});
+test('自建转发故障后重建工作台并恢复，保留微信服务且不重复投递',{timeout:8000},async t=>{
+ const directory=await mkdtemp(join(tmpdir(),'relay-rebuild-'));
+ const ctl=new AbortController(),done=Promise.withResolvers(),origin='https://relay.example.org';
+ const config=join(directory,'channel.json');
+ const grant={id:'local',accounts:['a'],origins:[]};
+ await writeFile(config,JSON.stringify({autoWorkspace:true,hosts:[grant]}));
+ await writeFile(join(directory,'workspace-relay-config.json'),JSON.stringify({relayMode:1,origin,tunnel:{
+  host:'relay.example.org',user:'sample',identityFile:join(directory,'id'),knownHostsFile:join(directory,'hosts')
+ }}));
+ let starts=0,active=0,delivered=0;
+ const channel={account:()=>({epoch:'one',conversation:'test'}),workspaceEvents:(_,after)=>after?[]:[{id:'1',seq:1,text:'你好'}],invoke(){}};
+ const job=runDefaultWorkspace({channel,grant,directory,channelConfig:config,signal:ctl.signal},{
+   recoveryDelayMs:5,probeIntervalMs:15,
+   async startPublisher(cfg,secret,{signal,onRelayFault,onReady}){
+     assert.equal(++active,1);starts++;
+     onReady(3600,null,async()=>{});
+     if(starts===1)setTimeout(()=>onRelayFault({reason:'connection_lost'}),100);
+     await once(signal,'abort');active--;
+   },
+   async checkPublic(){if(starts===2)done.resolve()},
+   async call(){delivered++;return {isError:false,data:{state:'accepted'}}}
+ });
+ t.after(async()=>{ctl.abort();await job;await rm(directory,{recursive:true,force:true})});
+ await done.promise;await delay(60);
+ assert.equal(JSON.parse(await readFile(join(directory,'workspace-runtime.json'))).state,'ready');
+ assert.equal(starts,2);assert.equal(delivered,1);assert.equal(ctl.signal.aborted,false);
 });

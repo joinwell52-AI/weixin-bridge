@@ -1,3 +1,4 @@
+import {relayRuntime} from '../../core/relay-runtime.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { isAbsolute } from 'node:path';
@@ -16,8 +17,26 @@ export function validOfficialRelayTunnel(config) {
     validPort(config.sshPort ?? 22) && validPort(config.remotePort ?? 18790));
 }
 
+// Never write raw SSH output (hostnames, user names, keys and paths) to logs.
+export function relayError(stderr,code){
+ if(code==='ENOENT')return 'ssh_not_found';
+ if(code==='EACCES'||code==='EPERM')return 'ssh_launch_denied';
+ const rules=[
+  [/remote port forwarding failed|cannot listen to port|address already in use/i,'remote_forward_failed'],
+  [/host key verification failed|host identification has changed/i,'host_key_verification_failed'],
+  [/bad permissions|unprotected private key|load key|identity file .*not accessible/i,'identity_unavailable'],
+  [/permission denied|authentication failed/i,'authentication_failed'],
+  [/could not resolve|name or service not known/i,'dns_failed'],
+  [/timed out|timeout/i,'connection_timeout'],
+  [/connection refused/i,'connection_refused'],
+  [/network is unreachable|no route to host/i,'network_unreachable'],
+  [/connection (?:reset|closed)|broken pipe/i,'connection_lost']
+ ];
+ return rules.find(([pattern])=>pattern.test(stderr))?.[1]||'ssh_exit';
+}
+
 export async function keepOfficialRelay(tunnel, publicPort, signal, {
-  launch = spawn, wait = delay, report = () => {}
+  launch = spawn, wait = delay, report = () => {}, onFault
 } = {}) {
   const args = [
     '-F', 'none', '-N', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
@@ -27,24 +46,34 @@ export async function keepOfficialRelay(tunnel, publicPort, signal, {
     '-p', String(tunnel.sshPort ?? 22),
     '-R', '127.0.0.1:' + (tunnel.remotePort ?? 18790) + ':127.0.0.1:' + publicPort, tunnel.user + '@' + tunnel.host
   ];
-  let backoff = 1000;
+  let backoff = 1000, failures=0;
   while (!signal.aborted) {
     const started = Date.now();
-    await new Promise(resolve => {
-      const child = launch(process.platform === 'win32' ? 'ssh.exe' : 'ssh', args, { stdio: 'ignore', windowsHide: true });
-      const stop = () => child.kill();
-      const finish = () => {
-        signal.removeEventListener('abort', stop);
-        resolve();
-      };
-      child.once('exit', finish);
-      child.once('error', finish);
-      signal.addEventListener('abort', stop, { once: true });
-      if (signal.aborted) stop();
+    const runtime=relayRuntime();
+    const issue=await new Promise(resolve=>{
+      let child,stderr='',finished=false;
+      const stop=()=>child?.kill();
+      function finish(code,termination){
+        if(finished)return;
+        finished=true;
+        signal.removeEventListener('abort',stop);
+        resolve({reason:relayError(stderr,code),code:typeof code==='number'||/^[A-Z0-9_]{2,32}$/.test(code)?code:null,
+          signal:termination||null,client:runtime.client,durationMs:Date.now()-started});
+      }
+      try{
+        child=launch(runtime.command,args,{cwd:runtime.cwd,env:runtime.env,stdio:['ignore','ignore','pipe'],windowsHide:true});
+      }catch(e){finish(e.code);return}
+      child.stderr?.on('data',chunk=>{stderr=(stderr+chunk.toString()).slice(-4096)});
+      child.once('error',e=>finish(e.code));
+      child.once(child.stderr?'close':'exit',finish);
+      signal.addEventListener('abort',stop,{once:true});
+      if(signal.aborted)stop();
     });
-    if (signal.aborted) return;
-    if (Date.now() - started > 30_000) backoff = 1000;
-    report();
+    if(signal.aborted)return;
+    if(issue.durationMs>30000){backoff=1000;failures=0}
+    issue.attempt=++failures;
+    report(issue);
+    if(failures>=3&&onFault){onFault(issue);return}
     await wait(backoff, undefined, { signal }).catch(err => { if (!signal.aborted) throw err; });
     backoff = Math.min(backoff * 2, 30_000);
   }

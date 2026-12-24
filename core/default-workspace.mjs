@@ -70,9 +70,22 @@ function authorizeOrigin(file, grant, origin, previous) {
   grant.origins = host.origins;
 }
 
+export async function monitorRelay(verify,signal,rebuild,intervalMs){
+  let misses=0;
+  while(!signal.aborted){
+    await delay(intervalMs,undefined,{signal}).catch(()=>{});
+    if(signal.aborted)return;
+    try{await verify();misses=0}
+    catch{
+      if(signal.aborted)return;
+      if(++misses>=3){rebuild({reason:'public_probe_failed'});return}
+    }
+  }
+}
+
 export async function runDefaultWorkspace({ registerOutput, channel, grant, directory, channelConfig, signal, language, conversationEnv,
   handleWorkbenchCommands = true, report = () => {} }, {
-  openTunnel = openQuickTunnel, startPublisher = serveFormPublisher, checkPublic = publicReady, call = callFormApi
+  openTunnel = openQuickTunnel, startPublisher = serveFormPublisher, checkPublic = publicReady, call = callFormApi, probeIntervalMs=30000, recoveryDelayMs=2000
 } = {}) {
   if (!grant) throw new Error('workspace_grant_missing');
   const runtimeFile = stateFile(directory);
@@ -121,7 +134,7 @@ export async function runDefaultWorkspace({ registerOutput, channel, grant, dire
       }
     }
   };
-  let retryMs = 10_000;
+  let retryMs = 10_000, recoveryMs=recoveryDelayMs;
   save(runtimeFile, { state: 'waiting_for_message' });
   while (!signal.aborted) {
     let starter;
@@ -140,7 +153,13 @@ export async function runDefaultWorkspace({ registerOutput, channel, grant, dire
     }
     const stop = new AbortController();
     const lifetime = AbortSignal.any([signal, stop.signal]);
-    let revision, switching=false, checkAt=0;
+    let revision, switching=false, checkAt=0, selfHosted=false, verify, relayFault;
+    function rebuild(issue){
+      if(lifetime.aborted)return;
+      relayFault=issue.reason;
+      console.error(JSON.stringify({time:new Date().toISOString(),event:'workspace_rebuild',reason:relayFault}));
+      stop.abort();
+    }
     const changedRelay=()=>{
       if(Date.now()<checkAt)return false;
       checkAt=Date.now()+4000;
@@ -171,6 +190,7 @@ export async function runDefaultWorkspace({ registerOutput, channel, grant, dire
         typeof customRelay.origin === 'string' && /^https:\/\/[^/\s]+$/iu.test(customRelay.origin) &&
         validOfficialRelayTunnel(customRelay.tunnel);
       let origin;
+      selfHosted=useOfficial;
       if (useOfficial) {
         origin = customRelay.origin;
       } else {
@@ -192,14 +212,20 @@ export async function runDefaultWorkspace({ registerOutput, channel, grant, dire
         bindings: boundAccounts.map(id => ({ account: id, channelEnv: join(directory, 'channel.env') }))
       };
       const ready = Promise.withResolvers();
-      publisher = startPublisher(config, secret, { signal: lifetime, onReady: (ttl, save) => { registerOutput?.(save); ready.resolve(ttl); }, conversationEnv, readRoomArticle:channel.readRoomArticle })
+      publisher = startPublisher(config, secret, { signal: lifetime, onRelayFault:rebuild, onReady: (ttl, save, check) => { verify=check; registerOutput?.(save); ready.resolve(ttl); }, conversationEnv, readRoomArticle:channel.readRoomArticle })
         .then(() => { stop.abort(); ready.reject(new Error('form_service_unavailable')); },
           error => { stop.abort(); ready.reject(error); });
       const ttl = await ready.promise;
       await checkPublic(origin, lifetime);
+      if(selfHosted&&verify)await verify();
+      lifetime.throwIfAborted();
+      if(selfHosted){
+        console.error(JSON.stringify({time:new Date().toISOString(),event:'workspace_relay_ready'}));
+        if(verify)void monitorRelay(verify,lifetime,rebuild,probeIntervalMs);
+      }
       channel.setArticleRelay?.(origin,ttl);
       clearInterval(starting);
-      retryMs = 10_000;
+      retryMs = 10_000; recoveryMs=recoveryDelayMs;
       save(runtimeFile, { state: 'ready', apiPort, secret });
       while (!lifetime.aborted) {
         if(changedRelay()){switching=true;break;}
@@ -270,8 +296,13 @@ export async function runDefaultWorkspace({ registerOutput, channel, grant, dire
     }
     if (!signal.aborted) {
       if(switching){retryMs=10000;continue;}
-      if (failure) report(failure);
-      const retryAt = Date.now() + retryMs;
+      if (failure&&!selfHosted) report(failure);
+      const pause=selfHosted?Math.min(30000,relayFault?recoveryMs:retryMs):retryMs;
+      if(selfHosted){
+        console.error(JSON.stringify({time:new Date().toISOString(),event:'workspace_relay_retry',reason:relayFault||'public_check_failed',retryMs:pause}));
+        recoveryMs=Math.min(30000,2*recoveryMs);
+      }
+      const retryAt = Date.now() + pause;
       while (!signal.aborted && Date.now() < retryAt) {
         if(changedRelay())break;
         notifyPending(failureState);

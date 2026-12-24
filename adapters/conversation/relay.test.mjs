@@ -128,3 +128,25 @@ test('公网返回 502 或错误证明时不发链接，转发恢复后按原事
   assert.equal(sent[0].args.conversation_id, 'original-chat');
   assert.match(sent[0].args.content.url, /\/open\/[a-f0-9]{64}$/u);
 });
+
+test('SSH 失败分类，连续三次触发重建，日志不含敏感原文',async()=>{
+ const tunnel={user:'demo',host:'server.invalid',identityFile:join(tmpdir(),'id'),knownHostsFile:join(tmpdir(),'known')};
+ const issues=[],faults=[];
+ await keepOfficialRelay(tunnel,12345,new AbortController().signal,{
+   wait:async()=>{},report:x=>issues.push(x),onFault:x=>faults.push(x),
+   launch(command,args,options){
+     assert.equal(options.env.WX_MCP_TOKEN,undefined);
+     assert.equal(options.env.SSH_AUTH_SOCK,undefined);
+     if(!issues.length)throw Object.assign(Error('PRIVATE'),{code:'ENOENT'});
+     const proc=new EventEmitter();proc.stderr=new EventEmitter();
+     queueMicrotask(()=>{
+       proc.stderr.emit('data',Buffer.from('PRIVATE '+(issues.length===1?'Permission denied (publickey)':'remote port forwarding failed for listen port 443')));
+       proc.emit('close',255,null);
+     });
+     return proc;
+   }
+ });
+ assert.deepEqual(issues.map(x=>x.reason),['ssh_not_found','authentication_failed','remote_forward_failed']);
+ assert.equal(faults.length,1);assert.equal(faults[0].attempt,3);assert.equal(faults[0].code,255);
+ assert.doesNotMatch(JSON.stringify(issues),/PRIVATE|publickey|server.invalid|demo/);
+});

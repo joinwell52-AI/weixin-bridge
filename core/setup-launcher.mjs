@@ -1,3 +1,4 @@
+import {setupEnvironment} from './relay-runtime.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFileSync, closeSync, existsSync, openSync } from 'node:fs';
@@ -149,7 +150,7 @@ async function launch({ accountId: requestedAccountId = defaultAccount, repair =
       child = spawn(process.execPath, [entry, 'setup', '--desktop-pairing',
         ...(accountId !== defaultAccount ? ['--account', accountId] : []),
         ...(needsRepair ? ['--repair'] : []), ...(noOpen ? ['--no-open'] : [])], {
-        env: { ...process.env, ...settings, ...(mode === 'current_chat' && { WX_CONVERSATION_CONFIG: '' }),
+        cwd:dir, env: { ...setupEnvironment(), ...settings, ...(mode === 'current_chat' && { WX_CONVERSATION_CONFIG: '' }),
           WX_BRIDGE_QUEUE_THREAD: queueThread ?? '', WX_BRIDGE_PAIRING_MODE: mode ?? '',
           WX_BRIDGE_HOST_NAME: pairingHost.length <= 80 && !pairingHost.includes('\0') ? pairingHost : '' },
         detached: true, windowsHide: true, stdio: ['ignore', log, log]

@@ -48,7 +48,7 @@ const listen = async (server, port) => {
 };
 const close = server => server?.listening && new Promise(resolve => server.close(resolve));
 
-export async function serveFormPublisher(config, secret, { signal, onReady, conversationEnv, readRoomArticle } = {}) {
+export async function serveFormPublisher(config, secret, { signal, onReady, conversationEnv, readRoomArticle, onRelayFault } = {}) {
   if (!validPort(config.publicPort) || !isAbsolute(config.directory) || !isAbsolute(config.instantPageRoot) ||
       !Array.isArray(config.bindings) || !config.bindings.length || config.bindings.length > 20) {
     throw new Error('invalid_form_configuration');
@@ -392,8 +392,9 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
         entry: join(config.instantPageRoot, 'bin/mcp.mjs'), port: String(await pageService.listen()), capability: pageCapability
       });
     }
+    const relayProbe=createRelayProbe();
     publisher = createFormPublisher({ readRoomArticle, ...relay, secret, store, bindings: data, language, filesRoot,
-      fileLimits, formLinkTtlSeconds, relayProbe: createRelayProbe(),
+      fileLimits, formLinkTtlSeconds, relayProbe,
       pdfDirectory: mediaRoot(config.directory), reportExportError: () => console.error(t('微信桥核对表副本写入失败。',
         'Weixin Bridge could not write a copy of the review form.')) });
     api = createFormApi({ publish: publisher.publish, publishFile: publisher.publishFile, openMyFiles: publisher.openMyFiles,
@@ -402,11 +403,15 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
     await listen(api, config.apiPort);
     if (tunnel) {
       relayJob = keepOfficialRelay(tunnel, config.publicPort, relayLifetime.signal, {
-        report: () => console.error(t('官方转发连接已断开，微信桥将重试。', 'Official relay disconnected. Weixin Bridge will retry.'))
-      }).catch(() => console.error(t('微信桥无法管理官方转发。', 'Weixin Bridge could not manage the official relay.')));
+        onFault:onRelayFault,
+        report:issue=>console.error(JSON.stringify({time:new Date().toISOString(),event:'ssh_relay_disconnected',pid:process.pid,...issue}))
+      }).catch(()=>{
+        console.error('ssh_relay_worker_failed');
+        onRelayFault?.({reason:'ssh_relay_worker_failed'});
+      });
     }
     console.log(t('微信桥表单发布服务已就绪。', 'The Weixin Bridge form service is ready.'));
-    onReady?.(formLinkTtlSeconds, publisher.saveOutput);
+    onReady?.(formLinkTtlSeconds, publisher.saveOutput, tunnel ? ()=>relayProbe.ensure(relay.origin) : undefined);
     if (signal) {
       try { await once(signal, 'abort', { signal }); }
       catch (error) { if (!signal.aborted) throw error; }
