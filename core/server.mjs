@@ -343,7 +343,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
       if(Object.keys(args).some(k=>name!==initializeTool.name || k!=='window_id' || typeof args[k]!=='string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(args[k])))throw new RequestError('invalid_arguments');
       const {openRelaySettings}=await import('./relay-settings.mjs');
       settingsPage?.close();
-      settingsPage=await openRelaySettings({registry,windowId:args.window_id || process.env.CODEX_THREAD_ID,open:process.env.WX_BRIDGE_NO_BROWSER!=='1'});
+      settingsPage=await openRelaySettings({registry,showHosts:name===initializeTool.name,windowId:args.window_id || process.env.CODEX_THREAD_ID,open:process.env.WX_BRIDGE_NO_BROWSER!=='1'});
       output={message:localize(language,'请在运行微信桥的电脑上打开设置页面。页面仅本机可用，30 分钟内有效。','Open relay settings on this computer. The page expires in 30 minutes.'),
         ...(process.env.WX_BRIDGE_NO_BROWSER==='1' && {local_url:settingsPage.url})};
       if(name===initializeTool.name) {

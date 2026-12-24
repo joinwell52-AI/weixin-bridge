@@ -28,6 +28,8 @@
 
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/discussions/new?category=q-a">提问</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/issues/new">问题反馈</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/compare">提交 PR</a></strong></p>
 
+**个人工作台**　主管理端打开「微信桥设置 → 个人工作台」，按微信账号配置内置功能、HTTPS 网页、PWA 和只读报告。保存后在微信发「工作台」打开。隐藏入口和撤销报告授权分开管理。[配置、迁移与回滚指南](docs/personal-workbench.md)
+
 ## 0.3.1 新功能 · What's new
 
 一台电脑，一个工作站。多个 AI 宿主共享微信桥，新增聊天直接复用在线账号。新增宿主管理、管理权交接和分范围重置。升级前请阅读[共享与初始化说明](#一台电脑一个工作站)。正文链接默认允许所有 HTTPS，已保存的权限继续生效。

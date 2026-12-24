@@ -326,6 +326,17 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.equal((await rename(personalLink, '跨账户改名.txt', { cookie: bSession })).status, 403);
   const bDevice = bPaired.headers['set-cookie'][1].split(';')[0];
   const other = JSON.parse((await visit('/workbench/profile', { cookie: bDevice })).body);
+  const reportUrl='/workbench/profile?report=demo';
+  const serveReport=(_,id)=>id==='demo'?{stamp:1,body:'<html><main>report data</main></html>'}:null;
+  a.desk=serveReport;
+  const report=await visit(reportUrl,{cookie:aDevice});
+  assert.equal(report.status,200);
+  assert.match(report.headers['content-security-policy'],/sandbox/);
+  assert.match(report.headers['cache-control'],/no-store/);
+  assert.equal((await visit(reportUrl)).status,401);
+  assert.equal((await visit(reportUrl,{cookie:bDevice})).status,403);
+  a.desk=()=>null;
+  assert.equal((await visit(reportUrl,{cookie:aDevice})).status,403);
   assert.equal(other.preferredName, '用户-b');
   assert.deepEqual(other.conversations.map(target => target.name), ['b已登记对话']);
   assert.deepEqual(other.waitingWindows, []);
@@ -343,6 +354,8 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.equal((await visit('/workbench/profile', { method: 'POST', cookie: aDevice })).status, 403);
   assert.equal((await visit('/workbench/profile', { method: 'POST', cookie: aDevice, csrf: own.csrf })).status, 204);
   assert.equal((await visit('/workbench/profile', { cookie: aDevice })).status, 401);
+  a.desk=serveReport;
+  assert.equal((await visit(reportUrl,{cookie:aDevice})).status,401);
   assert.equal((await visit('/workbench/profile', { cookie: bDevice })).status, 200);
   a.epoch = 'rebound-a';
   assert.equal((await visit(link, { cookie: session })).status, 403);

@@ -109,6 +109,13 @@
       nav { flex-wrap: wrap; gap: 6px 12px; }
       .header-actions { margin-inline-start: auto; }
     }
+    #desk-home{margin-top:18px}.desk-active{background:#104e40;color:white;display:flex;justify-content:space-between;align-items:center;padding:18px;border-radius:16px;gap:12px}
+    .desk-active a{color:#fff;flex:none;padding:6px 13px;border-radius:20px;background:#ffffff24;text-decoration:none}
+    .desk-active strong{display:block;overflow-wrap:anywhere}.desk-active small{color:#b8ded4}
+    #desk-home h2{margin:22px 0 10px;font-size:16px}.desk-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(104px,100%),1fr));margin-bottom:18px}
+    .desk-tile{display:flex;align-items:center;flex-direction:column;text-align:center;text-decoration:none;padding:14px 4px;border-radius:15px;background:white;border:1px solid var(--line);font-size:14px;overflow-wrap:anywhere;color:var(--ink);min-width:0}
+    .desk-tile>*{max-width:100%}.desk-tile span{font-size:25px;margin-bottom:6px}.desk-tile small{color:var(--muted);font-size:11px}
+    @media(max-width:540px){.desk-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}}
   </style>
 </head>
 <body>
@@ -124,6 +131,7 @@
   </header>
   <main class="wrap">
     <h1 id="workspace-title">我的工作台</h1>
+    <div id="desk-home" hidden></div>
     <div class="grid">
       <section class="panel" aria-labelledby="routes">
         <h2 id="routes" data-en="Conversations">对话列表</h2>
@@ -230,6 +238,46 @@
         const li=document.createElement('li');li.textContent=text('暂无通知','No notifications yet');items.append(li);
       }
     }
+    let deskKey='';
+    function renderDesk(){
+      const home=document.getElementById('desk-home');
+      const selected=profile?.conversations?.find(x=>x.selected);
+      const key=JSON.stringify([english,profile?.desk,selected,renderDeskAvailability()]);
+      if(key===deskKey)return;
+      deskKey=key;
+      home.replaceChildren();home.hidden=!profile?.desk;
+      if(home.hidden)return;
+      const make=(parent,tag,content,cls)=>{
+        const el=document.createElement(tag);el.className=cls||'';el.textContent=content;parent.append(el);return el;
+      };
+      if(profile.desk.error){make(home,'p',text('暂时无法读取应用，已显示标准工作台。','Apps unavailable. Showing the standard workspace.'));return}
+      const bar=make(home,'div','','desk-active');
+      const copy=make(bar,'div','');
+      make(copy,'small',text('当前 AI 对话','Current AI chat'));
+      make(copy,'strong',selected?.label||selected?.name||text('尚未选择对话','No chat selected'));
+      make(bar,'a',text('切换','Switch')).href='#routes';
+      const targets={chat:'routes',files:'files',members:'members-heading',notifications:'notices-heading'};
+      const translations={chat:['AI 对话','AI chats'],files:['我的文件','My files'],members:['成员与群聊','Groups'],notifications:['我的通知','Notifications']};
+      for(const group of ['work','apps']){
+        const items=profile.desk.items.filter(x=>x.group===group&&
+          !(x.target==='notifications'&&document.getElementById('notices-panel').hidden)&&!(x.target==='members'&&membersPanel.hidden));
+        if(!items.length)continue;
+        make(home,'h2',group==='work'?text('常用工作','Work'):text('我的应用','My apps'));
+        const grid=make(home,'div','','desk-grid');
+        for(const x of items){
+          const a=make(grid,'a','','desk-tile');
+          a.rel='noreferrer noopener';a.referrerPolicy='no-referrer';
+          if(x.kind==='web')a.href=x.url;
+          else if(x.kind==='report')a.href='/workbench/profile?report='+encodeURIComponent(x.sourceId);
+          else a.href=x.target==='files'?'/workbench/files':'#'+targets[x.target];
+          make(a,'span',x.icon);
+          const pair=translations[x.target];
+          make(a,'strong',pair&&pair[0]===x.label?text(...pair):x.label);
+          if(x.kind==='web')make(a,'small',new URL(x.url).hostname);
+        }
+      }
+    }
+    function renderDeskAvailability(){return [document.getElementById('notices-panel').hidden,membersPanel.hidden]}
     function render() {
       renderNotices(profile?.notifications);
       const nickname = profile?.preferredName;
@@ -294,6 +342,7 @@
       const members = profile?.members ?? [];
       const rooms = profile?.rooms ?? [];
       membersPanel.hidden = !profile || (members.length === 0 && rooms.length === 0);
+      renderDesk();
       memberList.replaceChildren();
       members.forEach(m => {
         const li = document.createElement('li');
@@ -457,7 +506,7 @@
       try {
         const response = await fetch('/workbench/profile', { cache: 'no-store' });
         if (response.status === 401) profile = undefined;
-        else if (response.ok) profile = await response.json();
+        else if (response.ok) {const next=await response.json();if(!unavailable&&JSON.stringify(next)===JSON.stringify(profile))return;profile=next;}
         else throw new Error('workspace unavailable');
         unavailable = false;
       } catch {

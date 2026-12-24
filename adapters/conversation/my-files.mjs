@@ -366,9 +366,26 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     }
     if (req.method === 'GET') {
       if (!connected) return json(401, { connected: false });
+      if(req.url.includes('?')){
+        const id=/^\/workbench\/profile\?report=([a-zA-Z0-9_-]{1,64})$/.exec(req.url)?.[1];
+        if(!id)return json(404,{code:'not_found'});
+        try{
+          const report=binding.desk?.(share.epoch,id);
+          if(!report)return json(403,{code:'forbidden'});
+          const stamp=new Date(report.stamp).toISOString().replace('T',' ').slice(0,19)+' UTC';
+          const info='<aside style="padding:12px;background:#fff7df;color:#594b2d">'+(report.stale?report.stale+' · 上次成功版本 / Last available':'文件更新 / Updated')+' · '+stamp+'</aside>';
+          const anchor=/<(?:main|body)\b[^>]*>/i.test(report.body)?/<(?:main|body)\b[^>]*>/i:/<html\b[^>]*>/i;
+          const body=Buffer.from(report.body.replace(anchor,m=>m+info));
+          return res.writeHead(200,{...safeHeaders,'content-type':htmlType,'cache-control':'private, no-store',
+            'content-security-policy':"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+            'referrer-policy':'no-referrer'}).end(body);
+        }catch{return json(503,{code:'report_unavailable'})}
+      }
       try {
         const profile = binding.workbenchProfile?.(share.epoch) ?? { conversations: [] };
-        return json(200, { ...profile, connected: true, csrf: csrf(auth[1], auth[2]) });
+        let desk;
+        try{desk=binding.desk?.(share.epoch)}catch{desk={error:true}}
+        return json(200, { ...profile, desk, connected: true, csrf: csrf(auth[1], auth[2]) });
       } catch {
         return json(503, { code: 'profile_unavailable' });
       }

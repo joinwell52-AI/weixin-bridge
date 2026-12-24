@@ -1,0 +1,100 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync, writeFileSync, linkSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openChannel } from './channel.mjs';
+import { adminDesk, mobileDesk, defaults, normalizeDesk } from './personal-apps.mjs';
+import { exportDesk } from './desk-migration.mjs';
+
+function setup(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'desk-')),
+    path = join(dir, 'channel.sqlite');
+  const ch = openChannel(path),
+    db = new DatabaseSync(path);
+  t.after(() => {
+    db.close();
+    ch.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  ch.bind('a', 'bot-a', 'peer-a');
+  ch.bind('b', 'bot-b', 'peer-b');
+  const [a, b] = adminDesk(dir, 'Codex', 'desk-accounts').accounts;
+  const run = (x, action, args = {}, file) =>
+    adminDesk(dir, 'Codex', 'desk-' + action, { account: x.id, epoch: x.epoch, ...args }, file);
+  const view = (x, id) => mobileDesk(dir, db, x.id, x.epoch, id);
+  return { dir, db, run, view, a, b };
+}
+const web = {
+  id: 'app',
+  kind: 'web',
+  label: 'Test',
+  group: 'apps',
+  enabled: true,
+  url: 'https://example.org/demo/',
+};
+test('personal desk: isolated accounts, stale editor, rebind and link safety', (t) => {
+  const { a, b, db, run, view } = setup(t);
+  assert.deepEqual(view(a).items, defaults);
+  for (const url of [
+    'http://example.org',
+    'https://me:pw@example.org/',
+    'https://example.org/open/a',
+    'https://example.org/?code=a',
+    'https://example.org/#a',
+    'javascript:alert(1)',
+  ])
+    assert.throws(() => normalizeDesk([...defaults, { ...web, url }]));
+  const items = [web, ...defaults.map((x, i) => (i ? x : { ...x, enabled: false }))];
+  const saved = run(a, 'save', { revision: 'initial', items });
+  assert.equal(view(a).items[0].url, web.url);
+  assert.deepEqual(view(b).items, defaults);
+  assert.throws(() => run(a, 'save', { revision: 'initial', items }));
+  assert.equal(run(a, 'list').revision, saved.revision);
+  db.exec("UPDATE accounts SET peer='peer-a' WHERE id='b'");
+  assert.deepEqual(view(b).items, defaults);
+  db.exec("UPDATE accounts SET peer='other',epoch='other' WHERE id='a'");
+  assert.throws(() => view(a));
+  assert.throws(() => run(a, 'list'));
+  assert.deepEqual(view({ ...a, epoch: 'other' }).items, defaults);
+});
+test('personal desk: explicit migration, live reads, stale fallback and revocation', (t) => {
+  const { a, b, dir, run, view } = setup(t);
+  const html = join(dir, 'live.html'),
+    brief = join(dir, 'brief.html');
+  const register = (label, file) =>
+    run(a, 'register', { label }, file).sources.find((x) => x.label === label).id;
+  writeFileSync(html, '<html><script></script></html>');
+  assert.throws(() => register('bad', html));
+  writeFileSync(html, '<html>v1</html>');
+  linkSync(html, brief);
+  assert.throws(() => register('bad', brief));
+  unlinkSync(brief);
+  writeFileSync(brief, '<html>brief</html>');
+  const board = register('board', html),
+    short = register('brief', brief);
+  const args = { board, brief: short, confirm: a.id, revision: 'initial' };
+  exportDesk(
+    dir,
+    Array.from({ length: 12 }, (_, id) => ({ id, name: String(id), enabled: id !== 9, url: web.url + id })),
+  );
+  assert.throws(() => run(a, 'import', args));
+  for (const sourceId of [board, short]) run(a, 'grant', { allow: true, sourceId });
+  assert.equal(run(a, 'import', args).items.length, 12);
+  assert.throws(() => run(a, 'import', args));
+  assert.equal(view(a).items.length, 11);
+  assert.equal(view(b, board), null);
+  assert.equal(view(a, short).body, '<html>brief</html>');
+  assert.ok(!JSON.stringify(view(a)).includes('live.html'));
+  writeFileSync(html, '<html>v2</html>');
+  assert.equal(view(a, board).body, '<html>v2</html>');
+  unlinkSync(html);
+  assert.ok(view(a, board).stale);
+  assert.equal(view(a, board).body, '<html>v2</html>');
+  writeFileSync(html, '<html>v3</html>');
+  assert.equal(view(a, board).body, '<html>v3</html>');
+  run(a, 'grant', { sourceId: board, allow: false });
+  assert.equal(view(a, board), null);
+  assert.equal(view(a).items.length, 10);
+});

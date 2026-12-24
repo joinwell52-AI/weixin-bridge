@@ -1,3 +1,6 @@
+import {adminDesk} from './personal-apps.mjs';
+import {readDefaultProfile} from './setup.mjs';
+import {createChannelClient} from './http.mjs';
 import {linkSettings} from './links.mjs';
 import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
@@ -95,7 +98,7 @@ async function pickFile(){
   return stdout.trim();
 }
 
-export async function openRelaySettings({registry,windowId,directory=registry?.directory||defaultProfileDirectory(),open=true,test=probe}={}){
+export async function openRelaySettings({registry,windowId,showHosts=false,directory=registry?.directory||defaultProfileDirectory(),open=true,test=probe}={}){
   if(!registry || registry.directory)mkdirSync(directory,{recursive:true,mode:0o700});
   const path='/settings/'+token(),nonce=token(),controller=new AbortController();
   const file=join(directory,configName);
@@ -115,7 +118,7 @@ export async function openRelaySettings({registry,windowId,directory=registry?.d
     try{
       let raw='';
       req.setEncoding('utf8');
-      for await(const chunk of req){raw+=chunk;if(raw.length>16000)return reply(413,{});}
+      for await(const chunk of req){raw+=chunk;if(raw.length>40000)return reply(413,{});}
       const {action,config}=JSON.parse(raw);
       if(registry){
         const info=registry.status();
@@ -129,6 +132,22 @@ export async function openRelaySettings({registry,windowId,directory=registry?.d
       if(action==='status')return reply(200,status(directory));
       if(busy)fail('正在执行其他操作，请稍候。');
       acquired=busy=true;
+      if(typeof action==='string'&&action.startsWith('desk-')){
+        if(!registry?.status().managerAccess)fail('请在主管理端打开微信桥设置。');
+        const picked=action==='desk-register'?await pickFile():undefined;
+        if(action==='desk-register'&&!picked)fail('未选择报告文件。');
+        let accounts=[];
+        if(action==='desk-accounts'){
+          const env=readDefaultProfile({WX_MCP_DATA_DIR:directory});
+          if(!env)fail('请先绑定微信。');
+          try{accounts=(await createChannelClient({port:env.WX_MCP_PORT,secret:env.WX_MCP_TOKEN})('weixin_channel_status',{},AbortSignal.timeout(2000))).accounts}catch{}
+        }
+        const current=registry.status();
+        if(!current.managerAccess)fail('管理权已转移，请重新打开设置。');
+        const result=adminDesk(directory,current.host,action,config,picked);
+        for(const row of result.accounts??[])row.state=accounts.find(a=>a.account_id===row.id)?.state||'offline';
+        return reply(200,result);
+      }
       if(['links-list','links-save'].includes(action))return reply(200,linkSettings(directory,action,config));
       if(['desktop-approval-on','desktop-approval-off','queue-approval-on','queue-approval-off','notify-start','notify-stop','notify-run','notify-list','notify-defaults','notify-save','notify-test'].includes(action))return reply(200,await notificationSettings(directory,action,config));
       if(action==='pick')return reply(200,{path:await pickFile()});
@@ -147,6 +166,7 @@ export async function openRelaySettings({registry,windowId,directory=registry?.d
   origin='http://127.0.0.1:'+server.address().port;
   const close=()=>{clearTimeout(timer);controller.abort();server.close();server.closeAllConnections();};
   timer=setTimeout(close,30*60*1000);timer.unref();
-  if(open)showSetupQr(origin+path);
-  return {url:origin+path,close};
+  const url=origin+path+(registry && showHosts?'#hosts':'');
+  if(open)showSetupQr(url);
+  return {url,close};
 }

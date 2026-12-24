@@ -32,6 +32,8 @@ If this helped, consider starring the project. If you get stuck, tell us which c
 
 ![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
 
+**Personal workspace**　On the managing host, open Weixin Bridge Settings → Personal workspace. Choose a bound account, arrange built-in tools, add HTTPS apps or PWAs, and grant access to individual static reports. Save and send `/workbench` in WeChat. Hiding a shortcut does not revoke report access. [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
+
 ## Approve a command from WeChat
 
 When Codex asks for permission, Weixin Bridge can send the command and its source to your private WeChat conversation. On the computer, open **Weixin Bridge settings → Proactive notifications**, select the recipient account and enable notifications and approval requests. Then choose the switch for the personal route.

@@ -1,6 +1,6 @@
 import {taskScript} from './task-view.mjs';
 export const noticeStyle=`
-.tabs{display:flex;gap:22px;border-bottom:1px solid #d2dfe0;margin-bottom:20px}
+.tabs{display:flex;flex-wrap:wrap;gap:0 clamp(10px,3vw,22px);border-bottom:1px solid #d2dfe0;margin-bottom:20px}
 .tabs button{padding:8px 3px 12px;border:0;border-radius:0;background:none;color:#53707a;font-weight:600}
 .tabs button[aria-pressed=true]{color:#006b60;box-shadow:inset 0 -3px #008374}
 #notice [hidden]{display:none!important}#notice select{font:inherit;padding:10px;border:1px solid #bfcecf;border-radius:8px;background:white;width:100%;margin-top:6px}
@@ -13,7 +13,7 @@ export const noticeStyle=`
 #noticeMsg{margin:12px 0;overflow-wrap:anywhere;color:#006759}
 #noticeMsg.error{color:#a6371e}#notice .grid>*{min-width:0}
 `;
-export const noticePanel=`<div class="tabs"><button id="relayTab" aria-pressed="true">转发服务</button><button id="noticeTab" aria-pressed="false">主动通知</button><button id="linksTab" aria-pressed="false">链接管理</button></div>
+export const noticePanel=managed=>`<div class="tabs"><button id="relayTab" aria-pressed="true">转发服务</button><button id="noticeTab" aria-pressed="false">主动通知</button><button id="linksTab" aria-pressed="false">链接管理</button>${managed?'<button id="deskTab" aria-pressed="false">个人工作台</button><button id="hostTab" aria-pressed="false">宿主管理</button>':""}</div>
 <section id="linksPanel" hidden><h2>微信消息中的链接</h2>
 <p>个人聊天、群聊和通知按接收账号校验。正文中被过滤的网址显示为 [×]，其余段落保留。</p>
 <label>接收账号<select id="linksAccount"></select></label>
@@ -121,6 +121,11 @@ async function manageLinks(save){
 $('linksSave').onclick=()=>manageLinks(true);
 $('linksTab').onclick=()=>{switchTab('links');manageLinks(false)};
 function switchTab(on){
+ if($('hostTab')){
+   $('deskPanel').hidden=on!=='desk';$('deskTab').setAttribute('aria-pressed',String(on==='desk'));
+   $('hostPanel').hidden=on!=='hosts';
+   $('hostTab').setAttribute('aria-pressed',String(on==='hosts'));
+ }
  $('linksPanel').hidden=on!=='links';
  $('linksTab').setAttribute('aria-pressed',String(on==='links'));
  $('relayPanel').hidden=!!on;$('notice').hidden=on!==true;

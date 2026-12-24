@@ -1,3 +1,4 @@
+import {deskStyle,deskPanel,deskScript} from './desk-view.mjs';
 import {hostPanel,hostScript} from './host-view.mjs';
 import {noticeStyle,noticePanel,noticeScript} from './notification-view.mjs';
 export function relayView(nonce,managed=false){
@@ -23,9 +24,10 @@ button:disabled{opacity:.55;cursor:wait}#feedback{color:#006659;min-height:24px;
 #hostInfo{overflow-wrap:anywhere}#resetActions,#hostChoices{display:grid;gap:8px}#hostPanel button{white-space:normal;overflow-wrap:anywhere;text-align:left;height:auto}#hostResult{color:#006759}#custom{margin-top:18px;padding-top:16px;border-top:1px solid #e5ebee}footer{flex-wrap:wrap}footer a{font-size:13px}
 @media(max-width:630px){header div,main{padding-left:14px;padding-right:14px}section{padding:15px}.grid{grid-template-columns:1fr}footer a{margin-left:0}#pending{margin-left:0}}
 ${noticeStyle}
+${deskStyle}
 </style>
 <header><div><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#00796a"/><path d="M6 24v-9m24 9v-9M6 19Q18 3 30 19M6 24Q18 8 30 24" stroke="white" stroke-width="2.4" stroke-linecap="round"/></svg>微信桥设置<small>WXBR　·　仅本机可访问</small></div></header>
-<main>${managed?hostPanel:""}${noticePanel}<div id="relayPanel"><h1>转发服务</h1><p>用于在微信中打开工作台、表单、文章和文件。普通聊天无需公网转发。</p>
+<main>${noticePanel(managed)}${managed?deskPanel+hostPanel:""}<div id="relayPanel"><h1>转发服务</h1><p>用于在微信中打开工作台、表单、文章和文件。普通聊天无需公网转发。</p>
 <div class="live" role="status"><b id="live">正在读取运行状态…</b><span id="host"></span><span id="pending" hidden></span></div>
 <form id="form"><section><h2>选择转发方式</h2>
 <div class="grid">
@@ -92,6 +94,7 @@ form.onsubmit=e=>{e.preventDefault();act('save')};$('test').onclick=()=>act('tes
 document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>act('pick',b.dataset.pick));
 ${managed?hostScript:""}
 ${noticeScript}
+${managed?deskScript:""}
 act('status');const timer=setInterval(async()=>{if(!working&&loaded){try{show(await api('status'))}catch{clearInterval(timer);say('页面已失效，请重新打开微信桥设置。',true)}}},6000);
 </script></html>`;
 }

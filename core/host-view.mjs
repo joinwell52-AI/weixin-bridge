@@ -1,4 +1,4 @@
-export const hostPanel = `<section id="hostPanel"><h2>宿主管理</h2>
+export const hostPanel = `<section id="hostPanel" hidden><h2>宿主管理</h2>
 <p id="hostInfo"></p><div id="hostChoices"></div><div id="resetActions"></div>
 <p id="hostResult" role="status"></p></section>`;
 
@@ -7,7 +7,10 @@ async function loadHosts(){
  const info=await api('host-status',{});
  const choices=$('hostChoices'), resets=$('resetActions');
  choices.replaceChildren();resets.replaceChildren();
- for(const el of document.querySelectorAll('main > :not(#hostPanel)'))el.hidden=!info.directory;
+ if(!info.directory){
+   switchTab('hosts');
+   for(const id of ['relayTab','noticeTab','linksTab','deskTab'])$(id).disabled=true;
+ }
  $('hostInfo').textContent=info.directory?'主管理端 · '+(info.manager||'等待首个宿主')+'　当前 · '+(info.host||'本机设置')+'　共享目录 · '+info.directory:'发现多套旧配置，请选择要共用的一套。原数据将保留。';
  function button(parent,label,action,config,question){
    const b=document.createElement('button');b.type='button';b.textContent=label;
@@ -46,5 +49,8 @@ async function loadHosts(){
  button(resets,'2. 重置 '+info.host+' 的全部线路（'+info.routes.count+'）','host-all',{},'确认断开本宿主的全部已登记线路？').disabled=!info.routes.count;
  if(info.managerAccess)button(resets,'3. 初始化整个微信桥','host-global',{},'此操作影响所有宿主，确定继续？');
 }
-loadHosts().catch(e=>$('hostResult').textContent=e.message);
+function refreshHosts(){loadHosts().catch(e=>$('hostResult').textContent=e.message)}
+$('hostTab').onclick=()=>{switchTab('hosts');refreshHosts()};
+if(location.hash==='#hosts')switchTab('hosts');
+refreshHosts();
 `;
