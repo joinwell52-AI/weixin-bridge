@@ -15,10 +15,10 @@ export function preferredNameCommand(text) {
 export function selectSessionCommand(text) {
   if (typeof text !== 'string') return;
   const trimmed = text.trim().replace(/[！!。？?]+$/u, '').trim();
-  const num = /^(?:(?:我选|选择|选|切换到|切到|切换|线路)\s*([1-9]\d*)|(?:\/?select|\/?switch(?:\s+to)?)\s+([1-9]\d*))$/iu.exec(trimmed);
+  const num = /^(?:(?:我选|选择|选|切换线路到|切换到|切到|切换|线路)\s*(\d+)|(?:\/?select|\/?switch(?:\s+to)?)\s+(\d+))$/iu.exec(trimmed);
   if (num) {
     const index = Number(num[1] ?? num[2]);
-    if (Number.isSafeInteger(index) && index >= 1 && index <= 100) return { index };
+    return { index: Number.isSafeInteger(index) && index <= 100 ? index : 0 };
   }
   const named = /^(?:(?:切换到|切到|切换线路到|切换)\s+(.+)|(?:\/?select|\/?switch(?:\s+to)?)\s+(.+))$/iu.exec(trimmed);
   const query = (named?.[1] ?? named?.[2])?.trim();
@@ -28,10 +28,10 @@ export function selectSessionCommand(text) {
 export function disconnectSessionCommand(text) {
   if (typeof text !== 'string') return;
   const trimmed = text.trim().replace(/[！!。？?]+$/u, '').trim();
-  const num = /^(?:(?:停掉|停止|断开|关闭|移除|删除)(?:线路)?\s*([1-9]\d*)|(?:\/?stop|\/?disconnect|\/?close)\s+([1-9]\d*))$/iu.exec(trimmed);
+  const num = /^(?:(?:停掉|停止|断开|关闭|移除|删除)(?:线路)?\s*(\d+)|(?:\/?stop|\/?disconnect|\/?close)\s+(\d+))$/iu.exec(trimmed);
   if (num) {
     const index = Number(num[1] ?? num[2]);
-    if (Number.isSafeInteger(index) && index >= 1 && index <= 100) return { index };
+    return { index: Number.isSafeInteger(index) && index <= 100 ? index : 0 };
   }
   const named = /^(?:(?:停掉|停止|断开|关闭|移除|删除)(?:线路)?\s+(.+)|(?:\/?stop|\/?disconnect|\/?close)\s+(.+))$/iu.exec(trimmed);
   const query = (named?.[1] ?? named?.[2])?.trim();

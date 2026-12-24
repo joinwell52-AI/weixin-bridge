@@ -62,7 +62,7 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 | `weixin_delivery_status` | `account_id`、`delivery_id` | 同投递回执，可附 `reconciliation`。 |
 | `weixin_download_attachment` | `account_id`、`event_id`、`attachment_id` | 附件类型、文件名、已下载的本机路径和实际字节数。 |
 
-事件含 `event_id`、`message_id`、`account_id`、`conversation_id`、`time_ms`、`content`、`can_reply`。平台没有提供时间时 `time_ms` 为 0。回复用原事件的 `event_id` 作为 `reply_to`。内容格式为 `{"type":"text","text":"..."}` 或 `{"type":"link","url":"https://...","title":"..."}`，标题可省略。显式 URL 使用链接类型，链接来源与宿主清单精确匹配。桥接通道把标题和 URL 作为文字发送，点击行为由微信决定。
+事件含 `event_id`、`message_id`、`account_id`、`conversation_id`、`time_ms`、`content`、`can_reply`。平台没有提供时间时 `time_ms` 为 0。回复用原事件的 `event_id` 作为 `reply_to`。内容格式为 `{"type":"text","text":"..."}` 或 `{"type":"link","url":"https://...","title":"..."}`，标题可省略。文本可在原段落中包含多个 HTTPS 网址。使用「微信桥设置 → 链接管理」设置默认权限或按微信账号覆盖。白名单按协议、域名和端口精确匹配，包含宿主授权和用户添加的来源。禁止链接也会阻止工作台等独立链接。单独的 link 类型被拒时仍返回 origin_denied。正文链接被过滤时保留其他文字，回执 links.allowed 和 links.filtered 分别统计保留和过滤的数量，links.reasons 按 disabled、https_required、invalid_url、credentials、origin_denied 计数，不回显网址。queued 表示排队，需用 weixin_delivery_status 核实最终状态。桥接通道把标题和 URL 作为文字发送，点击行为由微信决定。
 
 宿主可在每个聊天窗口分别挂起读取请求，例如 `{"account_id":"weixin","wait_ms":20000,"window_title":"微信桥联调"}`。已有消息立即返回，队列为空时在收到新事件或达到等待时间后返回。空结果可继续等待。不同聊天窗口传入各自的 `window_title`（或 `window_id`）后各自持有独立游标与等待锁，同一 IDE 多开聊天窗口互不冲突。
 

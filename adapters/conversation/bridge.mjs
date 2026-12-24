@@ -26,6 +26,8 @@ function replyParts(answer) {
     if(end<answer.length){
       const newline=answer.lastIndexOf('\n',end-1);
       if(newline>start+2400)end=newline+1;
+      const token = answer.slice(start,end).match(/[^\s<>]+$/u)?.[0];
+      if (token && token.length < end-start && /:\/\/|www\./iu.test(token)) end -= token.length;
       if(/[\uD800-\uDBFF]/u.test(answer[end-1]))end--;
     }
     parts.push(answer.slice(start,end));start=end;
@@ -33,7 +35,7 @@ function replyParts(answer) {
   return parts.map((part,i)=>'【'+(i+1)+'/'+parts.length+'】'+part);
 }
 
-function mobileReply(output) {
+function mobileReply(output, inline = false) {
   const links = new Map();
   const collect = (raw, label) => {
     const parsed = URL.parse(raw);
@@ -47,10 +49,12 @@ function mobileReply(output) {
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
     .replace(/\[([^\]\r\n]+)\]\((<[^<>\r\n]+>|[^()\s<>]+)\)/gu, (_match, label, target) => {
       const url = target.startsWith('<') ? target.slice(1, -1) : target;
+      if (inline && /^https?:\/\//iu.test(url)) return label === url ? url : label+' '+url;
       collect(url, label);
       return label;
     })
     .replace(/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>]*/gi, raw => {
+      if (inline) return raw;
       collect(raw.replace(/[),.;，。；）]+$/u, ''));
       return '';
     })
@@ -140,7 +144,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
         ? t(' · 已就绪', ' · Ready') : t(' · 未启动等待', ' · Waiting task inactive');
       return (index + 1) + '. ' + name + status;
     }).join('\n');
-    put('context', 'session_choices', { names, expiresAt: Date.now() + sessionChoiceWindow });
+    put('context', 'session_choices', { id, keys: names.map(name => targetKey(byName.get(name))),
+      expiresAt: Date.now() + sessionChoiceWindow });
     const taskHint = sharesHostRoutes
       ? t('\n进入 CodeFlowMu 后，发「任务列表」查看已授权任务。', '\nIn CodeFlowMu, send “任务列表” to list authorized tasks.')
       : '';
@@ -437,7 +442,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           }
           if(errors.length) response+='\n'+t('未能交付','Not delivered')+' · '+errors.join('、');
         }
-        const mobile = mobileReply(response);
+        const mobile = mobileReply(response,true);
         links = mobile.links;
         answer = mobile.text || t('宿主已完成本轮，没有可发送的文字答复。', 'The host completed this turn without a text reply.');
         if (hasCloudAttachment) answer += '\n' + t('这条云端对话仅收到了文字。', 'The cloud chat received the text portion.');
@@ -511,6 +516,16 @@ export function createConversationBridge({ store, channel, ask, account, convers
         const named = !attachments.length && (/^切到\s*(.+)$/u.exec(text) ?? /^\/switch\s+(.+)$/iu.exec(text))?.[1];
         const numbered = !attachments.length && !forms.has(text) && choices?.expiresAt > Date.now() &&
           (/^我选\s*([1-9]\d?)$/u.exec(text) ?? /^i choose\s+([1-9]\d?)$/iu.exec(text))?.[1];
+        let numberedName;
+        if (numbered) {
+          const receipts = choices.id && get('message', choices.id)?.deliveries;
+          const key = choices.keys?.[Number(numbered) - 1];
+          const matches = [...byName].filter(([, target]) => targetKey(target) === key);
+          if (matches.length === 1 && receipts?.length && receipts.every(d => d.state === 'accepted')) {
+            numberedName = matches[0][0];
+          }
+          // selectSession refreshes the menu on missing, ambiguous or unconfirmed targets.
+        }
         const listsSessions = !attachments.length && sessionsCommand.test(text) &&
           (!forms.has(text) || text === '会话列表' || /^\/sessions$/iu.test(text));
         if (sharesHostRoutes && hostManagesSessions) {
@@ -520,7 +535,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
             return;
           }
           if (byName.has(named) || numbered) {
-            selectSession(id, byName.has(named) ? named : choices.names[Number(numbered) - 1]);
+            selectSession(id, byName.has(named) ? named : numberedName);
             return;
           }
         }
@@ -559,7 +574,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           return;
         }
         if (!hostManagesSessions && (named || numbered)) {
-          selectSession(id, named || choices.names[Number(numbered) - 1]);
+          selectSession(id, named || numberedName);
           return;
         }
         const form = !attachments.length && forms.get(text);

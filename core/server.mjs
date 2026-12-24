@@ -109,7 +109,7 @@ if (useDefaultProfile && !forms) {
 }
 const settingsTool = {
   name:'weixin_relay_settings',
-  description:localize(language,'用户在电脑说「微信桥设置」「打开微信桥设置」或要求设置主动通知、转发时，在本机浏览器打开微信桥设置，设置主动通知或选择转发方式。只能由电脑用户在页面上修改配置，不向微信发送管理链接。','Open local notification and relay settings in the desktop browser. Never forward the administration URL.'),
+  description:localize(language,'用户在电脑说「微信桥设置」「打开微信桥设置」或要求设置链接权限、主动通知、转发时，在本机浏览器打开微信桥设置，设置主动通知或选择转发方式。只能由电脑用户在页面上修改配置，不向微信发送管理链接。','Open local link, notification and relay settings in the desktop browser. Never forward the administration URL.'),
   inputSchema:{type:'object',properties:{},additionalProperties:false}
 };
 let settingsPage;

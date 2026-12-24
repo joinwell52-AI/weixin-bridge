@@ -13,7 +13,14 @@ export const noticeStyle=`
 #noticeMsg{margin:12px 0;overflow-wrap:anywhere;color:#006759}
 #noticeMsg.error{color:#a6371e}#notice .grid>*{min-width:0}
 `;
-export const noticePanel=`<div class="tabs"><button id="relayTab" aria-pressed="true">转发服务</button><button id="noticeTab" aria-pressed="false">主动通知</button></div>
+export const noticePanel=`<div class="tabs"><button id="relayTab" aria-pressed="true">转发服务</button><button id="noticeTab" aria-pressed="false">主动通知</button><button id="linksTab" aria-pressed="false">链接管理</button></div>
+<section id="linksPanel" hidden><h2>微信消息中的链接</h2>
+<p>个人聊天、群聊和通知按接收账号校验。正文中被过滤的网址显示为 [×]，其余段落保留。</p>
+<label>接收账号<select id="linksAccount"></select></label>
+<label>链接权限<select id="linksMode"><option value="inherit">使用全局默认</option><option value="off">禁止链接</option><option value="allowlist">白名单模式（默认）</option><option value="https">允许 HTTPS 链接</option></select></label>
+<label>额外可信来源（每行一个，含协议和可选端口）<textarea id="linksOrigins" rows="5" style="width:100%;padding:10px" placeholder="https://github.com"></textarea></label>
+<p class="hint">白名单保留宿主已授权的来源。禁止链接会同时阻止工作台和表单链接。允许 HTTPS 会放行陌生网站，请谨慎选择。含登录凭据的地址始终禁止。</p>
+<button id="linksSave" disabled>保存链接权限</button><p id="linksFeedback" role="status"></p></section>
 <div id="notice" hidden><h1>主动通知</h1>
 <p>同一微信账号的所有线路共用一份设置。首次授权请选中账号并保存，普通聊天不受影响。</p>
 <form id="noticeForm"><fieldset id="noticeFields" disabled>
@@ -87,9 +94,37 @@ async function reloadNotices(id=''){
  $('noticeAccount').replaceChildren(new Option('全局默认设置',''),...entries.map(o=>new Option(o.name+' · '+o.id+' ｜ '+modes[o.mode]+(['custom','follow'].includes(o.mode)?(o.policy.enabled?' · 开启':' · 关闭'):''),o.id)));
  $('noticeAccount').value=id;loadAccount()
 }
+let linkProfiles;
+function showLinks(){
+ const profile=linkProfiles.find(p=>p.epoch===$('linksAccount').value);
+ $('linksMode').options[0].disabled=profile.epoch==='*';
+ $('linksMode').value=profile.mode;
+ $('linksOrigins').value=profile.origins.join('\\n');
+ $('linksOrigins').disabled=profile.mode!=='allowlist';
+ $('linksFeedback').textContent='';
+}
+$('linksAccount').onchange=showLinks;
+$('linksMode').onchange=()=>{$('linksOrigins').disabled=$('linksMode').value!=='allowlist'};
+async function manageLinks(save){
+ const epoch=$('linksAccount').value,mode=$('linksMode').value;
+ if(save&&mode==='https'&&!confirm('允许来自任意 HTTPS 网站的链接？'))return;
+ $('linksSave').disabled=true;
+ try{
+  const origins=$('linksOrigins').value.split('\\n').map(v=>v.trim()).filter(Boolean);
+  linkProfiles=(await api(save?'links-save':'links-list',{epoch,mode,origins})).profiles;
+  $('linksAccount').replaceChildren(...linkProfiles.map(p=>new Option(p.preferred_name?p.preferred_name+' · '+p.id:p.id,p.epoch)));
+  if(save)$('linksAccount').value=epoch;
+  showLinks();$('linksSave').disabled=false;
+  if(save)$('linksFeedback').textContent='已保存，下次投递时生效。';
+ }catch(e){$('linksFeedback').textContent=e.message;$('linksSave').disabled=!save}
+}
+$('linksSave').onclick=()=>manageLinks(true);
+$('linksTab').onclick=()=>{switchTab('links');manageLinks(false)};
 function switchTab(on){
- $('relayPanel').hidden=on;$('notice').hidden=!on;
- $('relayTab').setAttribute('aria-pressed',String(!on));$('noticeTab').setAttribute('aria-pressed',String(on));
+ $('linksPanel').hidden=on!=='links';
+ $('linksTab').setAttribute('aria-pressed',String(on==='links'));
+ $('relayPanel').hidden=!!on;$('notice').hidden=on!==true;
+ $('relayTab').setAttribute('aria-pressed',String(!on));$('noticeTab').setAttribute('aria-pressed',String(on===true));
 }
 $('relayTab').onclick=()=>switchTab(false);
 $('noticeTab').onclick=async()=>{

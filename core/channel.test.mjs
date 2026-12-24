@@ -39,6 +39,52 @@ function newGroupFromHost(file, account, name) {
   finally { writer.close(); }
 }
 
+test('选和停掉按已受理的线路列表绑定 ID，换序、重启和失效不误选群聊', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'wxbr-choice-'));
+  const file = join(directory, 'channel.sqlite');
+  let channel = openChannel(file, { currentChat: true });
+  const db = new DatabaseSync(file);
+  t.after(async () => { db.close(); channel.close(); await rm(directory, { recursive: true, force: true }); });
+  channel.bind('training', 'bot-a', 'person-a');
+  const account = channel.account('training');
+  const room = newGroupFromHost(file, account, 'Bravo');
+  const active = () => db.prepare('SELECT route_key FROM active_windows WHERE epoch=?').get(account.epoch)?.route_key;
+  const add = (key, label) => {
+    db.prepare('INSERT INTO personal_routes VALUES (?,?)').run(key, 'training');
+    db.prepare('INSERT INTO chat_routes VALUES (?,?,?,?,?,?)').run(training.id, account.epoch, key, label, Date.now(), Date.now()+60000);
+  };
+  add('personal-a', 'Alpha');
+  let i = 0;
+  const send = async (...texts) => {
+    const batch = texts.map(text => ({ ...message(String(++i)), text }));
+    channel.commitBatch('training', channel.account('training').cursor, String(i), batch);
+    let answer;
+    await channel.drain('training', { send: async item => { answer = item.body; return 'accepted'; } }, grants);
+    return answer;
+  };
+  assert.match(await send('停掉 1'), /未执行操作/u);
+  assert.match(await send('线路', '选 1'), /未执行操作/u);
+  assert.match(await send('线路'), /1[.] Alpha.*\n2[.] .*Bravo/u);
+  channel.close();
+  channel = openChannel(file, { currentChat: true });
+  db.prepare("UPDATE chat_routes SET label='Zulu' WHERE route_key='personal-a'").run();
+  assert.match(await send('选 1'), /已切换到「Zulu」/u);
+  assert.equal(active(), 'personal-a');
+  assert.match(await send('stop 0'), /未执行操作/u);
+  assert.match(await send('切换 101'), /未执行操作/u);
+  assert.match(await send('select 2'), /Bravo/u);
+  assert.equal(active(), room.route_key);
+  add('replacement', 'Alpha');
+  db.prepare("UPDATE chat_routes SET expires_at=0 WHERE route_key='personal-a'").run();
+  assert.match(await send('选 1'), /未执行操作/u);
+  assert.match(await send('停掉 1'), /未执行操作/u);
+  assert.equal(active(), room.route_key);
+  assert.match(await send('线路'), /1[.] Alpha/u);
+  add('first', 'AAAA');
+  assert.match(await send('stop 1'), /已停掉线路「Alpha」/u);
+  assert.match(await send('选 1'), /已切换到「AAAA」/u);
+});
+
 test('初始化 MCP 工具创建未绑定的独立配置，保留旧线路和转发设置', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-initialize-'));
   const clients = [];
@@ -186,6 +232,13 @@ test('A1 独立培训应用进程通过标准 MCP 收信、回复、发送自备
   ]);
   const call = createChannelClient({ port, secret: training.secret });
   assert.deepEqual((await call('weixin_read_events', { account_id: 'training' })).events, []);
+  const inline = await call('weixin_send_message', {
+    account_id:'training', conversation_id:channel.account('training').conversation, request_id:'inline-test',
+    content:{type:'text',text:'简报\nhttps://example.org/one\nhttps://other.invalid/\nhttps://example.org/two'}
+  });
+  assert.deepEqual(inline.links,{allowed:2,filtered:1,reasons:{origin_denied:1}});
+  const checked = await call('weixin_delivery_status',{account_id:'training',delivery_id:inline.delivery_id});
+  assert.deepEqual(checked.links,inline.links);
   await assert.rejects(createChannelClient({ port, secret: second.secret })('weixin_read_events', { account_id: 'training' }), /not_found/);
   const requireFromPackage = createRequire(join(root, 'package.json'));
   const { Client } = requireFromPackage('@modelcontextprotocol/sdk/client/index.js');
@@ -258,7 +311,6 @@ test('A3 幂等投递、链接域检查、未知状态对账和会话主动发�
   assert.deepEqual(send(), prior);
   assert.throws(() => send({ content: { type: 'text', text: 'changed' } }), /conflict/);
   assert.throws(() => send({ request_id: 'link', content: { type: 'link', url: 'https://other.invalid/' } }), /origin_denied/);
-  assert.throws(() => send({ request_id: 'link', content: { type: 'text', text: 'https://other.invalid/' } }), /use_link_content/);
   const proactive = send({ request_id: 'auto', reply_to: undefined });
   const writes = [];
   await channel.drain('training', { send: async item => { writes.push(item); throw new Error('response_lost'); } }, grants);
@@ -1211,7 +1263,7 @@ test('多账号房间建房、拉人、零额度本地直转、@小桥唤醒 AI 
     ask: async (target, input) => {
       calls.push(target.name);
       assert.deepEqual(JSON.parse(input.slice(input.indexOf('\n') + 1)).history, woken.events[0].room.history);
-      return target.name + '的意见';
+      return target.name + '的意见' + (target.name==='分析助手' ? ' https://example.org/docs https://blocked.test/' : '');
     }
   };
   try {
@@ -1221,7 +1273,7 @@ test('多账号房间建房、拉人、零额度本地直转、@小桥唤醒 AI 
   } finally { store.close(); }
   await drainAll();
   for (const sent of [sentA, sentB]) {
-    assert.deepEqual(sent.slice(-2), ['【项目评审 · 文档助手】\n文档助手的意见', '【项目评审 · 分析助手】\n分析助手的意见']);
+    assert.deepEqual(sent.slice(-2), ['【项目评审 · 文档助手】\n文档助手的意见', '【项目评审 · 分析助手】\n分析助手的意见 https://example.org/docs [×]']);
   }
   await channel.waitForEvents(roomHost, { account_id: 'other', window_id: 'personal-b', window_title: 'B线路', wait_ms: 10 },
     AbortSignal.timeout(1000));
@@ -1317,8 +1369,12 @@ test('房间内图片和文件由微信桥下载后零额度转给在场成员�
   channel.commitBatch('other', '', 'b-1', [{ ...message('b1', 'person-b'), text: '称呼 猪猪侠' }]);
   const hostedGroup = newGroupFromHost(file, channel.account('training'), '评审');
   channel.commitBatch('training', 'a-1', 'a-3', [{ ...message('a3'), text: '拉人 猪猪侠' }]);
-  channel.commitBatch('other', 'b-1', 'b-2', [
+  channel.commitBatch('other', 'b-1', 'b-list', [
     { ...message('b-accept', 'person-b'), text: '进房 评审' },
+    { ...message('b-list', 'person-b'), text: '线路' }
+  ]);
+  await drainAll();
+  channel.commitBatch('other', 'b-list', 'b-2', [
     { ...message('b2', 'person-b'), text: '选 1' }
   ]);
   await drainAll();
@@ -1557,7 +1613,7 @@ test('群聊助手生成 PDF 经原群分发，指定助手可复发，文件变
   assert.match(await send('other','登记我的AI'),/切换/);
   const room = newGroupFromHost(file,channel.account('training'),'开心农场');
   registerGroupQueue(db,channel.account('training'),room.room_id,target('dedicated-group-chat'));
-  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','选 1');
+  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','线路');await send('other','选 1');
   await send('training','登记我的AI'); await send('training','登记我的AI 1 测试助手'); await send('training','确认登记AI');
   await send('other','登记我的AI'); await send('other','登记我的AI 1 待撤销'); await send('other','确认登记AI');
   await send('training','批准AI 待撤销');
@@ -1688,7 +1744,7 @@ test('群聊迟到回复跨重启只查原回合，合并提醒，逐条投递�
   assert.match(await send('other','登记我的AI'),/切换/);
   const room = newGroupFromHost(file,channel.account('training'),'开心农场');
   registerGroupQueue(db,channel.account('training'),room.room_id,target('dedicated-group-chat'));
-  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','选 1');
+  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','线路');await send('other','选 1');
   await send('training','登记我的AI'); await send('training','登记我的AI 1 测试助手'); await send('training','确认登记AI');
   await send('other','登记我的AI'); await send('other','登记我的AI 1 待撤销'); await send('other','确认登记AI');
   await send('training','批准AI 待撤销');
@@ -1755,7 +1811,7 @@ test('微信内登记个人 AI、审批、群聊点名与撤销，无工作台�
   }
   assert.match(await send('other','登记我的AI'),/切换/);
   const room = newGroupFromHost(file,channel.account('training'),'开心农场');
-  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','选 1');
+  await send('training','拉人 other'); await send('other','加群 开心农场');await send('other','线路');await send('other','选 1');
   const before=sent.other.length;
   assert.match(await send('training','登记我的AI'),/training-private/);
   assert.equal(sent.other.length,before);

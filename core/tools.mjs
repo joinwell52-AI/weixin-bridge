@@ -31,6 +31,8 @@ const event = object({
 const result = object({
   ...scope, delivery_id: id, request_id: id,
   state: deliveryState,
+  links: object({allowed:cursor, filtered:cursor, reasons:object({disabled:cursor, https_required:cursor,
+    invalid_url:cursor, credentials:cursor, origin_denied:cursor},[])}),
   reconciliation: choices('unsupported', 'confirmed', 'unverified')
 }, ['account_id', 'conversation_id', 'delivery_id', 'request_id', 'state']);
 const status = object({
@@ -54,7 +56,7 @@ export const tools = [
     object({ next_cursor: cursor, events: array(event) })],
   ['weixin_ack_events', 'Acknowledge that all events through this returned cursor were processed.',
     object({ ...account, cursor, window_id: windowId, window_title: windowTitle }, ['account_id', 'cursor']), object({ cursor })],
-  ['weixin_send_message', 'Queue text, an approved HTTPS link, an image or a file to an authorized conversation. Reuse request_id to retry. For authorized notifications omit reply_to and specify notification_type (completion, scheduled, alert, approval or progress). Pass notification_route with the registered source route ID for automatic attribution. Send the original .xlsx attachment for WeChat preview. Never convert it to PDF unless explicitly requested, even if link sharing is unavailable.',
+  ['weixin_send_message', 'Text may contain multiple HTTPS URLs. Check links.allowed, links.filtered and links.reasons in receipts. Queue text, an approved HTTPS link, an image or a file to an authorized conversation. Reuse request_id to retry. For authorized notifications omit reply_to and specify notification_type (completion, scheduled, alert, approval or progress). Pass notification_route with the registered source route ID for automatic attribution. Send the original .xlsx attachment for WeChat preview. Never convert it to PDF unless explicitly requested, even if link sharing is unavailable.',
     object({ ...scope, request_id: id, reply_to: id, notification_type: choices('completion','scheduled','alert','approval','progress'), notification_route: text(256), room_assistant: text(24), content },
       ['account_id', 'conversation_id', 'request_id', 'content']), result],
   ['weixin_delivery_status', 'Read the delivery state by delivery ID. Accepted means upstream accepted the send.',
@@ -70,7 +72,7 @@ const chineseDescriptions = {
   weixin_channel_status: '列出已授权的微信账号和通道能力。选择账号时展示称呼（preferred_name）、账号编号和状态，未设置称呼时标明未设置。',
   weixin_read_events: '按游标读取消息和已授权的附件引用。省略 cursor 可从上次确认的位置继续。设置 wait_ms 可静默等待。个人聊天传 window_title。群聊请使用独立聊天窗口，并传该群聊的 room:<ID> 作为 window_id。',
   weixin_ack_events: '确认已处理到指定游标的全部消息。',
-  weixin_send_message: '向已授权的会话投递文字、已授权的 HTTPS 链接、图片或文件。重试沿用相同 request_id。获授权的主动通知省略 reply_to，传 notification_type（completion 任务完成、scheduled 定时、alert 异常、approval 待确认、progress 进度）。传 notification_route 为已登记的来源线路 ID，微信桥自动标注来源，勿猜测 ID。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。',
+  weixin_send_message: '正文可直接包含多个 HTTPS 网址，按账号逐条校验。回执 links 含 allowed、filtered、reasons。向已授权的会话投递文字、已授权的 HTTPS 链接、图片或文件。重试沿用相同 request_id。获授权的主动通知省略 reply_to，传 notification_type（completion 任务完成、scheduled 定时、alert 异常、approval 待确认、progress 进度）。传 notification_route 为已登记的来源线路 ID，微信桥自动标注来源，勿猜测 ID。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。',
   weixin_delivery_status: '按投递 ID 查询状态。accepted 表示微信平台已受理。',
   weixin_download_attachment: '按事件和附件 ID 下载已授权的入站附件。'
 };

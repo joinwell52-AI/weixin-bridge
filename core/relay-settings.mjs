@@ -1,3 +1,4 @@
+import {linkSettings} from './links.mjs';
 import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {existsSync,readFileSync,mkdirSync,statSync} from 'node:fs';
@@ -119,6 +120,7 @@ export async function openRelaySettings({directory=defaultProfileDirectory(),ope
       if(action==='status')return reply(200,status(directory));
       if(busy)fail('正在执行其他操作，请稍候。');
       acquired=busy=true;
+      if(['links-list','links-save'].includes(action))return reply(200,linkSettings(directory,action,config));
       if(['desktop-approval-on','desktop-approval-off','queue-approval-on','queue-approval-off','notify-start','notify-stop','notify-run','notify-list','notify-defaults','notify-save','notify-test'].includes(action))return reply(200,await notificationSettings(directory,action,config));
       if(action==='pick')return reply(200,{path:await pickFile()});
       if(!['test','save'].includes(action))return reply(400,{});

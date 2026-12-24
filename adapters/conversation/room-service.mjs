@@ -51,8 +51,6 @@ export async function answerRoomTurn(event, { targets, channel, store, ask = ask
         });
         const text = String(file?.finish ? file.finish(answer) : answer ?? '')
           .replace(/!\[[^\]\r\n]*\]\([^\r\n)]*\)/gu,'')
-          .replace(/\[([^\]\r\n]+)\]\(https?:\/\/[^\s)]*\)/giu, '$1')
-          .replace(/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>]*/giu, '')
           .trim().slice(0, 3800);
         state = text ? { text } : { failed:true,text:'助手未返回文字答复。'+fallback };
         save(state);

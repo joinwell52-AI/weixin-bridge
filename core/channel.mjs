@@ -1,3 +1,4 @@
+import {linkSchema,linkPolicy,filterLinks,linkError} from './links.mjs';
 import bridgePackage from '../package.json' with {type:'json'};
 
 import { roomArticles } from './room-articles.mjs';
@@ -29,8 +30,6 @@ const number = value => Number.isSafeInteger(value) && value >= 0;
 const bindingHost = '$binding';
 const welcomeRequest = 'welcome';
 const contextualWelcomeRequest = 'welcome-on-first-message';
-const publicDelivery = ({ delivery_id, account_id, conversation_id, request_id, state, reconciliation }) =>
-  ({ delivery_id, account_id, conversation_id, request_id, state, ...(reconciliation && { reconciliation }) });
 
 export function openChannel(file, { notificationGrants, updates, fetchAttachment = fetchMedia, currentChat = false,
   packetLimit = quotaLimit(), workspaceEnabled = false, language = defaultLanguage, routeGraceMs = 90_000 } = {}) {
@@ -47,6 +46,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     if (waitingCols.length && !waitingCols.includes('route_key')) db.exec('DROP TABLE waiting_windows');
     db.exec(`
     ${notificationSchema}
+    ${linkSchema}
     ${taskSchema}
     ${approvalSchema}
     CREATE TABLE IF NOT EXISTS accounts (
@@ -164,6 +164,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       epoch TEXT NOT NULL, host TEXT NOT NULL, request_id TEXT NOT NULL, body TEXT NOT NULL,
       reply TEXT, state TEXT NOT NULL, reconciliation TEXT,
       UNIQUE(epoch,host,request_id)
+    );
+    CREATE TABLE IF NOT EXISTS route_choices (
+      epoch TEXT PRIMARY KEY, delivery_id TEXT NOT NULL, entries TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS delivery_files (
       delivery_id TEXT PRIMARY KEY, data BLOB NOT NULL
@@ -317,7 +320,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     } catch (error) { clear(); throw error; }
   }
   const waitingBatches = new Map();
-  function peerAnswers(item, roomId, epoch, body) {
+  function peerAnswers(item, roomId, epoch, body, grants) {
     const origin = get(`SELECT e.id,e.content FROM room_ai_origin o JOIN events e ON e.id=o.event_id
       WHERE o.delivery_id=? AND e.epoch<>?`,item.delivery_id,epoch);
     if (!origin) return [];
@@ -346,6 +349,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       const content = JSON.parse(next.body);
       if (content.type!=='text') continue;
       try { checkContent(content,{}); } catch { continue; }
+      content.text = outboundText(next.delivery_id,epoch,content.text,grants);
       if (Buffer.byteLength(body+'\n\n'+content.text)>3400) break;
       body+='\n\n'+content.text;
       extras.push({id:next.delivery_id,text:content.text});
@@ -383,7 +387,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     const room = roomById(turn.room_id);
     const assistant = room && personalAssistant(turn.delegated_room.authorization, room.room_id, row.id, turn.route_key);
     if (!assistant || (args.room_assistant !== undefined && args.room_assistant !== assistant.name)) fail('not_found');
-    const input = checkContent(args.content, host);
+    const input = checkContent(args.content, host, row.epoch);
     if (input.type !== 'text') fail('invalid_content');
     const body = '【' + room.name + ' · ' + assistant.name + '】\n' + input.text;
     checkContent({ type: 'text', text: body }, {});
@@ -400,7 +404,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       let deliveryId;
       for (const peer of recipients) {
         const requestId = 'room-ai-personal-' + replyId + '-' + peer.id;
-        if (!queueSystemText(peer, requestId, body)) fail('delivery_failed');
+        if (!queueSystemText(peer, requestId, body, null, host)) fail('delivery_failed');
         markRoomDelivery(room.room_id, peer, requestId, assistant.name, turn.delegated_room.original_event_id);
         const queued = get('SELECT delivery_id FROM deliveries WHERE epoch=? AND host=? AND request_id=?',
           peer.epoch, bindingHost, requestId).delivery_id;
@@ -441,13 +445,16 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     return all.find(a => a.id.toLowerCase() === needle || (preferredName(a.epoch) ?? '').toLowerCase() === needle)
       ?? all.find(a => a.id.toLowerCase().includes(needle) || (preferredName(a.epoch) ?? '').toLowerCase().includes(needle));
   }
-  function queueSystemText(targetRow, requestId, text, replyTo = null) {
+  function queueSystemText(targetRow, requestId, text, replyTo = null, source) {
     if (!targetRow?.active) return false;
     const reply = replyTo ?? lastReplyableEvent(targetRow.epoch)?.id ?? null;
     if (!reply) return false;
     try {
-      run('INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', randomUUID(), targetRow.id, targetRow.conversation,
-        targetRow.epoch, bindingHost, requestId, JSON.stringify({ type: 'text', text }), reply, 'queued');
+      const id = randomUUID();
+      const filtered = filterLinks(text,linkPolicy(db,targetRow.epoch,source));
+      const inserted = run('INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', id, targetRow.id, targetRow.conversation,
+        targetRow.epoch, bindingHost, requestId, JSON.stringify({ type: 'text', text:filtered.text }), reply, 'queued');
+      if (inserted.changes) recordLinks(id,filtered,source);
       return true;
     } catch { return false; }
   }
@@ -610,7 +617,27 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     if (room.owner_account_id !== row.id &&
         get('SELECT 1 FROM room_route_chat_ids WHERE room_id=?', room.room_id)) fail('not_found');
   }
-  function checkContent(content, host) {
+  function publicDelivery({delivery_id,account_id,conversation_id,request_id,state,reconciliation}) {
+    const links = get('SELECT report FROM link_report WHERE delivery_id=?',delivery_id);
+    return {delivery_id,account_id,conversation_id,request_id,state,...(reconciliation && {reconciliation}),
+      ...(links && {links:JSON.parse(links.report)})};
+  }
+  function recordLinks(id, result, host, digest=null) {
+    if (result.report) run('INSERT INTO link_report VALUES (?,?,?,?)',id,JSON.stringify(result.report),host?.id??null,digest);
+  }
+  // Recheck queued messages after a policy change. Never restore a previously removed URL.
+  function outboundText(id, epoch, text, grants, host) {
+    const saved = get('SELECT * FROM link_report WHERE delivery_id=?',id);
+    const source = host ?? (saved?.source && grants.get(saved.source));
+    const result = filterLinks(text,linkPolicy(db,epoch,source),saved && JSON.parse(saved.report));
+    if (result.text !== text) {
+      run("UPDATE deliveries SET body=json_set(body,'$.text',?) WHERE delivery_id=?",result.text,id);
+      run('INSERT INTO link_report VALUES (?,?,?,NULL) ON CONFLICT(delivery_id) DO UPDATE SET report=excluded.report',
+        id,JSON.stringify(result.report),source?.id??null);
+    }
+    return result.text;
+  }
+  function checkContent(content, host, epoch) {
     if (content?.type === 'image' || content?.type === 'file') {
       if (!host.mediaDirectory) fail('media_not_enabled');
       if (!validFileName(content.name) || Object.keys(content).length !== 2) fail('invalid_media_name');
@@ -618,16 +645,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     }
     if (content?.type === 'text' && nonempty(content.text, 4000) &&
         Object.keys(content).length === 2) {
-      // URL-shaped text must use the link variant so the origin policy applies.
-      if (/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/i.test(content.text)) fail('use_link_content');
       return { type: 'text', text: content.text };
     }
     if (content?.type !== 'link' || !nonempty(content.url, 2048) ||
         Object.keys(content).some(key => !['type', 'url', 'title'].includes(key)) ||
-        (content.title !== undefined && (!nonempty(content.title, 160) || /[\r\n]|:\/\/|\bwww\./i.test(content.title)))) fail('invalid_content');
+        (content.title !== undefined && (!nonempty(content.title, 160) || /[\r\n]/.test(content.title) || filterLinks(content.title,{mode:'off'}).report))) fail('invalid_content');
     let url;
     try { url = new URL(content.url); } catch { fail('invalid_content'); }
-    if (url.protocol !== 'https:' || url.username || url.password || !host.origins.includes(url.origin)) fail('origin_denied');
+    if (linkError(content.url,linkPolicy(db,epoch,host))) fail('origin_denied');
     return { type: 'link', url: url.href, ...(content.title !== undefined && { title: content.title }) };
   }
 
@@ -781,7 +806,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       (page<pages.length?'\n'+t('下一页发「群聊记录 ','Next: /group history ')+index+' '+(page+1)+t('」',''):'');
   }
   function answerCommand(row, eventId, command, text, time) {
-    let answer;
+    let answer, displayedRoutes;
     const name = preferredName(row.epoch);
     switch (command) {
       case 'operation_permission':
@@ -842,6 +867,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         break;
       case 'sessions': {
         const { routes, active: current } = resolveActiveRoute(row.epoch, Date.now(), row.id);
+        displayedRoutes = routes;
         answer = routes.length
           ? [t('当前聊天线路', 'Chat routes'),
             ...routes.map((route, index) => (index + 1) + '. ' + route.label +
@@ -852,48 +878,43 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
             'No window is waiting for WeChat. Start waiting in the chat you want to use.');
         break;
       }
-      case 'select_session': {
-        const choice = selectSessionCommand(text);
-        const { routes, active: current } = resolveActiveRoute(row.epoch, Date.now(), row.id);
-        if (!routes.length) {
-          answer = t('当前没有正在等待微信消息的窗口。请在想接续聊天的窗口启动微信等待。',
-            'No window is waiting for WeChat. Start waiting in the chat you want to use.');
-          break;
-        }
-        let target;
-        if (choice?.index) {
-          target = routes[choice.index - 1];
-        } else if (choice?.query) {
-          const needle = choice.query.toLowerCase();
-          target = routes.find(r => r.label.toLowerCase() === needle || r.route_key.toLowerCase() === needle)
-            ?? routes.find(r => r.label.toLowerCase().includes(needle) || r.route_key.toLowerCase().includes(needle));
-        }
-        if (target) {
-          setActiveRoute(row.epoch, target.route_key, target.label);
-          answer = t('已切换到「' + target.label + '」，接下来发的消息会直接发给这个聊天。',
-            'Switched to “' + target.label + '”. Your next messages will go to this chat.');
-        } else {
-          answer = [t('没有找到对应的聊天线路。当前可用线路：', 'No matching chat route. Available routes:'),
-            ...routes.map((route, index) => (index + 1) + '. ' + route.label +
-              (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
-            t('回复「选 1」可切换到对应聊天。', 'Reply “select 1” to switch chats.')].join('\n');
-        }
-        break;
-      }
+      case 'select_session':
       case 'disconnect_session': {
-        const choice = disconnectSessionCommand(text);
-        const { routes, active: current } = resolveActiveRoute(row.epoch, Date.now(), row.id);
-        if (!routes.length) {
-          answer = t('当前没有在线聊天线路可停掉。', 'No active chat routes to disconnect.');
-          break;
-        }
+        const selecting = command === 'select_session';
+        const choice = selecting ? selectSessionCommand(text) : disconnectSessionCommand(text);
+        // Looking up an invalid number must never activate a fallback route.
+        const routes = listActiveRoutes(row.epoch, Date.now(), row.id);
+        const current = get('SELECT route_key FROM active_windows WHERE epoch=?', row.epoch);
         let target;
-        if (choice?.index) {
-          target = routes[choice.index - 1];
+        if (choice?.index !== undefined) {
+          const snapshot = get(`SELECT c.entries FROM route_choices c JOIN deliveries d ON d.delivery_id=c.delivery_id
+            WHERE c.epoch=? AND d.epoch=c.epoch AND d.account_id=? AND d.conversation_id=? AND d.state='accepted'`,
+            row.epoch, row.id, row.conversation);
+          const entry = snapshot && JSON.parse(snapshot.entries)[choice.index - 1];
+          target = entry && routes.find(r => r.route_key === entry.route_key && r.room_id === entry.room_id);
+          if (!target) {
+            answer = t('线路编号无效或原线路已失效，未执行操作。请发送「线路」查看最新列表后重选。',
+              'Invalid number or unavailable route. No changes made. Send /sessions and choose again.');
+            break;
+          }
         } else if (choice?.query) {
           const needle = choice.query.toLowerCase();
           target = routes.find(r => r.label.toLowerCase() === needle || r.route_key.toLowerCase() === needle)
             ?? routes.find(r => r.label.toLowerCase().includes(needle) || r.route_key.toLowerCase().includes(needle));
+        }
+        if (selecting) {
+          if (target) {
+            setActiveRoute(row.epoch, target.route_key, target.label);
+            answer = t('已切换到「' + target.label + '」，接下来发的消息会直接发给这个聊天。',
+              'Switched to “' + target.label + '”. Your next messages will go to this chat.');
+          } else {
+            displayedRoutes = routes;
+            answer = [t('没有找到对应的聊天线路。当前可用线路：', 'No matching chat route. Available routes:'),
+              ...routes.map((route, index) => (index + 1) + '. ' + route.label +
+                (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
+              t('回复「选 1」可切换到对应聊天。', 'Reply “select 1” to switch chats.')].join('\n');
+          }
+          break;
         }
         if (target) {
           if (!target.room_id) {
@@ -908,6 +929,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           disconnectedRoutes.set(disconnectEvent, Date.now() + 30_000);
           changes.emit(disconnectEvent);
           const remaining = resolveActiveRoute(row.epoch, Date.now(), row.id);
+          displayedRoutes = remaining.routes;
           answer = remaining.routes.length
             ? [t('已停掉线路「' + target.label + '」。当前在线线路：', 'Disconnected “' + target.label + '”. Active routes:'),
               ...remaining.routes.map((route, index) => (index + 1) + '. ' + route.label +
@@ -915,6 +937,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
             : t('已停掉线路「' + target.label + '」。当前没有其他在线聊天线路。',
               'Disconnected “' + target.label + '”. No other active chat routes remain.');
         } else {
+          displayedRoutes = routes;
           answer = [t('没有找到要停掉的线路。当前在线线路：', 'No matching chat route to disconnect. Active routes:'),
             ...routes.map((route, index) => (index + 1) + '. ' + route.label +
               (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
@@ -1263,8 +1286,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         if (workspaceEnabled) return;
         answer = t('当前未启用微信桥的工作台和文件发布服务。', 'The workspace and file publisher is unavailable.');
     }
-    run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', randomUUID(), row.id, row.conversation, row.epoch,
+    const deliveryId = randomUUID();
+    run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', deliveryId, row.id, row.conversation, row.epoch,
       bindingHost, 'command-' + eventId, JSON.stringify({ type: 'text', text: answer }), eventId, 'queued');
+    // Replace even for an empty or pending list. Never reuse an older numbering.
+    if (displayedRoutes) {
+      const entries = displayedRoutes.map(({ route_key, room_id }) => ({ route_key, room_id }));
+      run('INSERT OR REPLACE INTO route_choices VALUES (?,?,?)', row.epoch, deliveryId, JSON.stringify(entries));
+    }
   }
 
   // Keep a wake-up that arrives while the previous network send is in flight.
@@ -1838,16 +1867,19 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       const route=args.notification_route;
       const source=route===undefined?null:notificationSource(db,row,route);
       if(route!==undefined&&!source)fail('notification_route_unavailable');
-      const submitted = checkContent(args.content, host);
+      const submitted = checkContent(args.content, host, row.epoch);
       const label = room && '【' + room.name + ' · ' + assistant + '】';
       const content = source && submitted.type==='text' && notificationLabels[kind]
         ? checkContent({type:'text',text:'【'+source+' · '+notificationLabels[kind]+'】\n'+submitted.text},host)
         : room && args.room_assistant !== undefined && submitted.type === 'text'
         ? checkContent({ type: 'text', text: label + '\n' + submitted.text }, host) : submitted;
-      const body = JSON.stringify(content);
+      const filtered = content.type === 'text' && filterLinks(content.text,linkPolicy(db,row.epoch,host));
+      const digest = filtered && createHash('sha256').update(content.text).digest('hex');
+      const body = JSON.stringify(filtered ? {...content,text:filtered.text} : content);
       const prior = get('SELECT * FROM deliveries WHERE epoch=? AND host=? AND request_id=?', row.epoch, host.id, args.request_id);
       if (prior) {
-        if (prior.body !== body || prior.reply !== reply) fail('conflict');
+        const saved = get('SELECT digest FROM link_report WHERE delivery_id=?',prior.delivery_id);
+        if ((saved?.digest ? saved.digest !== digest : prior.body !== body) || prior.reply !== reply) fail('conflict');
         return publicDelivery(prior);
       }
       if (!reply) {
@@ -1865,6 +1897,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       try {
         run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', delivery_id, row.id, row.conversation,
           row.epoch, host.id, args.request_id, body, reply, 'queued');
+        recordLinks(delivery_id,filtered,host,digest);
         if (data) run('INSERT INTO delivery_files VALUES (?,?)', delivery_id, data);
         if (!reply) {
           run('INSERT INTO notification_kinds VALUES (?,?)',delivery_id,kind);
@@ -1881,7 +1914,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           run('INSERT INTO room_answer_links VALUES (?,?,?)',delivery_id,reply,answerText);
           for (const peerAcc of roomPeers(room, row.id)) {
             const requestId = 'room-ai-' + delivery_id + '-' + peerAcc.id;
-            const queued = content.type === 'text' ? queueSystemText(peerAcc, requestId, content.text)
+            const queued = content.type === 'text' ? queueSystemText(peerAcc, requestId, content.text, null, host)
               : data && queueSystemMedia(peerAcc, requestId, content, data);
             if (queued) markRoomDelivery(room.room_id, peerAcc, requestId, assistant, reply);
           }
@@ -2009,10 +2042,11 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           if (content===null) continue;
           if (!content) { save('expired'); continue; }
         }
-        try { checkContent(content, online ? {origins:articles.origins()} : host ?? (isBindingWelcome ? { mediaDirectory: 'bridge', origins: [] } : {})); } catch { save('failed'); continue; }
+        try { checkContent(content, online ? {origins:articles.origins()} : host ?? (isBindingWelcome ? { mediaDirectory: 'bridge', origins: [] } : {}),row.epoch); } catch { save('failed'); continue; }
+        if (content.type==='text') content.text=outboundText(item.delivery_id,row.epoch,content.text,grants,host);
         let body = content.type === 'text' ? content.text : [content.title, content.url].filter(Boolean).join('\n');
         if (roomReply?.assistant && isBindingWelcome && content.type === 'text') {
-          const extras=peerAnswers(item,roomReply.room_id,row.epoch,body);
+          const extras=peerAnswers(item,roomReply.room_id,row.epoch,body,grants);
           if (!extras) continue;
           for (const extra of extras) {
             others.push(extra); combined.add(extra.id); body+='\n\n'+extra.text;

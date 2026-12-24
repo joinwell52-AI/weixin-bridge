@@ -325,6 +325,14 @@ test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复�
     [['a', '你好，已接入本机 Codex。']]);
   bridge.receive(event('list', '对话列表'));
   bridge.receive(event('invalid-choice', '我选3'));
+  await bridge.tick();
+  targets[1].sessionId = 'different-project';
+  bridge.receive(event('changed', '我选2'));
+  await bridge.tick();
+  assert.match(delivered.find(item => item.reply_to === 'changed').content.text, /当前对话：官网/u);
+  targets[1].sessionId = 'project-B';
+  bridge.receive(event('fresh', '对话列表'));
+  await bridge.tick();
   bridge.receive(event('choose', '我选2'));
   bridge.receive(event('b', '继续报表'));
   await bridge.tick();
@@ -337,8 +345,8 @@ test('微信轮次绑定原宿主，切换不改迟到回复，重启不重复�
   assert.equal(delivered.find(item => item.reply_to === 'choose').content.text, '已切到「报表」。');
   assert.equal(delivered.findLast(item => item.reply_to === 'a').content.text, '【codex·小桥 · 对话 官网】官网的迟到答复');
   const report = delivered.filter(item => item.reply_to === 'b');
-  assert.equal(report[0].content.text, '【示例宿主·小桥 · 对话 报表】报表内容 手机地图 本地 PDF 仓库说明');
-  assert.deepEqual(report[1].content, { type: 'link', title: '手机地图', url: 'https://approved.test/map' });
+  assert.equal(report[0].content.text, '【示例宿主·小桥 · 对话 报表】报表内容 手机地图 https://approved.test/map 本地 PDF 仓库说明 https://not-approved.test/');
+  assert.equal(report.length, 1);
   assert.equal(delivered.filter(item => item.content.text === '你好，已接入本机 Codex。').length, 1);
   store.put(scope, 'message', 'interrupted', { name: '官网', state: 'running', text: '未知结果' });
   store.close();
@@ -511,7 +519,7 @@ test('微信桥帮助、我的对话列表和我的文件直接在原会话办�
   const replies = [], opens = [];
   const bridge = createConversationBridge({
     store, account: 'alpha', conversation: 'chat-a', initialTarget: '第一条对话',
-    targets: [{ name: '第一条对话' }, { name: '第二条对话' }], ask: assert.fail,
+    targets: [{ name: '第一条对话', sessionId: 'one' }, { name: '第二条对话', sessionId: 'two' }], ask: assert.fail,
     saveMyFile: assert.fail,
     async openMyFiles(args) {
       opens.push(['files', args]);
