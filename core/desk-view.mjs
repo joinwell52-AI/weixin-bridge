@@ -47,7 +47,7 @@ export const deskPanel = `<div id="deskPanel" hidden>
 <div id="deskImport" hidden class="entry"></div><div id="deskRows"></div></div>
 <aside class="preview" id="deskPreview"></aside></div>
 </div>
-<div class="saveDesk"><p role="status" id="deskMsg"></p><div class="toolbar" id="deskBar" hidden><button id="deskSave">保存修改</button><button id="deskUndo">撤销未保存修改</button></div></div></div>`;
+<div class="saveDesk"><p role="status" id="deskMsg"></p><div class="toolbar" id="deskBar" hidden><button id="deskSave">保存修改</button><button id="deskExit">退出修改</button></div></div></div>`;
 export const deskScript =
   iconScript +
   '\n' +
@@ -433,12 +433,12 @@ export const deskScript =
       if (el('Days').reportValidity())
         request('save', { items, loginDays: el('Days').valueAsNumber, revision: saved.revision });
     };
-    el('Undo').onclick = () => {
-      el('Days').value = saved.loginDays;
-      items = structuredClone(saved.items);
+    el('Exit').onclick = () => {
+      if (pending || (dirty && !confirm('放弃未保存的修改并退出？'))) return;
       dirty = false;
-      msg('已撤销');
-      draw();
+      accounts.value = '';
+      accounts.onchange();
+      accounts.focus();
     };
     el('Register').onclick = () => {
       const label = prompt('报告名称');
