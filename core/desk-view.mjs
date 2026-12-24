@@ -1,4 +1,10 @@
 export const deskStyle = `
+#deskPanel .configure{font-weight:600;background:#e5f5ee;color:#006758}
+#deskPanel .configBox{background:#f4f8f8;padding:12px;margin-top:12px;border-radius:10px;font-size:14px;overflow-wrap:anywhere}
+#deskPanel .field{display:grid;grid-template-columns:76px minmax(0,1fr);gap:8px;align-items:baseline;margin-bottom:10px}
+#deskPanel .field small{color:#486364}#deskPanel .field .toolbar{justify-content:space-between;margin:5px 0}
+#deskPanel .field button{font-size:12px;padding:5px 8px}#deskPanel .field select{width:100%}
+#deskPanel .configBox p{font-size:13px;line-height:1.6}
 #deskPanel{padding:0;background:transparent;border:none;box-shadow:none}
 #deskPanel [hidden]{display:none!important}#deskPanel select,#deskPanel input{font:inherit;min-width:0;max-width:100%;padding:8px;border-radius:8px;background:white;border:1px solid #c9d8db}
 #deskPanel button{padding:7px 11px;white-space:normal;height:auto}
@@ -38,7 +44,8 @@ export const deskScript =
       accounts = el('Account'),
       kind = el('Kind'),
       target = el('Target');
-    let meta,
+    let expanded,
+      meta,
       user,
       saved,
       items,
@@ -81,7 +88,8 @@ export const deskScript =
       if (x.kind === 'report' && !saved.sources.find((s) => s.id === x.sourceId)?.allowed) return '未授权';
       if (!x.enabled) return '已隐藏';
       const old = saved.items.find((y) => y.id === x.id);
-      if (old?.enabled && old.url === x.url && saved.states[x.id]) return saved.states[x.id];
+      if (old?.enabled && old.url === x.url && old.sourceId === x.sourceId && saved.states[x.id])
+        return saved.states[x.id];
       return '已显示';
     }
     const groups = [
@@ -109,6 +117,109 @@ export const deskScript =
           );
       }
       node(p, 'p', '群聊和通知按实际可用状态显示。');
+    }
+    function settings(row, x, ops) {
+      const open = expanded === x.id;
+      const toggle = btn(ops, open ? '收起配置' : '配置', () => {
+        expanded = open ? null : x.id;
+        draw();
+      });
+      toggle.className = 'configure';
+      toggle.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      const box = node(row, 'div', undefined, 'configBox');
+      const format = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '尚无修改记录');
+      const who = (a) => (a.name || '未命名') + ' · ' + a.id;
+      function field(title, value) {
+        const entry = node(box, 'div', undefined, 'field');
+        node(entry, 'small', title);
+        const valueBox = node(entry, 'div', value);
+        return valueBox;
+      }
+      const builtin = x.kind === 'builtin';
+      const types = [
+        ['web', 'HTTPS 网页 / PWA'],
+        ['report', '本机只读报告（HTML 文件）'],
+      ];
+      if (builtin) {
+        field('接入类型', '微信桥内置功能');
+        field('功能来源', meta.defaults.find((b) => b.id === x.id).label + ' · ' + x.target);
+      } else {
+        select(field('接入类型'), types, x.kind, (v) => {
+          x.kind = v;
+          if (v === 'web') {
+            delete x.sourceId;
+            x.url = '';
+          } else {
+            delete x.url;
+            x.sourceId = '';
+          }
+          changed();
+        }).ariaLabel = '接入类型';
+      }
+      if (x.kind === 'web') {
+        const addr = node(field('应用网址'), 'input', undefined, 'addr');
+        addr.ariaLabel = '固定地址';
+        addr.placeholder = 'https://';
+        addr.value = x.url;
+        addr.oninput = () => {
+          x.url = addr.value;
+          changed(false);
+        };
+      }
+      if (x.kind === 'report') {
+        const src = saved.sources.find((s) => s.id === x.sourceId);
+        const controls = field('本机文件');
+        select(
+          controls,
+          [['', '选择已登记的报告'], ...saved.sources.map((s) => [s.id, s.label + ' · ' + s.file])],
+          x.sourceId || '',
+          (v) => {
+            x.sourceId = v;
+            changed();
+          },
+        ).ariaLabel = '报告来源';
+        btn(controls, '选择本机文件…', () => request('register', { label: x.label.trim() || '本机报告' }, x));
+        if (src) {
+          field('来源路径', src.path);
+          field(src.stale ? '上次成功版本' : '文件更新', format(src.stamp));
+          if (src.stale) node(box, 'p', '文件不可用，请检查路径或重新选择文件。');
+          const auth = field('授权账号');
+          for (const a of meta.accounts) {
+            const allowed = src.authorized.includes(a.id);
+            const line = node(auth, 'div', undefined, 'toolbar');
+            node(line, 'span', who(a) + (allowed ? ' · 已授权' : ' · 未授权'));
+            btn(line, allowed ? '撤销授权' : '授权', () => {
+              if (
+                confirm(
+                  '确认' +
+                    (allowed ? '撤销' : '授予') +
+                    '「' +
+                    who(a) +
+                    '」对以下文件的访问权限？\n' +
+                    src.path +
+                    '\n立即生效，不会自动添加首页入口。',
+                )
+              )
+                request('grant', {
+                  sourceId: src.id,
+                  allow: !allowed,
+                  recipient: { id: a.id, epoch: a.epoch },
+                });
+            });
+          }
+        }
+        node(box, 'p', '静态 HTML，无需启动应用。授权立即生效，保存后切换来源。旧文件的授权需单独撤销。');
+      } else {
+        field('所属账号', who(user));
+        node(
+          box,
+          'p',
+          builtin ? '内置权限沿用微信桥账号设置。' : '这里只配置首页入口，登录和访问权限由目标网站管理。',
+        );
+      }
+      field('配置修改', format(saved.changes[x.id]));
+      btn(box, '保存修改', () => el('Save').click());
     }
     function types() {
       target.replaceChildren();
@@ -152,7 +263,7 @@ export const deskScript =
       sources.replaceChildren();
       for (const s of saved.sources) {
         const line = node(sources, 'div', undefined, 'toolbar');
-        node(line, 'p', s.label + ' · ' + s.file);
+        node(line, 'p', s.label + ' · ' + s.path);
         btn(line, s.allowed ? '撤销授权' : '授权', () => {
           if (confirm((s.allowed ? '撤销' : '授予') + ' ' + user.id + ' 对「' + s.label + '」的访问权限？'))
             request('grant', { sourceId: s.id, allow: !s.allowed });
@@ -187,17 +298,6 @@ export const deskScript =
             x.group = v;
             changed();
           }).ariaLabel = '分组';
-          if (x.kind === 'web') {
-            const addr = node(row, 'input', undefined, 'addr');
-            addr.ariaLabel = '固定地址';
-            addr.placeholder = 'https://';
-            addr.value = x.url;
-            addr.oninput = () => {
-              x.url = addr.value;
-              changed(false);
-            };
-            addr.onchange = preview;
-          }
           const ops = node(row, 'div', undefined, 'toolbar ops');
           node(
             ops,
@@ -205,6 +305,7 @@ export const deskScript =
             { web: '网页', builtin: '内置', report: '报告' }[x.kind] + ' · ' + state(x),
             state(x) === '已显示' ? '' : 'warn',
           );
+          settings(row, x, ops);
           for (const d of [-1, 1])
             btn(ops, d < 0 ? '上移' : '下移', () => {
               const m = items.indexOf(x),
@@ -226,7 +327,7 @@ export const deskScript =
         });
       }
     }
-    async function request(action, extra = {}) {
+    async function request(action, extra = {}, destination) {
       if (pending) return;
       pending = true;
       accounts.disabled = true;
@@ -242,7 +343,11 @@ export const deskScript =
         } else {
           saved.sources = data.sources;
           saved.states = data.states;
-          msg('来源已更新。首页修改需要另行保存。');
+          if (destination && data.registered) {
+            destination.sourceId = data.registered;
+            dirty = true;
+          }
+          msg('来源已更新。请核对授权并保存首页修改。');
         }
         el('Editor').hidden = el('Bar').hidden = false;
         draw();
@@ -261,6 +366,7 @@ export const deskScript =
         return;
       }
       dirty = false;
+      expanded = null;
       user = meta.accounts.find((x) => x.id === accounts.value);
       el('Editor').hidden = el('Bar').hidden = true;
       if (user) await request('list');
@@ -275,7 +381,7 @@ export const deskScript =
         changed();
         return;
       }
-      if (kind.value === 'report' && (!target.value || items.some((x) => x.sourceId === target.value)))
+      if (kind.value === 'report' && target.value && items.some((x) => x.sourceId === target.value))
         return msg('请先登记并授权尚未添加的报告。');
       const r = kind.value === 'report';
       items.unshift({
@@ -284,9 +390,14 @@ export const deskScript =
         enabled: true,
         group: r ? 'work' : 'apps',
         ...(r
-          ? { label: target.selectedOptions[0].textContent, sourceId: target.value, icon: '📊' }
+          ? {
+              label: target.selectedOptions[0]?.textContent || '本机报告',
+              sourceId: target.value,
+              icon: '📊',
+            }
           : { label: '', url: '', icon: '🌐' }),
       });
+      expanded = items[0].id;
       changed();
       Array.from(el('Rows').querySelectorAll('input[type=text]'))
         .find((x) => !x.value)

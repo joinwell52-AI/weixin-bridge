@@ -44,6 +44,7 @@ function fail(userMessage) {
   throw Object.assign(Error('invalid_desk'), { userMessage });
 }
 const schema =
+  'CREATE TABLE IF NOT EXISTS desk_changes(owner TEXT,item TEXT,at INTEGER,PRIMARY KEY(owner,item));' +
   'CREATE TABLE IF NOT EXISTS desks(owner TEXT PRIMARY KEY,rev TEXT,data TEXT);' +
   'CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY,label TEXT,path TEXT,last TEXT,stamp INTEGER);' +
   'CREATE TABLE IF NOT EXISTS grants(owner TEXT,source TEXT,PRIMARY KEY(owner,source));' +
@@ -190,16 +191,20 @@ export function adminDesk(directory, actor, action, c = {}, picked) {
           .all(),
       };
     const { owner, policy } = identity(channel, c.account, c.epoch);
+    const recipient =
+      action === 'desk-grant' && c.recipient ? c.recipient : { id: c.account, epoch: c.epoch };
     const audit = (db, result) =>
-      db.prepare('INSERT INTO audit VALUES(?,?,?,?,?)').run(Date.now(), actor, c.account, action, result);
+      db.prepare('INSERT INTO audit VALUES(?,?,?,?,?)').run(Date.now(), actor, recipient.id, action, result);
     try {
       return storage(directory, (db) => {
+        let registered;
         if (action === 'desk-register') {
           const current = readReport(picked);
           const existing = db.prepare('SELECT id FROM reports WHERE path=?').get(picked);
+          registered = existing?.id || randomUUID();
           if (!existing)
             db.prepare('INSERT INTO reports VALUES(?,?,?,?,?)').run(
-              randomUUID(),
+              registered,
               label(c.label),
               picked,
               current.body,
@@ -211,7 +216,7 @@ export function adminDesk(directory, actor, action, c = {}, picked) {
             c.allow === true
               ? 'INSERT OR IGNORE INTO grants VALUES(?,?)'
               : 'DELETE FROM grants WHERE owner=? AND source=?',
-          ).run(owner, c.sourceId);
+          ).run(identity(channel, recipient.id, recipient.epoch).owner, c.sourceId);
         } else if (action === 'desk-save' || action === 'desk-import') {
           const old = load(db, owner);
           if (c.revision !== old.revision) fail('另一页面已修改，请先备份当前编辑再重新加载。');
@@ -242,6 +247,11 @@ export function adminDesk(directory, actor, action, c = {}, picked) {
             if (!unchanged && x.kind === 'web' && linkError(x.url, policy))
               fail('链接管理禁止此网址，请核对账号权限。');
           }
+          const mark = db.prepare('INSERT OR REPLACE INTO desk_changes VALUES(?,?,?)');
+          items.forEach((item, i) => {
+            if (action === 'desk-import' || JSON.stringify(old.items[i]) !== JSON.stringify(item))
+              mark.run(owner, item.id, Date.now());
+          });
           db.prepare('INSERT OR REPLACE INTO desks VALUES(?,?,?)').run(
             owner,
             randomUUID(),
@@ -258,18 +268,47 @@ export function adminDesk(directory, actor, action, c = {}, picked) {
             legacyCount = -1;
           }
         }
+        const identities = channel
+          .prepare('SELECT id,peer FROM accounts WHERE active=1 AND peer IS NOT NULL')
+          .all();
+        const imported = db
+          .prepare(
+            "SELECT at FROM audit WHERE action='desk-import' AND result='ok' AND account=? AND EXISTS (SELECT 1 FROM imported WHERE owner=?) ORDER BY at DESC LIMIT 1",
+          )
+          .get(c.account, owner)?.at;
+        const times = new Map(
+          db
+            .prepare('SELECT item,at FROM desk_changes WHERE owner=?')
+            .all(owner)
+            .map((x) => [x.item, x.at]),
+        );
         return {
           ...data,
+          registered,
+          changes: Object.fromEntries(data.items.map((x) => [x.id, times.get(x.id) || imported || null])),
           legacyCount,
           sources: db
-            .prepare('SELECT id,label,path FROM reports ORDER BY label')
+            .prepare('SELECT id,label,path,stamp FROM reports ORDER BY label')
             .all()
-            .map((s) => ({
-              id: s.id,
-              label: s.label,
-              file: basename(s.path),
-              allowed: allowed(db, owner, s.id),
-            })),
+            .map((s) => {
+              let stamp;
+              try {
+                stamp = readReport(s.path).stamp;
+              } catch {}
+              const authorized = identities
+                .filter((a) => allowed(db, JSON.stringify([a.id, fileUserKey(a.peer)]), s.id))
+                .map((a) => a.id);
+              return {
+                id: s.id,
+                label: s.label,
+                file: basename(s.path),
+                path: s.path,
+                stamp: stamp ?? s.stamp,
+                stale: stamp === undefined,
+                authorized,
+                allowed: authorized.includes(c.account),
+              };
+            }),
           states: Object.fromEntries(data.items.map((x) => [x.id, status(db, owner, x, policy)])),
         };
       });

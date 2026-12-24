@@ -98,3 +98,42 @@ test('personal desk: explicit migration, live reads, stale fallback and revocati
   assert.equal(view(a, board), null);
   assert.equal(view(a).items.length, 10);
 });
+
+test('desktop report configuration: replace source locally and manage grants independently', (t) => {
+  const { dir, run, view, a, b } = setup(t);
+  function source(name) {
+    const path = join(dir, name + '.html');
+    writeFileSync(path, '<html>' + name + '</html>');
+    return run(a, 'register', { label: name }, path).registered;
+  }
+  const first = source('first'),
+    next = source('next');
+  const grant = (sourceId, recipient, allow) => run(a, 'grant', { sourceId, recipient, allow });
+  grant(first, a, true);
+  assert.throws(() => grant(first, { id: b.id, epoch: 'expired' }, true));
+  const data = grant(first, b, true);
+  const src = data.sources.find((x) => x.id === first);
+  assert.deepEqual(src.authorized.sort(), [a.id, b.id].sort());
+  assert.equal(src.path, join(dir, 'first.html'));
+  assert.ok(src.stamp);
+  const save = (id, revision) =>
+    run(a, 'save', {
+      revision,
+      items: [
+        ...defaults,
+        { id: 'live', kind: 'report', label: 'Live', sourceId: id, enabled: true, group: 'work' },
+      ],
+    });
+  const old = save(first, 'initial');
+  assert.ok(old.changes.live);
+  assert.throws(() => save(next, old.revision));
+  grant(next, a, true);
+  save(next, old.revision);
+  assert.equal(view(a).items.at(-1).sourceId, next);
+  assert.equal(view(b, next), null);
+  assert.match(view(b, first).body, /first/);
+  grant(first, b, false);
+  assert.equal(view(b, first), null);
+  assert.equal(view(a, next).stale, undefined);
+  assert.ok(!JSON.stringify(view(a)).includes('authorized'));
+});
