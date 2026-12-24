@@ -19,7 +19,7 @@ import { openStore } from '../store.mjs';
 import { mediaRoot } from '../../core/media.mjs';
 import { createPageClient } from '../codeflowmu/page-client.mjs';
 import { createFormApi, createFormPublisher, resolveFormLinkTtl, resolveFormRelay } from './forms.mjs';
-import {mobileDesk} from '../../core/personal-apps.mjs';
+import {mobileDesk,loginDays} from '../../core/personal-apps.mjs';
 import { fileUserKey } from './file-folder-grants.mjs';
 import { createRelayProbe, keepOfficialRelay, validOfficialRelayTunnel } from './relay.mjs';
 import { resolveFileLimits } from './my-files.mjs';
@@ -125,6 +125,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           const row = account.get(item.account);
           return row?.epoch === epoch && row.peer ? fileUserKey(row.peer) : undefined;
         },
+        loginDays(epoch){return loginDays(env.WX_MCP_DATA_DIR,db,item.account,epoch)},
         desk(epoch,reportId){return mobileDesk(env.WX_MCP_DATA_DIR,db,item.account,epoch,reportId)},
         workbenchProfile(epoch) {
           const row = account.get(item.account);

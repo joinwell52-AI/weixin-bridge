@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync, linkSync, unlinkSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openChannel } from './channel.mjs';
-import { adminDesk, mobileDesk, defaults, normalizeDesk } from './personal-apps.mjs';
+import { loginDays, adminDesk, mobileDesk, defaults, normalizeDesk } from './personal-apps.mjs';
 import { exportDesk } from './desk-migration.mjs';
 
 function setup(t) {
@@ -136,4 +136,17 @@ test('desktop report configuration: replace source locally and manage grants ind
   assert.equal(view(b, first), null);
   assert.equal(view(a, next).stale, undefined);
   assert.ok(!JSON.stringify(view(a)).includes('authorized'));
+});
+
+test('workspace login duration follows verified account and revision', (t) => {
+  const { dir, db, a, b, run } = setup(t);
+  const days = (x) => loginDays(dir, db, x.id, x.epoch);
+  assert.equal(days(a), 10);
+  const save = (loginDays) => run(a, 'save', { items: defaults, loginDays, revision: 'initial' });
+  for (const n of [0, 366, 1.5, '20']) assert.throws(() => save(n));
+  assert.equal(save(25).loginDays, 25);
+  assert.equal(days(a), 25);
+  assert.equal(days(b), 10);
+  assert.throws(() => save(1));
+  assert.equal(days(a), 25);
 });

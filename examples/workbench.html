@@ -171,7 +171,7 @@
     <h2 id="guide-title" data-en="Weixin Bridge guide">微信桥使用说明</h2>
     <dl>
       <dt data-en="Workspace">工作台</dt>
-      <dd data-en="Send “/workbench” in the original WeChat chat and open the reply. This browser stays signed in for seven days.">在原微信会话发「工作台」，点微信桥回的链接。此浏览器可在接下来 7 天直接进入。</dd>
+      <dd data-en="Send “/workbench” in the original WeChat chat and open the reply. Visits renew your session (10 days by default).">在原微信会话发「工作台」，点微信桥回的链接。此浏览器默认保持登录 10 天，每次访问自动续期。</dd>
       <dt data-en="Conversations">对话列表</dt>
       <dd data-en="The workbench marks your current chat. Select another available conversation here to switch.">页面标出当前对话。可以直接点选另一条已登记线路。</dd>
       <dt data-en="My files">我的文件</dt>
@@ -502,10 +502,10 @@
         roomStatus.textContent = text('群聊操作失败，请稍后重试。', 'Room update failed. Try again.');
       }
     }
-    async function loadProfile() {
+    async function loadProfile(visit=true) {
       if (location.protocol === 'file:') { render(); return; }
       try {
-        const response = await fetch('/workbench/profile', { cache: 'no-store' });
+        const response = await fetch('/workbench/profile', { cache: 'no-store',headers:visit?{'x-wxbr-visit':'1'}:{} });
         if (response.status === 401) profile = undefined;
         else if (response.ok) {const next=await response.json();if(!unavailable&&JSON.stringify(next)===JSON.stringify(profile))return;profile=next;}
         else throw new Error('workspace unavailable');
@@ -565,7 +565,7 @@
     setInterval(async () => {
       if (!profile || refreshing || selecting || signOut.disabled || document.visibilityState !== 'visible') return;
       refreshing = true;
-      try { await loadProfile(); }
+      try { await loadProfile(false); }
       finally { refreshing = false; }
     }, 5000);
     if (location.hash === '#wechat' && document.visibilityState === 'hidden') {

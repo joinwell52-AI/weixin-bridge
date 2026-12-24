@@ -43,7 +43,17 @@ const keyRE = /^[a-zA-Z0-9_-]{1,64}$/;
 function fail(userMessage) {
   throw Object.assign(Error('invalid_desk'), { userMessage });
 }
+export const defaultLoginDays = 10;
+function daysFor(db, owner) {
+  return db.prepare('SELECT days FROM desk_login WHERE owner=?').get(owner)?.days ?? defaultLoginDays;
+}
+export function loginDays(directory, channel, account, epoch) {
+  const { owner } = identity(channel, account, epoch);
+  if (!existsSync(join(directory, 'personal-apps.sqlite'))) return defaultLoginDays;
+  return storage(directory, (db) => daysFor(db, owner));
+}
 const schema =
+  'CREATE TABLE IF NOT EXISTS desk_login(owner TEXT PRIMARY KEY,days INTEGER CHECK(days BETWEEN 1 AND 365));' +
   'CREATE TABLE IF NOT EXISTS desk_changes(owner TEXT,item TEXT,at INTEGER,PRIMARY KEY(owner,item));' +
   'CREATE TABLE IF NOT EXISTS desks(owner TEXT PRIMARY KEY,rev TEXT,data TEXT);' +
   'CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY,label TEXT,path TEXT,last TEXT,stamp INTEGER);' +
@@ -233,6 +243,11 @@ export function adminDesk(directory, actor, action, c = {}, picked) {
             input = convertLegacy(legacy, c.board, c.brief);
             db.prepare('INSERT INTO imported VALUES(1,?)').run(owner);
           }
+          if (c.loginDays !== undefined) {
+            if (!Number.isSafeInteger(c.loginDays) || c.loginDays < 1 || c.loginDays > 365)
+              fail('登录有效期请填写 1 至 365 的整数。');
+            db.prepare('INSERT OR REPLACE INTO desk_login VALUES(?,?)').run(owner, c.loginDays);
+          }
           const items = normalizeDesk(input);
           for (const x of items) {
             const unchanged = old.items.some(
@@ -284,6 +299,7 @@ export function adminDesk(directory, actor, action, c = {}, picked) {
         );
         return {
           ...data,
+          loginDays: daysFor(db, owner),
           registered,
           changes: Object.fromEntries(data.items.map((x) => [x.id, times.get(x.id) || imported || null])),
           legacyCount,

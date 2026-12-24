@@ -94,13 +94,14 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
     body: JSON.stringify({ event: marker })
   });
-  const visit = (path, { method = 'GET', cookie, body, type, source = origin, filename, record, range, ifRange, csrf, connect, route, roomAction } = {}) => new Promise((resolve, reject) => {
+  const visit = (path, { method = 'GET', cookie, body, type, source = origin, filename, record, range, ifRange, csrf, connect, route, renew, roomAction } = {}) => new Promise((resolve, reject) => {
     const req = request({ hostname: '127.0.0.1', port: publisher.browser.address().port, path, method, headers: {
       host: new URL(origin).host, ...(cookie && { cookie }),
       ...(method === 'POST' && { ...(source !== null && { origin: source }), ...(type && { 'content-type': type }) }),
       ...(filename && { 'x-wxbr-file': encodeURIComponent(filename) }), ...(body && { 'content-length': Buffer.byteLength(body) }),
       ...(record && { 'x-wxbr-record': record }),
       ...(csrf && { 'x-wxbr-csrf': csrf }), ...(connect && { 'x-wxbr-connect': '1' }),
+      ...(renew && {'x-wxbr-visit':'1'}),
       ...(roomAction && { 'x-wxbr-room-action': '1' }),
       ...(route && { 'x-wxbr-select-route': encodeURIComponent(route) }),
       ...(range && { range }), ...(ifRange && { 'if-range': ifRange })
@@ -297,10 +298,22 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.equal(remember.status, 303);
   assert.equal(remember.headers.location, '/workbench');
   const aDeviceHeader = remember.headers['set-cookie'].find(value => value.startsWith('wxbr_workbench='));
-  assert.match(aDeviceHeader, /Path=\/workbench; Max-Age=604800; Secure; HttpOnly; SameSite=Lax/u);
+  assert.match(aDeviceHeader, /Path=\/workbench; Max-Age=864000; Secure; HttpOnly; SameSite=Lax/u);
   const aDevice = aDeviceHeader.split(';')[0];
   assert.equal((await visit('/workbench/profile', { cookie: session })).status, 401);
-  const own = JSON.parse((await visit('/workbench/profile', { cookie: aDevice })).body);
+  const poll = await visit('/workbench/profile',{cookie:aDevice});
+  assert.equal(poll.headers['set-cookie'],undefined);
+  const own=JSON.parse(poll.body);
+  const token=aDevice.split('=')[1].split('.')[0];
+  const current=()=>store.get('weixin-forms','share',token);
+  const expiry=current().expiresAt;
+  a.loginDays=()=>2;
+  const renewed=await visit('/workbench/profile',{cookie:aDevice,renew:true});
+  assert.equal(renewed.headers['set-cookie'].length,2);
+  for(const h of renewed.headers['set-cookie'])assert.match(h,/Max-Age=172800;/);
+  assert.equal(current().expiresAt,expiry);
+  assert.ok(Math.abs(current().workbenchUntil-Date.now()-172800000)<5000);
+  delete a.loginDays;
   assert.deepEqual(own.conversations, [{ name: 'a已登记对话', kind: 'codex-queue', selected: true }]);
   assert.equal(own.preferredName, '用户-a');
   assert.deepEqual(own.waitingWindows, [{ label: 'Cursor · 当前窗口' }]);

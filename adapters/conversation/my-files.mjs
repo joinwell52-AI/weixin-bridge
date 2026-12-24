@@ -13,7 +13,7 @@ const credential = /(?:^|;\s*)wxbr_files=([a-f0-9]{64})(?:\.([a-f0-9]{64}))?(?:;
 const deviceCredential = /(?:^|;\s*)wxbr_workbench=([a-f0-9]{64})\.([a-f0-9]{64})(?:;|$)/u;
 const pendingCredential = /(?:^|;\s*)wxbr_workbench_pending=([a-f0-9]{64})(?:;|$)/u;
 const formContentType = 'application/x-www-form-urlencoded';
-const rememberDuration = 7 * 24 * 60 * 60 * 1000;
+import {defaultLoginDays} from '../../core/personal-apps.mjs';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const numberOfFiles = 200;
 const MiB = 1024 * 1024;
@@ -320,8 +320,15 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     ...safeHeaders, location, ...(cookies && { 'set-cookie': cookies })
   }).end();
 
+  function duration(share) {
+    return byAccount.get(share.account)?.loginDays?.(share.epoch) ?? defaultLoginDays;
+  }
+  function rememberLabel(share) {
+    const n = duration(share);
+    return t('授权此浏览器使用工作台（'+n+' 天，访问自动续期）','Authorize this browser ('+n+' days, renewed on each visit)');
+  }
   function rememberCookies(token, session, share) {
-    const workbenchUntil = Date.now() + rememberDuration;
+    const workbenchUntil = Date.now() + duration(share) * 86400000;
     const updated = { ...share, workbenchUntil };
     const value = token + '.' + session;
     putShare(token, updated);
@@ -362,7 +369,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     if (path === '/workbench/files') {
       if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405, { ...safeHeaders, allow: 'GET, HEAD' }).end();
       if (!connected) return redirect(res, '/workbench');
-      return redirect(res, base(share) + '/form', cookie(share, auth[1] + '.' + auth[2]));
+      return redirect(res, base(share) + '/form', req.method==='GET' ? rememberCookies(auth[1],auth[2],share) : cookie(share,auth[1]+'.'+auth[2]));
     }
     if (req.method === 'GET') {
       if (!connected) return json(401, { connected: false });
@@ -376,6 +383,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
           const info='<aside style="padding:12px;background:#fff7df;color:#594b2d">'+(report.stale?report.stale+' · 上次成功版本 / Last available':'文件更新 / Updated')+' · '+stamp+'</aside>';
           const anchor=/<(?:main|body)\b[^>]*>/i.test(report.body)?/<(?:main|body)\b[^>]*>/i:/<html\b[^>]*>/i;
           const body=Buffer.from(report.body.replace(anchor,m=>m+info));
+          res.setHeader('set-cookie',rememberCookies(auth[1],auth[2],share));
           return res.writeHead(200,{...safeHeaders,'content-type':htmlType,'cache-control':'private, no-store',
             'content-security-policy':"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
             'referrer-policy':'no-referrer'}).end(body);
@@ -385,6 +393,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
         const profile = binding.workbenchProfile?.(share.epoch) ?? { conversations: [] };
         let desk;
         try{desk=binding.desk?.(share.epoch)}catch{desk={error:true}}
+        if(req.headers['x-wxbr-visit']==='1')res.setHeader('set-cookie',rememberCookies(auth[1],auth[2],share));
         return json(200, { ...profile, desk, connected: true, csrf: csrf(auth[1], auth[2]) });
       } catch {
         return json(503, { code: 'profile_unavailable' });
@@ -445,7 +454,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     return page(res, '<section><form method="post" action="' + base(share) + '/form"><input type="hidden" name="_csrf" value="' + nonce + '"><p>' +
       t('打开后可以在本次会话里查看和上传文件。', 'Open this page to browse and upload files in this session.') +
       '</p><button>' + t('打开我的文件', 'Open My files') + '</button>' +
-      '<button name="remember" value="1">' + t('授权此浏览器使用工作台（7 天）', 'Authorize this browser for the workspace (7 days)') +
+      '<button name="remember" value="1">' + rememberLabel(share) +
       '</button></form></section>');
   }
 
@@ -504,7 +513,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     const workbenchLink = remembered(share)
       ? '<p><a href="/workbench">' + t('返回工作台', 'Back to workspace') + '</a></p>'
       : '<section><form method="post" action="' + url + '/form"><input type="hidden" name="_csrf" value="' + nonce +
-        '"><button name="remember" value="1">' + t('授权此浏览器使用工作台（7 天）', 'Authorize this browser for the workspace (7 days)') +
+        '"><button name="remember" value="1">' + rememberLabel(share) +
         '</button></form></section>';
     const labels = {
       filename: t('文件名（含扩展名）', 'File name (with extension)'),
@@ -756,7 +765,11 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     }
     try {
       const nonce = csrf(auth[1], auth[2]);
-      if (isForm && req.method === 'GET') index(res, share, key, nonce);
+      if (isForm && req.method === 'GET') {
+        const device=deviceCredential.exec(req.headers.cookie??'');
+        if(remembered(share)&&device?.[1]===auth[1]&&device[2]===auth[2])res.setHeader('set-cookie',rememberCookies(auth[1],auth[2],share));
+        index(res, share, key, nonce);
+      }
       else if (isForm && req.method === 'POST') {
         if (req.headers['content-type']?.split(';')[0] === formContentType) {
           req.setTimeout(15_000, () => req.destroy());

@@ -14,7 +14,7 @@ export const deskStyle = `
 #deskPanel .preview .desk-art{margin:0 auto 5px;width:32px;height:32px}
 #deskPanel .preview span{display:block;font-size:12px;line-height:1.4}
 #deskPanel .preview small{display:block;font-size:10px;margin:3px 0 0}
-#deskPanel{padding:0;background:transparent;border:none;box-shadow:none}
+#deskSession{margin-top:12px}#deskDays{width:88px}#deskPanel{padding:0;background:transparent;border:none;box-shadow:none}
 #deskPanel [hidden]{display:none!important}#deskPanel select,#deskPanel input{font:inherit;min-width:0;max-width:100%;padding:8px;border-radius:8px;background:white;border:1px solid #c9d8db}
 #deskPanel button{padding:7px 11px;white-space:normal;height:auto}
 #deskPanel .toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -37,6 +37,8 @@ export const deskPanel = `<div id="deskPanel" hidden>
 <h1>个人工作台</h1><p>按微信账号配置手机首页，保存后刷新生效。隐藏或移除入口不会撤销应用权限。</p>
 <div class="toolbar"><label>编辑对象　<select id="deskAccount" aria-label="编辑对象"></select></label><small id="deskRole"></small></div>
 <div id="deskEditor" hidden>
+<div class="entry" id="deskSession"><label>登录有效期　<input id="deskDays" type="number" min="1" max="365" step="1" required aria-label="登录有效期"> 天</label>
+<p>仅对当前账号生效。默认 10 天，可设 1 至 365 天。每次访问自动续期，后台刷新不续期。首次登录链接限 10 分钟内使用一次。</p></div>
 <div class="deskBody"><div>
 <div class="toolbar"><select id="deskKind" aria-label="入口类型"><option value="web">HTTPS 网页 / PWA</option><option value="report">本机只读报告</option><option value="builtin">内置功能</option></select><select id="deskTarget" aria-label="选择功能"></select><button id="deskAdd">＋ 添加应用</button></div>
 <p>填写可信的固定 HTTPS 首页。码流任务入口请在绑定聊天发「CFM工作台」。</p>
@@ -358,6 +360,7 @@ export const deskScript =
         const data = await api('desk-' + action, { account: user.id, epoch: user.epoch, ...extra });
         if (action === 'list' || action === 'save' || action === 'import') {
           saved = data;
+          el('Days').value = saved.loginDays;
           items = structuredClone(data.items);
           dirty = false;
           msg(action === 'save' ? '已保存，请刷新手机工作台。' : '');
@@ -425,8 +428,13 @@ export const deskScript =
         .find((x) => !x.value)
         ?.focus();
     };
-    el('Save').onclick = () => request('save', { items, revision: saved.revision });
+    el('Days').oninput = () => changed(false);
+    el('Save').onclick = () => {
+      if (el('Days').reportValidity())
+        request('save', { items, loginDays: el('Days').valueAsNumber, revision: saved.revision });
+    };
     el('Undo').onclick = () => {
+      el('Days').value = saved.loginDays;
       items = structuredClone(saved.items);
       dirty = false;
       msg('已撤销');
