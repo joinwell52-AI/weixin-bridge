@@ -1,3 +1,4 @@
+import {iconScript} from '../../core/desk-icons.mjs';
 import { productRequest } from './products.mjs';
 import { htmlType,previewPolicy,verifiedArticle } from './offline-article.mjs';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -33,6 +34,7 @@ const headers = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
 const workbenchLogo = './assets/weixin-bridge-workbench-logo.jpg';
 const workbenchLogoData = readFileSync(new URL('../../examples/' + workbenchLogo, import.meta.url)).toString('base64');
 const workbench = readFileSync(new URL('../../examples/workbench.html', import.meta.url), 'utf8')
+  .replace('/* DESK_ICON_SCRIPT */',()=>iconScript)
   .replace(/\r\n?/gu, '\n').replace(`src="${workbenchLogo}"`, `src="data:image/jpeg;base64,${workbenchLogoData}"`);
 const inlineHash = tag => "'sha256-" + createHash('sha256')
   .update(workbench.match(new RegExp('<' + tag + '>([\\s\\S]+?)</' + tag + '>', 'u'))[1]).digest('base64') + "'";

@@ -114,7 +114,7 @@
     .desk-active strong{display:block;overflow-wrap:anywhere}.desk-active small{color:#b8ded4}
     #desk-home h2{margin:22px 0 10px;font-size:16px}.desk-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(104px,100%),1fr));margin-bottom:18px}
     .desk-tile{display:flex;align-items:center;flex-direction:column;text-align:center;text-decoration:none;padding:14px 4px;border-radius:15px;background:white;border:1px solid var(--line);font-size:14px;overflow-wrap:anywhere;color:var(--ink);min-width:0}
-    .desk-tile>*{max-width:100%}.desk-tile span{font-size:25px;margin-bottom:6px}.desk-tile small{color:var(--muted);font-size:11px}
+    .desk-tile>*{max-width:100%}.desk-tile .desk-art{display:block;width:44px;height:44px;margin:0 auto 9px;filter:drop-shadow(0 3px 4px #15285014)}.desk-tile small{color:var(--muted);font-size:11px}
     @media(max-width:540px){.desk-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}}
   </style>
 </head>
@@ -238,6 +238,7 @@
         const li=document.createElement('li');li.textContent=text('暂无通知','No notifications yet');items.append(li);
       }
     }
+    /* DESK_ICON_SCRIPT */
     let deskKey='';
     function renderDesk(){
       const home=document.getElementById('desk-home');
@@ -270,7 +271,7 @@
           if(x.kind==='web')a.href=x.url;
           else if(x.kind==='report')a.href='/workbench/profile?report='+encodeURIComponent(x.sourceId);
           else a.href=x.target==='files'?'/workbench/files':'#'+targets[x.target];
-          make(a,'span',x.icon);
+          if(typeof deskIcon==='function')a.append(deskIcon(x.icon));
           const pair=translations[x.target];
           make(a,'strong',pair&&pair[0]===x.label?text(...pair):x.label);
           if(x.kind==='web')make(a,'small',new URL(x.url).hostname);

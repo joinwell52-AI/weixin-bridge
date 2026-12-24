@@ -1,3 +1,4 @@
+import { iconScript } from './desk-icons.mjs';
 export const deskStyle = `
 #deskPanel .configure{font-weight:600;background:#e5f5ee;color:#006758}
 #deskPanel .configBox{background:#f4f8f8;padding:12px;margin-top:12px;border-radius:10px;font-size:14px;overflow-wrap:anywhere}
@@ -5,6 +6,14 @@ export const deskStyle = `
 #deskPanel .field small{color:#486364}#deskPanel .field .toolbar{justify-content:space-between;margin:5px 0}
 #deskPanel .field button{font-size:12px;padding:5px 8px}#deskPanel .field select{width:100%}
 #deskPanel .configBox p{font-size:13px;line-height:1.6}
+#deskPanel .desk-art{display:block;width:38px;height:38px;flex:none}
+#deskPanel .iconOpen{display:flex;align-items:center;gap:5px;padding:2px;border:0;color:#526d77}
+#deskPanel .iconGrid{background:#f5f8fb;display:grid;grid-template-columns:repeat(auto-fit,minmax(54px,1fr));padding:8px;margin:10px 0;border-radius:12px;gap:4px}
+#deskPanel .iconGrid button{display:grid;justify-items:center;font-size:12px;gap:3px;padding:6px 0;border-color:transparent;background:transparent}
+#deskPanel .iconGrid button:hover,#deskPanel .iconGrid button[aria-pressed=true]{border-color:#268477;background:white}
+#deskPanel .preview .desk-art{margin:0 auto 5px;width:32px;height:32px}
+#deskPanel .preview span{display:block;font-size:12px;line-height:1.4}
+#deskPanel .preview small{display:block;font-size:10px;margin:3px 0 0}
 #deskPanel{padding:0;background:transparent;border:none;box-shadow:none}
 #deskPanel [hidden]{display:none!important}#deskPanel select,#deskPanel input{font:inherit;min-width:0;max-width:100%;padding:8px;border-radius:8px;background:white;border:1px solid #c9d8db}
 #deskPanel button{padding:7px 11px;white-space:normal;height:auto}
@@ -38,13 +47,16 @@ export const deskPanel = `<div id="deskPanel" hidden>
 </div>
 <div class="saveDesk"><p role="status" id="deskMsg"></p><div class="toolbar" id="deskBar" hidden><button id="deskSave">保存修改</button><button id="deskUndo">撤销未保存修改</button><button id="deskRestore">补回默认入口</button></div></div></div>`;
 export const deskScript =
+  iconScript +
+  '\n' +
   '(' +
   function () {
     const el = (id) => document.getElementById('desk' + id),
       accounts = el('Account'),
       kind = el('Kind'),
       target = el('Target');
-    let expanded,
+    let picking,
+      expanded,
       meta,
       user,
       saved,
@@ -106,15 +118,11 @@ export const deskScript =
         if (!shown.length) continue;
         node(p, 'h3', title);
         const box = node(p, 'div');
-        for (const x of shown)
-          node(
-            box,
-            'span',
-            x.icon +
-              '\n' +
-              (x.label || '未命名') +
-              (x.url && URL.canParse(x.url) ? '\n' + new URL(x.url).hostname : ''),
-          );
+        for (const x of shown) {
+          const tile = node(box, 'span', x.label || '未命名');
+          tile.prepend(deskIcon(x.icon));
+          if (x.url && URL.canParse(x.url)) node(tile, 'small', new URL(x.url).hostname);
+        }
       }
       node(p, 'p', '群聊和通知按实际可用状态显示。');
     }
@@ -276,15 +284,28 @@ export const deskScript =
         list.forEach((x, i) => {
           const row = node(rows, 'div', undefined, 'entry'),
             bar = node(row, 'div', undefined, 'toolbar');
-          select(
-            bar,
-            meta.icons.map((v) => [v, v]),
-            x.icon,
-            (v) => {
-              x.icon = v;
-              changed();
-            },
-          ).ariaLabel = '图标';
+          const picker = btn(bar, '⌄', () => {
+            picking = picking === x.id ? null : x.id;
+            draw();
+          });
+          picker.className = 'iconOpen';
+          picker.ariaLabel = '更换图标';
+          picker.title = '更换图标';
+          picker.prepend(deskIcon(x.icon));
+          picker.setAttribute('aria-expanded', String(picking === x.id));
+          if (picking === x.id) {
+            const tiles = node(row, 'div', undefined, 'iconGrid');
+            for (const key of meta.icons) {
+              const art = deskIcon(key);
+              const choice = btn(tiles, art.dataset.name, () => {
+                x.icon = key;
+                picking = null;
+                changed();
+              });
+              choice.prepend(art);
+              choice.setAttribute('aria-pressed', String(x.icon === key));
+            }
+          }
           const input = node(bar, 'input');
           input.type = 'text';
           input.ariaLabel = '应用名称';
@@ -366,6 +387,7 @@ export const deskScript =
         return;
       }
       dirty = false;
+      picking = null;
       expanded = null;
       user = meta.accounts.find((x) => x.id === accounts.value);
       el('Editor').hidden = el('Bar').hidden = true;
