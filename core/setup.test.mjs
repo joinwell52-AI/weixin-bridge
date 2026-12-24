@@ -36,6 +36,17 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   await writeFile(fixture, `
     import { setTimeout } from 'node:timers/promises';
     import { appendFileSync, existsSync } from 'node:fs';
+    // The service strips host NODE_OPTIONS. Install the mock only in this test's setup child.
+    import cp from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    const spawn = cp.spawn;
+    cp.spawn = (cmd, args, options) => {
+      if (cmd === process.execPath && args?.[1] === 'setup' && args[0].endsWith('service.mjs')) {
+        args = ['--import', import.meta.url, ...args];
+      }
+      return spawn(cmd, args, options);
+    };
+    syncBuiltinESMExports();
     const original = globalThis.fetch;
     globalThis.fetch = async (url, options) => {
       const endpoint = new URL(url);
