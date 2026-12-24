@@ -135,6 +135,7 @@ document.addEventListener('submit', async event => {
 const scriptHash = createHash('sha256').update(uploadScript).digest('base64');
 const style = 'body{margin:0;background:#eef4f1;color:#162c20;font:16px system-ui,sans-serif}main{max-width:38rem;margin:auto;padding:1.3rem}' +
   'header{margin:1rem 0}h1{margin:0;font-size:1.8rem}p{line-height:1.5}section,li{background:#fff;border:1px solid #dce7e0;border-radius:.8rem;padding:1rem}' +
+  '.workspace-back{display:inline-flex;align-items:center;padding:.6rem .9rem;border-radius:.7rem;background:white;border:1px solid #c3dbd1;text-decoration:none;font-weight:600}' +
   'form{display:grid;gap:.8rem}input{min-width:0}button{justify-self:start;background:#176246;color:white;border:0;border-radius:.5rem;padding:.65rem 1rem;font:inherit}' +
   'button:disabled{opacity:.6}ul{list-style:none;padding:0;display:grid;gap:.6rem}ul:empty{display:none}li{overflow-wrap:anywhere}li p{margin:.35rem 0 0}a{color:#135f46;margin-inline-end:1rem}small{color:#3f5a4c}' +
   'details{margin-top:.7rem}summary{cursor:pointer;color:#135f46}label input[type=text]{display:block;margin:.45rem 0;width:100%;box-sizing:border-box;padding:.5rem;font:inherit;border:1px solid #a3b8ac;border-radius:.4rem}';
@@ -380,7 +381,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
           const report=binding.desk?.(share.epoch,id);
           if(!report)return json(403,{code:'forbidden'});
           const stamp=new Date(report.stamp).toISOString().replace('T',' ').slice(0,19)+' UTC';
-          const info='<aside style="padding:12px;background:#fff7df;color:#594b2d">'+(report.stale?report.stale+' · 上次成功版本 / Last available':'文件更新 / Updated')+' · '+stamp+'</aside>';
+          const info='<nav style="padding:14px"><a href="/workbench" style="display:inline-block;padding:9px 14px;border:1px solid #c3dbd1;border-radius:10px;background:white;color:#135f46;text-decoration:none">‹ '+t('返回工作台','Back to workspace')+'</a></nav><aside style="padding:12px;background:#fff7df;color:#594b2d">'+(report.stale?report.stale+' · 上次成功版本 / Last available':'文件更新 / Updated')+' · '+stamp+'</aside>';
           const anchor=/<(?:main|body)\b[^>]*>/i.test(report.body)?/<(?:main|body)\b[^>]*>/i:/<html\b[^>]*>/i;
           const body=Buffer.from(report.body.replace(anchor,m=>m+info));
           res.setHeader('set-cookie',rememberCookies(auth[1],auth[2],share));
@@ -511,7 +512,7 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
       return '<h2>' + heading + '</h2>' + (rows ? '<ul>' + rows + '</ul>' : '<p>' + t('还没有文件。', 'No files yet.') + '</p>');
     }).join('');
     const workbenchLink = remembered(share)
-      ? '<p><a href="/workbench">' + t('返回工作台', 'Back to workspace') + '</a></p>'
+      ? '<p><a class="workspace-back" href="/workbench">‹ ' + t('返回工作台', 'Back to workspace') + '</a></p>'
       : '<section><form method="post" action="' + url + '/form"><input type="hidden" name="_csrf" value="' + nonce +
         '"><button name="remember" value="1">' + rememberLabel(share) +
         '</button></form></section>';

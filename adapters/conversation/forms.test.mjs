@@ -326,7 +326,9 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.deepEqual(routeSelections, [['a', 'a已登记对话']]);
   const entryFromWorkbench = await visit('/workbench/files', { cookie: aDevice });
   assert.equal(entryFromWorkbench.headers.location, link);
-  assert.match((await visit(link, { cookie: codeCookie(entryFromWorkbench) })).body, /资料.txt/u);
+  const deskFilesPage=await visit(link,{cookie:codeCookie(entryFromWorkbench)});
+  assert.match(deskFilesPage.body,/资料.txt/u);
+  assert.ok(deskFilesPage.body.includes('class="workspace-back" href="/workbench">‹ 返回工作台'));
   const bEntry = await visit(await publish('222222222222', b.id));
   const bPending = codeCookie(bEntry);
   const bLanding = await visit(bEntry.headers.location, { cookie: bPending });
@@ -344,6 +346,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   a.desk=serveReport;
   const report=await visit(reportUrl,{cookie:aDevice});
   assert.equal(report.status,200);
+  assert.ok(report.body.includes('href="/workbench"'));
   assert.match(report.headers['content-security-policy'],/sandbox/);
   assert.match(report.headers['cache-control'],/no-store/);
   assert.equal((await visit(reportUrl)).status,401);
