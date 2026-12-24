@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { hostRegistry } from './host-registry.mjs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,7 +10,7 @@ import { createChannelClient } from './http.mjs';
 import { RequestError } from './channel.mjs';
 import { listTools, validArguments } from './tools.mjs';
 import { localize, readLanguage } from './language.mjs';
-import { defaultAccount, initializeFreshProfile, readDefaultProfile, readSetupState } from './setup.mjs';
+import { defaultProfileDirectory, defaultAccount, readDefaultProfile, readSetupState } from './setup.mjs';
 import { hasDefaultBinding, launchDefaultSetup, watchSetup } from './setup-launcher.mjs';
 import { defaultWorkspaceEnabled, readWorkspaceRuntime, workspaceRelayStarting } from './default-workspace.mjs';
 import { confirmedConversationModel, conversationLabel, conversationModelPattern, validConversationName } from '../adapters/conversation/config.mjs';
@@ -45,6 +46,14 @@ const baseTools = listTools(language).map(tool => tool.name === 'weixin_send_mes
   } } }
 } : tool);
 const useDefaultProfile = !process.env.WX_MCP_PORT && !process.env.WX_MCP_TOKEN;
+const registry = useDefaultProfile ? hostRegistry() : null;
+if (registry?.directory) {
+  if (defaultProfileDirectory() !== registry.directory) {
+    for(const key of ['WX_CONVERSATION_CONFIG','WX_CONVERSATION_FORMS_ENV','WX_CONVERSATION_DATA_DIR'])delete process.env[key];
+  }
+  process.env.WX_MCP_DATA_DIR = registry.directory;
+  process.env.WX_BRIDGE_REGISTRY = registry.file;
+}
 const windowId = process.env.WX_CONVERSATION_WINDOW_ID;
 const windowTools = windowId && process.env.WX_CONVERSATION_CONFIG ? [{
   name: 'weixin_window_receive',
@@ -65,7 +74,7 @@ const chatIdPattern = /^[A-Za-z0-9_.-]{1,128}$/u;
 const connectTool = {
   name: 'weixin_connect',
   description: localize(language,
-    '新对话先二选一，个人线路或群聊线路。选定线路后再选账号。复用微信授权传 account_id 和 reuse: true，新增微信传 account_id: new。每个新对话独立登记。Windows Codex 个人和群聊线路均自动走 Queue。',
+    '新对话先二选一，个人线路或群聊线路。选定线路后再选账号。复用微信授权传 account_id 和 reuse: true，新增微信传 account_id: new。每个新对话独立登记，默认接入当前聊天，无需询问 CLI。Windows Codex 个人和群聊线路均自动走 Queue。',
     'First select personal or group chat. Then select an existing WeChat account with account_id and reuse: true, or pair a new one with account_id: new. Each chat gets a distinct route.'),
   inputSchema: { type: 'object', properties: {
     account_id: { type: 'string', minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9_.-]+$',
@@ -76,20 +85,20 @@ const connectTool = {
     route_type: { enum: ['personal', 'group'], description: localize(language, '新聊天接入必选：个人线路或群聊线路。', 'Select a personal or group chat route when connecting a new chat.') },
     window_id: { type: 'string', pattern: chatIdPattern.source, description: localize(language, '宿主聊天 ID。Codex/CodexMM 使用当前聊天命令环境的 $env:CODEX_THREAD_ID，严禁传微信 conversation_id、昵称或猜测值。', 'Host chat ID. For Codex/CodexMM use the current shell’s $env:CODEX_THREAD_ID. Never use a WeChat conversation_id, nickname or guess.') },
     group_name: { type: 'string', minLength: 1, maxLength: 60, description: localize(language, '群聊线路必填，由创建者指定的群聊名称。', 'Required for a group chat route. The creator names the group.') },
-    mode: { enum: ['current_chat', 'cli_session'],
-      description: localize(language, '由用户选择。扫码授权本身不会把消息自动推到当前 IDE 窗口。',
-        'Choose with the user. QR authorization alone does not push messages into the current IDE chat.') }
+    mode: { enum: ['current_chat', 'cli_session'], default: 'current_chat',
+      description: localize(language, '默认 current_chat，直接接入当前聊天，不要询问接入模式。仅用户明确要求独立 CLI 会话时才传 cli_session。',
+        'Default to current_chat. Do not ask for a mode. Use cli_session only on explicit request.') }
   }, additionalProperties: false }
 };
 const initializeTool = {
   name: 'weixin_initialize',
   description: localize(language,
-    '按用户要求初始化一套独立、未绑定的本机微信桥配置，用于从零开始或测试。生成可导入的 MCP 配置，保留旧配置和数据。普通扫码与修复绑定使用 weixin_connect。',
-    'When the user requests a fresh setup or test, create an independent, unpaired Weixin Bridge profile and importable MCP config. Keep existing profiles and data. Use weixin_connect for ordinary pairing or repair.'),
-  inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+    '查看共享配置、主管理端和重置范围。打开本机设置供用户确认，不直接初始化。普通接入使用 weixin_connect。',
+    'Show the shared profile and reset scopes. Only the local user can confirm changes in settings. Use weixin_connect for pairing.'),
+  inputSchema: { type: 'object', properties: {window_id:{type:'string',pattern:chatIdPattern.source,description:'传当前宿主真实聊天 ID 以启用单条重置，不得猜测。'}}, additionalProperties: false }
 };
 let forms;
-const formsEnv = process.env.WX_CONVERSATION_FORMS_ENV;
+const formsEnv = registry && !registry.directory ? undefined : process.env.WX_CONVERSATION_FORMS_ENV;
 if (formsEnv !== undefined && formsEnv !== '') {
   try {
     const connection = readFormsConnection(formsEnv);
@@ -103,7 +112,7 @@ if (formsEnv !== undefined && formsEnv !== '') {
   }
 }
 let autoWorkspace = false;
-if (useDefaultProfile && !forms) {
+if (useDefaultProfile && registry?.directory && !forms) {
   try { autoWorkspace = defaultWorkspaceEnabled(readDefaultProfile()?.WX_MCP_CONFIG); }
   catch { /* Leave profile diagnostics to the existing connection tools. */ }
 }
@@ -121,7 +130,7 @@ const instructions = localize(language, [
   '回复微信时，用原消息的账号、会话和 event_id 作为 reply_to。微信桥自动给文字回复加宿主署名。只有用户要求原样回复时，才传 verbatim: true。新安装扫码后，请用户在手机发「你好」。默认当前窗口模式下，微信桥处理欢迎语、帮助、线路、工作台、我的文件和称呼口令。',
   '文件交付遵循用户指定格式。个人 Codex Queue 本轮交付目录内的原文件不限格式，超过 16 MiB 自动走「我的文件」下载。Excel 直接发 .xlsx 原文件，微信可预览。除非用户明确要求 PDF，不要转 PDF，也不要因链接不支持而改格式。Word、PPT、PDF 发原文件，图片发原图。HTML 文章提供在线链接和原文件。在线填写、登记、提交优先用即页 weixin_create_form。商品用 weixin_create_form 先查 list_products:true，再以同一 event 和 product_ref 发页。用 weixin_get_form_result 回读购买意向，不代表下单。Queue 由微信桥回传，勿重复发送。',
   '如果投递仍在排队，可用 weixin_delivery_status 查回执。只有消息已处理后，才用 weixin_ack_events 确认连续处理完成的游标。单纯查收时，不要确认未处理的消息。accepted 表示微信平台受理，手机实收需要核对。',
-  '仅其他窗口模式下，用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。严禁用 AI 模型或子代理循环空等 weixin_read_events（会消耗模型额度）；支持后台命令的宿主必须运行内置零额度等待命令 weixin-bridge-service wait --title "<当前对话真实标题>" --host "<宿主名>"（底层使用 wait_ms 最长 20000 毫秒长轮询，绝不编造别称、不省略标题裸轮询），空结果在本地进程内静默循环（0 额度），仅在收到非空事件打印 JSON 并退出时唤醒主对话。多个聊天同时等待互不冲突，微信发「线路」按真实窗口名称列出、「选 1」切换，工作台也可点选切换；窗口主动断开时自动移除线路。收到消息则处理、回复原微信（通过 current_chat 传真实窗口名与模型名，正文不要重复手写抬头），并必须在当前聊天窗口同步展示收到的微信消息原文与回复内容（不可只藏在后台或折叠工具调用中），确认游标后再重新拉起本地等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
+  '仅其他窗口模式下，用户要求绑定当前聊天并持续接收时，在微信授权在线后启动本窗口的静默等待。严禁用 AI 模型或子代理循环空等 weixin_read_events（会消耗模型额度）；支持后台命令的宿主必须运行内置零额度等待命令 weixin-bridge-service wait --profile-dir "<listener_profile_dir>" --window-id "<listener_window_id>" --account "<account_id>" --title "<当前对话真实标题>" --host "<宿主名>"（底层使用 wait_ms 最长 20000 毫秒长轮询，绝不编造别称、不省略标题裸轮询），空结果在本地进程内静默循环（0 额度），仅在收到非空事件打印 JSON 并退出时唤醒主对话。多个聊天同时等待互不冲突，微信发「线路」按真实窗口名称列出、「选 1」切换，工作台也可点选切换；窗口主动断开时自动移除线路。收到消息则处理、回复原微信（通过 current_chat 传真实窗口名与模型名，正文不要重复手写抬头），并必须在当前聊天窗口同步展示收到的微信消息原文与回复内容（不可只藏在后台或折叠工具调用中），确认游标后再重新拉起本地等待。宿主无法保持后台任务时，明确说明当前只能按需收发。',
   '用户发「工作台」时调用 weixin_open_workbench。若转发不可用，明确告知链接尚未发出。',
   '消息带 room 时，这是群聊消息。room.history 是共享记录，room.mentions 是被点名的助手。若 room.delegated 为 true，由本聊天直接回答，可分析群内公开资料并使用只读公开联网搜索或天气工具。仅搜索必要的公开关键词，不向外部发送群名、成员身份、聊天原文或文件。勿读取或引用个人聊天、私有文件，勿执行命令或改动文件。用原消息的 reply_to 和 room_assistant 回传公开答复。每条答复使用独立 request_id。'
 ].join('\n'), [
@@ -129,14 +138,14 @@ const instructions = localize(language, [
   'Reply using the original account, conversation and event_id as reply_to. Text replies are signed automatically. Set verbatim: true only when asked for an exact reply. After first-time pairing, ask the user to send “Hello” in WeChat. In the default current-chat setup, Weixin Bridge handles welcome, help, sessions, workspace, My files and preferred-name commands.',
   'Honor the requested format. Personal Codex Queue accepts any file format and sends files over 16 MiB through My files. Send the original .xlsx attachment for WeChat preview. Never convert it to PDF unless explicitly requested, even if link sharing is unavailable. Send original Word, PowerPoint, PDF and image files. Deliver HTML articles as a link plus the original file. Prefer weixin_create_form for online entry and submission. For products use weixin_create_form with list_products:true then event + product_ref. Read interest (not orders) via weixin_get_form_result. Queue handles delivery, so do not send duplicates.',
   'If a delivery is queued, use weixin_delivery_status to check it. Use weixin_ack_events only after processing all messages through that cursor. When only checking messages, do not acknowledge unprocessed events. Accepted means WeChat accepted delivery. Confirm device receipt separately.',
-  'Only for non-Queue windows, when the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. Never loop empty weixin_read_events calls with an AI model or subagent (that burns model quota); if the host can run background shell commands, run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` (long-polling with wait_ms up to 20000 ms; always read the real chat title from the host — never invent an alias or poll without a title). It loops locally with zero token usage and prints JSON and exits only when events arrive; actively disconnecting removes the route immediately. When a message arrives, handle it, reply in the original WeChat conversation (passing the real title and model in current_chat without duplicating the header in the body), always display both the received WeChat message and your reply visibly in the current chat transcript, acknowledge the event, then start the waiter again. If the host cannot keep a task running, report that messaging is on demand.',
+  'Only for non-Queue windows, when the user asks to link this chat and keep receiving, start waiting in this chat once the WeChat connection is online. Never loop empty weixin_read_events calls with an AI model or subagent (that burns model quota); if the host can run background shell commands, run the built-in zero-quota waiter `weixin-bridge-service wait --profile-dir "<listener_profile_dir>" --window-id "<listener_window_id>" --account "<account_id>" --title "<real chat title>" --host "<host>"` (long-polling with wait_ms up to 20000 ms; always read the real chat title from the host — never invent an alias or poll without a title). It loops locally with zero token usage and prints JSON and exits only when events arrive; actively disconnecting removes the route immediately. When a message arrives, handle it, reply in the original WeChat conversation (passing the real title and model in current_chat without duplicating the header in the body), always display both the received WeChat message and your reply visibly in the current chat transcript, acknowledge the event, then start the waiter again. If the host cannot keep a task running, report that messaging is on demand.',
   'For a workspace request, call weixin_open_workbench. If the relay is unavailable, say that no link was sent.',
   'An event with room is a room turn. Use room.history as shared context and room.mentions to identify requested assistants. If room.delegated is true, answer in this chat using shared room information and read-only public web or weather searches. Search only public keywords. Never transmit chat text, identities or files, access private conversations or files, run commands or modify files. Return public answers using the original reply_to and room_assistant. Give each answer its own request_id.'
 ].join('\n')) + (useDefaultProfile ? '\n' + localize(language,
-  '用户明确要求初始化或从零测试时，用 weixin_initialize 创建独立配置。载入返回的配置后再扫码。',
-  'Use weixin_initialize when the user explicitly asks for a fresh setup or test. Load the returned config before pairing.') + '\n' + localize(language,
-  '新聊天接入前先请用户选择个人线路或群聊线路。账号用 account_id，window_id 由宿主提供。Codex/CodexMM 在当前聊天执行 $env:CODEX_THREAD_ID 获取，禁止使用微信 conversation_id 或昵称；群聊还要请群主给群聊取名。微信已授权且用户选择该账号时传 reuse: true。扫码完成后以同样的线路参数和已确认的 account_id 重新调用一次，传 reuse: true 完成登记。若返回 codex-queue，禁止另起 wait。其他模式收到 listener_window_id 后用它启动 wait --window-id，并用返回的 account_id 启动 wait --account。群聊等待必须传 --profile-dir "<返回的 listener_profile_dir>"，标题使用返回的 group_name。',
-  'Before connecting a new chat, ask the user to choose a personal or group chat route. Use account_id for WeChat and the host thread for window_id (Codex: read $env:CODEX_THREAD_ID in this chat, never the WeChat conversation_id). Ask the group owner to name the group. Set reuse: true for an authorized account the user selected. After scanning, repeat the same route arguments with the confirmed account_id and reuse: true to register. Never start wait for codex-queue. For other modes start wait with the returned listener_window_id and account_id. For group listeners pass --profile-dir "<listener_profile_dir>" and use group_name as the title.') : '') +
+  '所有宿主共用微信桥。只有明确要求初始化时使用 weixin_initialize，在本机设置确认范围。禁止自动新建配置或代用户确认。',
+  'Share the existing profile. Use weixin_initialize only on explicit request. Let the user confirm scope locally.') + '\n' + localize(language,
+  '新聊天接入前先请用户选择个人线路或群聊线路。账号用 account_id，window_id 由宿主提供。Codex/CodexMM 在当前聊天执行 $env:CODEX_THREAD_ID 获取，禁止使用微信 conversation_id 或昵称；群聊还要请群主给群聊取名。微信已授权且用户选择该账号时传 reuse: true。扫码完成后以同样的线路参数和已确认的 account_id 重新调用一次，传 reuse: true 完成登记。若返回 codex-queue，禁止另起 wait。其他模式收到 listener_window_id 后用它启动 wait --window-id，并用返回的 account_id 启动 wait --account。个人和群聊等待均须传 --profile-dir "<返回的 listener_profile_dir>"，群聊标题使用返回的 group_name。',
+  'Before connecting a new chat, ask the user to choose a personal or group chat route. Use account_id for WeChat and the host thread for window_id (Codex: read $env:CODEX_THREAD_ID in this chat, never the WeChat conversation_id). Ask the group owner to name the group. Set reuse: true for an authorized account the user selected. After scanning, repeat the same route arguments with the confirmed account_id and reuse: true to register. Never start wait for codex-queue. For other modes start wait with the returned listener_window_id and account_id. For both personal and group listeners pass --profile-dir "<listener_profile_dir>" and use group_name as the group title.') : '') +
   (windowTools.length ? '\n' + localize(language,
   '当前宿主已配置为窗口线路。仅用 weixin_window_receive 取得已分发给本窗口的微信消息，再用 weixin_window_reply 回传答复。原始收发游标由中央路由处理。',
   'This host is configured as a window route. Use weixin_window_receive for messages assigned to this window, then weixin_window_reply for answers. The central router owns the raw messaging cursor.') : '');
@@ -188,13 +197,14 @@ function registerConnectedRoute(args, accountId, queueTarget) {
     const account = db.prepare('SELECT id, epoch FROM accounts WHERE id=? AND active=1').get(accountId);
     if (!account) throw new RequestError('not_bound');
     if (args.route_type === 'personal') {
-      const error = reservePersonalRoute(db, accountId, args.window_id);
+      const error = reservePersonalRoute(db, accountId, args.window_id, registry.status().host);
       if (error) throw new RequestError(error);
       if (queueTarget) registerQueue(db, account, queueTarget);
-      return { route_type: 'personal', listener_window_id: args.window_id };
+      return { route_type: 'personal', listener_window_id: args.window_id,
+        ...(!queueTarget && args.mode !== 'cli_session' && { listener_profile_dir: profile.WX_MCP_DATA_DIR }) };
     }
     const room = createHostGroup(db, account, {
-      name: validGroupName(args.group_name), windowId: args.window_id
+      name: validGroupName(args.group_name), windowId: args.window_id, host: registry.status().host
     }, language);
     if (!room.ok) throw new RequestError(room.code);
     if (queueTarget) registerGroupQueue(db, account, room.room_id, queueTarget);
@@ -292,6 +302,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
 server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
   const name = params.name;
   const args = params.arguments ?? {};
+  if(registry && !registry.current())return formatToolResult({code:'shared_profile_changed',message:'共享配置已更新，请重新加载微信桥 MCP。'},true);
+  if (registry && !registry.directory && ![settingsTool.name,initializeTool.name].includes(name)) {
+    return formatToolResult({code:'shared_profile_required',message:'请打开微信桥设置选择共享配置，再重新加载微信桥 MCP。不要另行扫码。'},true);
+  }
   if (forms && formToolRoutes.has(name)) {
     const { result, isError } = await forms.call(name, args);
     return formatToolResult(result, isError);
@@ -325,18 +339,19 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   try {
     if (windowTools.some(tool => tool.name === name)) {
       output = await handleWindow(name, args, signal);
-    } else if (useDefaultProfile && name === settingsTool.name) {
-      if(Object.keys(args).length)throw new RequestError('invalid_arguments');
+    } else if (useDefaultProfile && [settingsTool.name,initializeTool.name].includes(name)) {
+      if(Object.keys(args).some(k=>name!==initializeTool.name || k!=='window_id' || typeof args[k]!=='string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(args[k])))throw new RequestError('invalid_arguments');
       const {openRelaySettings}=await import('./relay-settings.mjs');
       settingsPage?.close();
-      settingsPage=await openRelaySettings({open:process.env.WX_BRIDGE_NO_BROWSER!=='1'});
+      settingsPage=await openRelaySettings({registry,windowId:args.window_id || process.env.CODEX_THREAD_ID,open:process.env.WX_BRIDGE_NO_BROWSER!=='1'});
       output={message:localize(language,'请在运行微信桥的电脑上打开设置页面。页面仅本机可用，30 分钟内有效。','Open relay settings on this computer. The page expires in 30 minutes.'),
         ...(process.env.WX_BRIDGE_NO_BROWSER==='1' && {local_url:settingsPage.url})};
-    } else if (useDefaultProfile && name === initializeTool.name) {
-      if (Object.keys(args).length) throw new RequestError('invalid_arguments');
-      output = { ...await initializeFreshProfile(), message: localize(language,
-        '请用生成的配置替换宿主的微信桥 MCP 条目（包括环境变量），重新加载后调用 weixin_connect 打开扫码页。扫码后在手机发「你好」。旧配置和数据已保留。',
-        'Replace the host’s Weixin Bridge MCP entry, including its environment variables, with the generated config. Reload it and call weixin_connect to open the scan page. After pairing, send “Hello” in WeChat. The old profile and data are preserved.') };
+      if(name===initializeTool.name) {
+        const info=registry.status();
+        Object.assign(output,{state:'confirmation_required',manager:info.manager,host:info.host,profile_directory:info.directory,
+          message:info.directory ? ['当前微信桥由 '+info.manager+' 管理，已接入共享配置。','请在本机设置页面选择初始化范围：','1. 重置当前聊天线路','2. 重置 '+info.host+' 的全部线路',...(info.managerAccess?['3. 初始化整个微信桥（需要二次确认）']:[]),'前两项不影响其他宿主、微信账号及工作台数据。'].join('\n') : '请先在本机选择共享配置。',
+          scopes:info.directory ? ['chat','host',...(info.managerAccess?['global']:[])] : ['select_profile']});
+      }
     } else if (useDefaultProfile && name === connectTool.name) {
       const desktopCodex = process.platform === 'win32' && displayHost() === 'Codex';
       const nativeQueue = desktopCodex && ['personal', 'group'].includes(args.route_type) &&
@@ -389,12 +404,12 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
       const target = nativeQueue ? await desktopQueueTarget(args.window_id).catch(() => {
         throw new RequestError('codex_queue_target_unavailable');
       }) : undefined;
-      const mode = nativeQueue || args.route_type === 'group' ? 'current_chat' : args.mode;
+      const mode = args.mode ?? 'current_chat';
       output = await launchDefaultSetup({ accountId: args.account_id ?? defaultAccount,
         queueThread: args.route_type === 'personal' ? target?.sessionId : undefined, repair: args.repair === true, reuse: args.reuse === true, hostName: pairingHostName(),
         mode: mode === 'current_chat' && windowTools.length ? undefined : mode });
-      if (args.mode === 'current_chat') {
-        output = { ...output, mode: args.mode, route_status: windowTools.length ? 'configured' : 'not_registered',
+      if (mode === 'current_chat' && args.route_type) {
+        output = { ...output, mode, route_status: windowTools.length ? 'configured' : 'not_registered',
           next_action: output.state === 'online' ? 'wait_in_current_chat' : 'finish_wechat_pairing',
           message: localize(language,
             '微信授权在线后，在当前窗口开启静默等待。收到消息就处理、回复原微信并在当前聊天窗口同步展示收发内容，随后继续等待。',
@@ -409,6 +424,12 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
       if (args.route_type && output.state === 'online') {
         output = { ...output, ...registerConnectedRoute(args, output.account_id, target),
           route_status: args.mode === 'cli_session' ? 'session_verified' : 'registered' };
+        if (args.route_type === 'personal' && output.listener_profile_dir) {
+          output.listener_args = ['wait','--profile-dir',output.listener_profile_dir,'--window-id',output.listener_window_id,'--account',output.account_id];
+          output.message = localize(language,
+            '个人线路已登记。请在当前聊天用 weixin-bridge-service 按 listener_args 原样传参，追加 --title 真实聊天名和 --host 宿主名。监听成功后线路才在线，收到并处理消息后重新等待。无需重新扫码或初始化。',
+            'Personal route reserved. Run weixin-bridge-service with listener_args in this chat, adding --title and --host. The route goes online when waiting starts. Start waiting again after each reply.');
+        }
         if (args.route_type === 'group') {
           output.next_action = 'wait_in_group_chat';
           output.message = localize(language,
@@ -435,8 +456,13 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
       if (!validArguments(name, request)) throw new RequestError('invalid_arguments');
       if ((name === 'weixin_read_events' || name === 'weixin_ack_events') && request.window_title !== undefined) {
         const title = request.window_title.trim();
-        if (!title || title.length > 56 || (name === 'weixin_read_events' && !(request.wait_ms > 0))) throw new RequestError('invalid_arguments');
-        request = { ...request, window_title: displayHost() + ' · ' + title };
+        if (!title) throw new RequestError('invalid_arguments');
+        const prefix = displayHost() + ' · ';
+        const label = title.startsWith(prefix) ? title : prefix + title;
+        if (label.length > 140) throw new RequestError('invalid_arguments');
+        request = { ...request, window_title: label };
+        // A titled one-shot poll still needs to enter the channel's route registration path.
+        if (name === 'weixin_read_events' && !request.wait_ms) request.wait_ms = 1;
       }
       const waitSignal = name === 'weixin_read_events' && request.wait_ms > 0 ? signal : undefined;
       output = await (useDefaultProfile ? callDefault(name, request, waitSignal) : call(name, request, waitSignal));
@@ -472,21 +498,19 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   }
   return formatToolResult(output, isError);
 });
-const stopWatching = useDefaultProfile && !process.env.WX_CONVERSATION_CONFIG ? watchSetup() : undefined;
-server.onclose=()=>{stopWatching?.(); settingsPage?.close();};
-await server.connect(new StdioServerTransport());
-// An initialized profile owns its queue registrations, independent of legacy CLI config.
-if (useDefaultProfile && !process.env.WX_CONVERSATION_CONFIG) {
+let stopWatching;
+server.oninitialized = () => {
+  if (!registry) return;
+  const name = /codexmm/i.test([process.env.CODEX_HOME,server.getClientVersion()?.name,process.env.WX_BRIDGE_HOST_NAME].join(' ')) ? 'CodexMM' : displayHost();
+  registry.attach(name);
+  if (!registry.directory || process.env.WX_CONVERSATION_CONFIG) return;
+  stopWatching = watchSetup(()=>registry.current());
   try {
     const settings = readDefaultProfile();
-    if (settings && hasDefaultBinding(settings)) {
-      const db = new DatabaseSync(join(settings.WX_MCP_DATA_DIR, 'channel.sqlite'), { readOnly: true });
-      try {
-        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_queue_routes'").get() &&
-            db.prepare('SELECT 1 FROM codex_queue_routes q JOIN accounts a ON a.id=q.account_id AND a.epoch=q.epoch WHERE a.active=1 LIMIT 1').get()) {
-          void launchDefaultSetup({ resumeOnly: true }).catch(() => console.error('codex_queue_resume_failed'));
-        }
-      } finally { db.close(); }
+    if (settings && hasDefaultBinding(settings) && readSetupState(registry.directory)?.state!=='pairing') {
+      void launchDefaultSetup({resumeOnly:true,noOpen:true}).catch(()=>console.error('shared_profile_resume_failed'));
     }
-  } catch { console.error('codex_queue_profile_unavailable'); }
-}
+  } catch { console.error('shared_profile_unavailable'); }
+};
+server.onclose=()=>{stopWatching?.(); settingsPage?.close(); registry?.close();};
+await server.connect(new StdioServerTransport());

@@ -75,9 +75,10 @@ function render(current, language, autoWorkspace, hostName, mode) {
   const labels = localize(language, chineseLabels, englishLabels);
   const title = localize(language, '微信桥 · 手机扫码', 'Weixin Bridge · Scan with WeChat');
   const hostLabel = localize(language, '发起宿主', 'Initiating host');
-  const routeHint = localize(language, '要自动回复，请在宿主中连接一条支持续聊的对话线路。',
-    'For automatic replies, connect a conversation route that supports session continuation.');
-  const pairingMode = mode === 'current_chat' ? localize(language, '当前窗口按需收发', 'On-demand messaging in this chat') :
+  const routeHint = mode !== 'current_chat' ? localize(language, '要自动回复，请在宿主中连接一条支持续聊的对话线路。',
+    'For automatic replies, connect a conversation route that supports session continuation.') : localize(language, '扫码后请在微信发送「你好」，再回到发起聊天确认线路登记与监听状态。',
+    'After scanning, send Hello in WeChat. Check route registration and listener status in the initiating chat.');
+  const pairingMode = mode === 'current_chat' ? localize(language, '当前聊天线路', 'Current chat') :
     mode === 'cli_session' ? localize(language, '独立 CLI 会话自动续聊', 'Automatic replies through a standalone CLI session') : '';
   const host = typeof hostName === 'string' && /^[\p{L}\p{M}\p{N} ._·()+-]{1,80}$/u.test(hostName.trim())
     ? hostName.trim() : localize(language, '本机启动', 'Started locally');

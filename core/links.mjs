@@ -6,7 +6,7 @@ export const linkSchema = `
   CREATE TABLE IF NOT EXISTS link_policy(epoch TEXT PRIMARY KEY, mode TEXT NOT NULL, origins TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS link_report(delivery_id TEXT PRIMARY KEY, report TEXT NOT NULL, source TEXT, digest TEXT);
 `;
-const defaults = {mode:'allowlist', origins:[]};
+const defaults = {mode:'https', origins:[]};
 export function linkPolicy(db, epoch, host) {
   const row = db.prepare("SELECT * FROM link_policy WHERE epoch IN (?, '*') ORDER BY epoch=? DESC LIMIT 1").get(epoch,epoch);
   const policy = row ? {mode:row.mode, origins:JSON.parse(row.origins)} : defaults;

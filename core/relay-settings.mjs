@@ -95,8 +95,8 @@ async function pickFile(){
   return stdout.trim();
 }
 
-export async function openRelaySettings({directory=defaultProfileDirectory(),open=true,test=probe}={}){
-  mkdirSync(directory,{recursive:true,mode:0o700});
+export async function openRelaySettings({registry,windowId,directory=registry?.directory||defaultProfileDirectory(),open=true,test=probe}={}){
+  if(!registry || registry.directory)mkdirSync(directory,{recursive:true,mode:0o700});
   const path='/settings/'+token(),nonce=token(),controller=new AbortController();
   const file=join(directory,configName);
   let origin,busy=false,timer;
@@ -108,7 +108,7 @@ export async function openRelaySettings({directory=defaultProfileDirectory(),ope
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     if('http://'+req.headers.host!==origin || req.url!==path)return reply(404,{});
     if(req.method==='GET'){
-      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(relayView(nonce));return;
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(relayView(nonce,!!registry));return;
     }
     if(req.method!=='POST'||req.headers.origin!==origin||req.headers['x-wxbr']!==nonce||req.headers['content-type']!=='application/json')return reply(403,{});
     let acquired=false;
@@ -117,6 +117,15 @@ export async function openRelaySettings({directory=defaultProfileDirectory(),ope
       req.setEncoding('utf8');
       for await(const chunk of req){raw+=chunk;if(raw.length>16000)return reply(413,{});}
       const {action,config}=JSON.parse(raw);
+      if(registry){
+        const info=registry.status();
+        if(action==='host-status')return reply(200,{...info,routes:registry.routes(windowId)});
+        if(action==='host-transfer'||action==='host-select')return reply(200,registry.management(action,config));
+        if(action==='host-global')return reply(200,await registry.reset(config));
+        if(action==='host-chat'||action==='host-all')return reply(200,registry.routes(windowId,action==='host-chat'?'chat':'host'));
+        if(!info.directory)fail('请先选定共享配置。');
+        if(!info.managerAccess && !['status','links-list','notify-list'].includes(action))fail('请从主管理端打开微信桥设置。');
+      }
       if(action==='status')return reply(200,status(directory));
       if(busy)fail('正在执行其他操作，请稍候。');
       acquired=busy=true;

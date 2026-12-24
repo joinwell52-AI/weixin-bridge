@@ -87,7 +87,7 @@ Send a personal message first, then use **发送测试通知** (Send test notifi
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.2.24](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.2.24/weixin-bridge-mcp-0.2.24.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.24).
+- **Offline package** — [Download 0.3.1](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.1/weixin-bridge-mcp-0.3.1.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.1).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -103,7 +103,9 @@ On a Codex or CodexMM group queue route, send “@小桥 Generate an HTML articl
 - **Resend.** Send “@小桥 Resend the HTML” to request the last HTML article this assistant shared in this group. Private files stay private.
 - **Preview on mobile.** My Files supports HTML previews up to 16 MiB. Ordinary pages display without scripts or external resources. Only verified bridge articles can run the built-in calculator. After downloading an original file, open it only if you trust its source.
 
-### Weixin Bridge 0.2.24
+### Weixin Bridge 0.3.1
+
+[One computer, one workstation](#one-computer-one-workstation) — Share one bridge across AI hosts, transfer management and choose the reset scope. HTTPS links are allowed by default. Saved overrides remain in effect.
 
 **Links and routes**
 
@@ -188,11 +190,11 @@ Keep the existing data directory when upgrading to preserve WeChat bindings.
 
 Weixin Bridge (WXBR) is a general-purpose MCP for local QR pairing, per-chat route switching, messages, attachments, and delivery receipts. Install the `weixin-bridge-mcp` package from npm.
 
-**Inline links** — In desktop settings, open Link management (链接管理). Choose Block, Allowlist (default), or Allow HTTPS globally or per WeChat account. Add one origin per line, for example `https://github.com`. The allowlist retains host grants. Personal and group messages, notifications and scheduled messages keep their paragraphs and approved links. Blocked URLs become [×]. Blocking links also affects workspace links. Delivery receipts report counts in `links.allowed`, `links.filtered` and `links.reasons`.
+**Inline links** — In desktop settings, open Link management (链接管理). Choose Block, Allowlist, or Allow all HTTPS links (default) globally or per WeChat account. In Allowlist mode, add one origin per line, for example `https://github.com`. The allowlist retains host grants. Personal and group messages, notifications and scheduled messages keep their paragraphs and approved links. Blocked URLs become [×]. Blocking links also affects workspace links. Delivery receipts report counts in `links.allowed`, `links.filtered` and `links.reasons`.
 
 Send `/sessions` before using `select 1` or `stop 1`. Numbers refer to the last list for your WeChat account, even if routes are renamed or reordered. If WeChat has not accepted the list or the route is unavailable, request a fresh list and check the target before trying again.
 
-**Core principle: one chat, one switchable WeChat route — with bidirectional disconnect and zero-quota waiting.** After pairing, IDE chat windows without a standalone queue (such as Antigravity IDE or Cursor) can run the built-in zero-quota waiter `weixin-bridge-service wait --title "<real chat title>" --host "<host>"` in the background (0 model tokens consumed while idle); actively disconnecting removes the route immediately. Send `/sessions` in WeChat to list active chats, `select 1` or `switch <name>` to switch, and `stop 1` or `disconnect <name>` to remotely disconnect a route and stop its local waiter. Standalone CLI sessions (Codex / Cursor CLI) and [registered window routes](docs/tools.md#已登记的窗口线路) remain available for background auto-reply queues. Bound accounts can create a group room in the workbench and manage it with `/invite`, `/join`, and `/group leave`: ordinary messages relay locally with zero model quota, and mentioning @xiaoqiao wakes the current chat.
+**One route per chat.** Codex and CodexMM on Windows use Queue. For Cursor and Antigravity, the host runs the local waiter with the `listener_args` returned by `weixin_connect`, plus the real chat title and host name. Keep the profile directory, window ID and account intact. Waiting uses no model calls. The host must restart the waiter after handling each batch. Use a standalone CLI session only when explicitly requested. In WeChat, send `/sessions`, `select 1` or `stop 1` to list, switch or disconnect routes.
 
 One ClawBot can also connect to authorized Codex and CodeFlowMu chats. Send `/sessions`, then reply `select 1` (or `I choose 1`). In CodeFlowMu, send `任务列表` to see your authorized tasks. Replies to messages sent before a switch keep their original route label and return to the same ClawBot.
 
@@ -241,11 +243,30 @@ With a new default profile, send “Hello” in WeChat after authorizing the con
 
 The `weixin-bridge-service setup` command also creates a default local profile, assigns a loopback port and generates an importable `mcp_config.json`. If authorization expires, call `weixin_connect` again or run `weixin-bridge-service setup --repair` and scan using the same WeChat account. See the host and Instant Page sections below for AI chat routing and mobile forms.
 
-**To start fresh or test a first-time installation**, call `weixin_initialize` in the local MCP host. It creates an empty, independent profile and preserves existing bindings, routes, and files. Use the returned `mcp_config_path` to replace the host’s Weixin Bridge entry, including its environment variables. Reload the entry, call `weixin_connect` to pair, and send “Hello” from WeChat.
+### One computer, one workstation
+
+Standard installations of Codex, CodexMM, Cursor and Antigravity under one OS user share WeChat accounts, routes, the workbench, My Files and relay settings. Each chat keeps its own context. Separate computers operate independently. Do not sync the live directory or copy WeChat credentials between machines. Custom directories and explicitly scoped port/token integrations stay separate.
+
+1. **First connection** — Start the MCP server in your preferred managing host first. Ask it to connect WeChat. Choose a personal or group route, then an account. For first-time authorization, scan the QR code, send “Hello” in WeChat and return to the original chat to finish registration.
+2. **Add another host** — Enable the MCP server in Cursor or another host on this computer. Ask to connect a personal route using an existing account. Choose the online account by nickname and account ID. Skip initialization and pairing. Send `/sessions` in WeChat, then use the latest list to switch with a command such as `select 2`.
+3. **Upgrade** — A single standard profile is reused automatically. If multiple legacy profiles exist, open Weixin Bridge Settings in the intended managing host. Under Host management (宿主管理), select the directory containing your existing accounts and routes. Reload MCP in each host. Old directories are preserved and never merged automatically. Renew expired authorization with the original WeChat account.
+4. **Transfer management** — Open Host management, select **设为主管理端** next to the online destination and confirm. If the manager goes offline, another host can open the local page to transfer management manually. Other active hosts can restart a failed service without taking ownership. Reopen closed AI chats to resume their work.
+
+#### What happens when I ask to initialize Weixin Bridge?
+
+`weixin_initialize` opens a local confirmation page. Opening it leaves all data unchanged.
+
+| Reset scope | Available to | Effect |
+| --- | --- | --- |
+| 1. Current chat | Any host | Disconnect only this chat. Requires its actual host chat ID. |
+| 2. All routes of this host | Any host | In Cursor, for example, disconnect only routes recorded as belonging to Cursor. |
+| 3. Entire bridge | Manager only | Confirm and type `初始化整个微信桥` to switch to a blank profile. Reload MCP in all hosts and pair again. |
+
+The first two options preserve accounts, group membership, other hosts’ routes and workbench data. Bulk reset skips legacy routes of unknown ownership. A full reset keeps the old data directory.
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.2.24), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.1), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -253,7 +274,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.2.24'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.1'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

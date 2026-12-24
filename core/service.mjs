@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { hostRegistry, stillSelected } from './host-registry.mjs';
 import { FileStorage, MemoryStorage } from '@wechatbot/wechatbot';
 import qr from 'qrcode-terminal';
 import { DatabaseSync } from 'node:sqlite';
@@ -302,12 +303,22 @@ async function main() {
   const connect = mode === 'connect';
   const repair = connect && process.argv.includes('--repair');
   if (mode === '--help') {
-    console.log('weixin-bridge-service [settings [--no-open] | setup [--account <id>] [--repair] [--no-open] | serve | check | status | wait --title <title> [--host <host>] [--account <id>] [--window-id <id>] | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
+    console.log('weixin-bridge-service [settings [--no-open] | setup [--account <id>] [--repair] [--no-open] | serve | check | status [--profile-dir <directory>] | wait [--profile-dir <directory>] --title <title> [--host <host>] [--account <id>] [--window-id <id>] | connect <account_id> [--repair] | bind <account_id> [--qr-page] | revoke <account_id>]');
     return;
+  }
+  let registry;
+  if (!process.env.WX_BRIDGE_REGISTRY && (mode==='settings' || setup ||
+      (['status','wait'].includes(mode) && !process.argv.includes('--profile-dir') && !process.env.WX_MCP_PORT && !process.env.WX_MCP_TOKEN))) {
+    registry=hostRegistry();
+    if(!registry.directory && mode!=='settings')throw new RequestError('shared_profile_required');
+    if(registry.directory){
+      process.env.WX_MCP_DATA_DIR=registry.directory;
+      process.env.WX_BRIDGE_REGISTRY=registry.file;
+    }
   }
   if (mode === 'settings') {
     const {openRelaySettings}=await import('./relay-settings.mjs');
-    const page=await openRelaySettings({open:!process.argv.includes('--no-open')});
+    const page=await openRelaySettings({registry,open:!process.argv.includes('--no-open')});
     console.log(page.url);
     return;
   }
@@ -320,8 +331,13 @@ async function main() {
     Object.assign(process.env, settings);
     console.log(t('本机 MCP 宿主配置：', 'Local MCP host configuration: ') + hostFile);
   }
-  if (mode === 'status' && id === undefined) {
-    const call = createChannelClient({ port: process.env.WX_MCP_PORT, secret: process.env.WX_MCP_TOKEN });
+  if (mode === 'status' && (id === undefined || id === '--profile-dir')) {
+    const explicit = id === '--profile-dir';
+    if (explicit && (!process.argv[4]?.trim() || process.argv.length !== 5)) throw new RequestError('invalid_command');
+    const profile = explicit ? readDefaultProfile({WX_MCP_DATA_DIR:resolve(process.argv[4])})
+      : process.env.WX_MCP_PORT && process.env.WX_MCP_TOKEN ? process.env : readDefaultProfile();
+    if (!profile) throw new RequestError('listener_profile_missing');
+    const call = createChannelClient({ port: profile.WX_MCP_PORT, secret: profile.WX_MCP_TOKEN });
     console.log(JSON.stringify(await call('weixin_channel_status', {}), null, 2));
     return;
   }
@@ -359,6 +375,17 @@ async function main() {
   };
   let updates, channel, server, qrPage, stopWatchingOrigins;
   const shutdown = new AbortController();
+  if(setup && process.env.WX_BRIDGE_REGISTRY){
+    const timer=setInterval(()=>{
+      try{
+        if(stillSelected(process.env.WX_BRIDGE_REGISTRY,directory))return;
+        setupState('stopped');
+        shutdown.abort();
+      }catch{ console.error('shared_profile_check_failed'); }
+    },2000);
+    timer.unref();
+    shutdown.signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
+  }
   const runningAccounts = new Set();
   const jobs = [];
   let accountsStarted = false;

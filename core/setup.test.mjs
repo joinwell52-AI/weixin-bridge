@@ -95,7 +95,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   assert.equal(missingCli.isError, true);
   assert.equal(missingCli.structuredContent.code, 'cli_conversation_not_configured');
   await assert.rejects(readFile(join(profile, 'setup-state.json')), { code: 'ENOENT' });
-  const current = { mode: 'current_chat', route_type: 'personal', window_id: 'personal-chat' };
+  const current = { route_type: 'personal', window_id: 'personal-chat' };
   const [one, two] = await Promise.all([tool(a, 'weixin_connect', current), tool(b, 'weixin_connect', current)]);
   assert.equal(one.state, 'pairing');
   assert.equal(one.mode, 'current_chat');
@@ -105,7 +105,7 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   const { scan_url: scan } = one;
   const html = await fetch(scan).then(reply => reply.text());
   assert.match(html, /发起宿主 · <strong>Antigravity IDE<\/strong>/u);
-  assert.match(html, /当前窗口按需收发/u);
+  assert.match(html, /当前聊天线路/u);
   const origin = new URL(scan).origin;
   const initialAttempt = await readFile(join(profile, 'setup-state.json'), 'utf8').then(JSON.parse);
   let state;
@@ -156,6 +156,10 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
   assert.equal(reconnected.state, 'online');
   assert.equal(reconnected.next_action, 'wait_in_current_chat');
   assert.equal(reconnected.listener_window_id, current.window_id);
+  assert.equal(reconnected.listener_profile_dir, profile);
+  assert.deepEqual(reconnected.listener_args, ['wait','--profile-dir',profile,'--window-id',current.window_id,'--account','weixin']);
+  const poll = await tool(a,'weixin_read_events',{account_id:'weixin',window_id:current.window_id,window_title:'微信gemini'});
+  assert.ok(Array.isArray(poll.events));
   const groupRoute = { route_type: 'group', group_name: '项目评审群', window_id: 'group-chat', reuse: true };
   const wrongKind = await a.callTool({ name: 'weixin_connect', arguments: { ...groupRoute, window_id: current.window_id } });
   assert.equal(wrongKind.structuredContent.code, 'route_type_conflict', JSON.stringify(wrongKind.structuredContent));

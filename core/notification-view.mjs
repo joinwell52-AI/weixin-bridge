@@ -17,9 +17,9 @@ export const noticePanel=`<div class="tabs"><button id="relayTab" aria-pressed="
 <section id="linksPanel" hidden><h2>微信消息中的链接</h2>
 <p>个人聊天、群聊和通知按接收账号校验。正文中被过滤的网址显示为 [×]，其余段落保留。</p>
 <label>接收账号<select id="linksAccount"></select></label>
-<label>链接权限<select id="linksMode"><option value="inherit">使用全局默认</option><option value="off">禁止链接</option><option value="allowlist">白名单模式（默认）</option><option value="https">允许 HTTPS 链接</option></select></label>
+<label>链接权限<select id="linksMode"><option value="inherit">使用全局默认</option><option value="off">禁止链接</option><option value="allowlist">白名单模式</option><option value="https">允许所有 HTTPS 链接（默认）</option></select></label>
 <label>额外可信来源（每行一个，含协议和可选端口）<textarea id="linksOrigins" rows="5" style="width:100%;padding:10px" placeholder="https://github.com"></textarea></label>
-<p class="hint">白名单保留宿主已授权的来源。禁止链接会同时阻止工作台和表单链接。允许 HTTPS 会放行陌生网站，请谨慎选择。含登录凭据的地址始终禁止。</p>
+<p class="hint">白名单保留宿主已授权的来源。禁止链接会同时阻止工作台和表单链接。默认允许陌生网站的 HTTPS 链接，打开前请核对来源。含登录凭据的地址始终禁止。</p>
 <button id="linksSave" disabled>保存链接权限</button><p id="linksFeedback" role="status"></p></section>
 <div id="notice" hidden><h1>主动通知</h1>
 <p>同一微信账号的所有线路共用一份设置。首次授权请选中账号并保存，普通聊天不受影响。</p>

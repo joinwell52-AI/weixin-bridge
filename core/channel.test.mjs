@@ -1,3 +1,4 @@
+import {linkSettings} from './links.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
@@ -85,7 +86,7 @@ test('选和停掉按已受理的线路列表绑定 ID，换序、重启和失�
   assert.match(await send('选 1'), /已切换到「AAAA」/u);
 });
 
-test('初始化 MCP 工具创建未绑定的独立配置，保留旧线路和转发设置', async t => {
+test('主管理端初始化需本机二次确认，重新加载共享空白配置并保留旧数据', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'wxbr-initialize-'));
   const clients = [];
   t.after(async () => {
@@ -108,22 +109,26 @@ test('初始化 MCP 工具创建未绑定的独立配置，保留旧线路和转
     return client;
   }
   const client = await connect({ command: process.execPath, args: [join(root, 'core/server.mjs')],
-    env: { WX_MCP_DATA_DIR: oldProfile, WX_CONVERSATION_CONFIG: conversationFile } });
+    env: { WX_BRIDGE_NO_BROWSER:'1', WX_MCP_DATA_DIR: oldProfile, WX_CONVERSATION_CONFIG: conversationFile } });
   assert.ok((await client.listTools()).tools.some(tool => tool.name === 'weixin_initialize'));
   const invalid = await client.callTool({ name: 'weixin_initialize', arguments: { path: oldProfile } });
   assert.equal(invalid.isError, true);
   const { structuredContent: initialized } = await client.callTool({ name: 'weixin_initialize', arguments: {} });
-  assert.equal(initialized.state, 'initialized');
-  assert.notEqual(initialized.profile_directory, oldProfile);
+  assert.equal(initialized.state, 'confirmation_required');
+  assert.deepEqual(initialized.scopes,['chat','host','global']);
+  const page=await fetch(initialized.local_url);
+  const nonce=(await page.text()).match(/script nonce="([a-f0-9]+)"/u)[1];
+  const confirm=await fetch(initialized.local_url,{method:'POST',headers:{origin:new URL(initialized.local_url).origin,'content-type':'application/json','x-wxbr':nonce},
+    body:JSON.stringify({action:'host-global',config:{revision:1,confirm:'初始化整个微信桥'}})});
+  assert.equal(confirm.status,200);
+  const {directory:freshDirectory}=await confirm.json();
+  assert.notEqual(freshDirectory, oldProfile);
   assert.equal(await readFile(relayFile, 'utf8'), '{"relayMode":1}');
   assert.equal(await readFile(conversationFile, 'utf8'), '{"targets":[]}');
-  const freshSettings = parseEnv(await readFile(join(initialized.profile_directory, 'channel.env'), 'utf8'));
+  const freshSettings = parseEnv(await readFile(join(freshDirectory, 'channel.env'), 'utf8'));
   assert.notEqual(freshSettings.WX_MCP_TOKEN, settings.WX_MCP_TOKEN);
   assert.equal(JSON.stringify(initialized).includes(freshSettings.WX_MCP_TOKEN), false);
-  const { mcpServers } = JSON.parse(await readFile(initialized.mcp_config_path, 'utf8'));
-  const options = mcpServers['weixin-bridge-mcp'];
-  assert.deepEqual(options.env, { WX_MCP_DATA_DIR: initialized.profile_directory });
-  const fresh = await connect(options);
+  const fresh = await connect({command:process.execPath,args:[join(root,'core/server.mjs')],env:{WX_MCP_DATA_DIR:oldProfile}});
   const status = await fresh.callTool({ name: 'weixin_channel_status', arguments: {} });
   assert.deepEqual(status.structuredContent.accounts, [{ account_id: 'weixin', state: 'unbound' }]);
 });
@@ -236,7 +241,7 @@ test('A1 独立培训应用进程通过标准 MCP 收信、回复、发送自备
     account_id:'training', conversation_id:channel.account('training').conversation, request_id:'inline-test',
     content:{type:'text',text:'简报\nhttps://example.org/one\nhttps://other.invalid/\nhttps://example.org/two'}
   });
-  assert.deepEqual(inline.links,{allowed:2,filtered:1,reasons:{origin_denied:1}});
+  assert.deepEqual(inline.links,{allowed:3,filtered:0,reasons:{}});
   const checked = await call('weixin_delivery_status',{account_id:'training',delivery_id:inline.delivery_id});
   assert.deepEqual(checked.links,inline.links);
   await assert.rejects(createChannelClient({ port, secret: second.secret })('weixin_read_events', { account_id: 'training' }), /not_found/);
@@ -310,7 +315,7 @@ test('A3 幂等投递、链接域检查、未知状态对账和会话主动发�
   const prior = send();
   assert.deepEqual(send(), prior);
   assert.throws(() => send({ content: { type: 'text', text: 'changed' } }), /conflict/);
-  assert.throws(() => send({ request_id: 'link', content: { type: 'link', url: 'https://other.invalid/' } }), /origin_denied/);
+  assert.throws(() => send({ request_id: 'link', content: { type: 'link', url: 'http://other.invalid/' } }), /origin_denied/);
   const proactive = send({ request_id: 'auto', reply_to: undefined });
   const writes = [];
   await channel.drain('training', { send: async item => { writes.push(item); throw new Error('response_lost'); } }, grants);
@@ -622,6 +627,7 @@ test('扫码确认后自动启用收发和对话，补授权沿用原会话', { 
             assert.ok(event?.can_reply);
             const link = { account_id: 'weixin', conversation_id: account.conversation_id,
               reply_to: event.event_id, request_id: 'new-form-origin', content: { type: 'link', url: origin + '/form' } };
+            linkSettings(freshDirectory,'links-save',{epoch:'*',mode:'allowlist',origins:[]});
             await assert.rejects(local('weixin_send_message', link), /origin_denied/u);
             const saved = JSON.parse(await readFile(settings.WX_MCP_CONFIG, 'utf8'));
             saved.hosts[0].origins.push(origin);
@@ -1263,7 +1269,7 @@ test('多账号房间建房、拉人、零额度本地直转、@小桥唤醒 AI 
     ask: async (target, input) => {
       calls.push(target.name);
       assert.deepEqual(JSON.parse(input.slice(input.indexOf('\n') + 1)).history, woken.events[0].room.history);
-      return target.name + '的意见' + (target.name==='分析助手' ? ' https://example.org/docs https://blocked.test/' : '');
+      return target.name + '的意见' + (target.name==='分析助手' ? ' https://example.org/docs http://blocked.test/' : '');
     }
   };
   try {

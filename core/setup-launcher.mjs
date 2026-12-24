@@ -55,12 +55,13 @@ function missing(pid) {
 
 // While the host is open, detect a lost desktop worker even without any MCP calls.
 // Never terminate a live process on a slow HTTP response.
-export function watchSetup() {
+export function watchSetup(isCurrent = () => true) {
   let busy = false, retryAt = 0, failures = 0, stableSince = Date.now();
   async function check() {
     if (busy || Date.now() < retryAt) return;
     busy = true;
     try {
+      if (!isCurrent()) return;
       const profile = readDefaultProfile();
       if (!profile) return;
       const dir = profile.WX_MCP_DATA_DIR;
@@ -116,6 +117,7 @@ async function launch({ accountId: requestedAccountId = defaultAccount, repair =
     const state = readSetupState(dir);
     const hasBinding = hasDefaultBinding(settings, accountId);
     const samePairing = state?.state === 'pairing' && (state.account_id ?? defaultAccount) === accountId && scanPattern.test(state.scan_url);
+    if (resumeOnly && state?.state==='pairing' && !missing(state.pid)) return {state:'pairing',account_id:accountId};
     const forceScan = !resumeOnly && !reuse;
     const needsRepair = repair || (state?.state === 'expired' && (state.account_id ?? defaultAccount) === accountId) || (forceScan && hasBinding);
     if (account?.state === 'online') {

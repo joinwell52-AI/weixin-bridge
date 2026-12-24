@@ -34,7 +34,15 @@ test('设置页本机授权、按账号覆盖，主动通知与回复回执幂�
   ch.commitBatch(id,'','next',[{id:'in-'+id,peer:id,text:'hi',token:'test',time:1}]);
  }
  const html=await (await fetch(page.url)).text();
- assert.match(html,/链接管理/);
+ assert.match(html,/允许所有 HTTPS 链接（默认）/);
+ assert.equal(linkSettings(directory,'links-list').profiles[0].mode,'https');
+ const account=ch.account('one');
+ const queued=ch.invoke(host,'weixin_send_message',{account_id:'one',conversation_id:account.conversation,
+  request_id:'default',notification_type:'scheduled',content:{type:'text',text:brief+'\nhttp://example.org https://user:pass@example.org'}});
+ assert.deepEqual(queued.links,{allowed:3,filtered:2,reasons:{https_required:1,credentials:1}});
+ const received=[];
+ await ch.drain('one',{send:async item=>{received.push(item.body);return 'accepted'}},grants);
+ assert.deepEqual(received,[brief+'\n[×] [×]']);
  const nonce=html.match(/script nonce="([a-f0-9]+)"/u)[1];
  const save=(config,key=nonce)=>fetch(page.url,{method:'POST',headers:{origin:new URL(page.url).origin,'content-type':'application/json','x-wxbr':key},body:JSON.stringify({action:'links-save',config})});
  const config={epoch:'*',mode:'allowlist',origins:['https://github.com']};

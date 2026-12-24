@@ -4,13 +4,17 @@
 
 在 0.1.6 的默认配置中，宿主登记 `weixin-bridge-mcp` 时可同时省略 `WX_MCP_PORT` 和 `WX_MCP_TOKEN`，然后用 `weixin_connect` 打开本机扫码页。手机确认后由后台通道接收消息。有配对码时在扫码页输入。已配置端口和能力值的宿主继续使用原来的账号授权。
 
-新聊天连接时，`weixin_connect` 先提供个人线路（`route_type: "personal"`）和群聊线路（`route_type: "group"`）两种选项。选定后传宿主真实聊天 ID `window_id`。创建群聊还需提供 `group_name`，创建者成为群主。扫码完成后，沿用线路参数及确认后的 `account_id` 并传 `reuse: true` 完成登记。已有在线的微信授权也可直接复用。同一个聊天只能登记一种线路，监听使用结果中的 `listener_window_id`。
+新聊天连接时，`weixin_connect` 先提供个人线路（`route_type: "personal"`）和群聊线路（`route_type: "group"`）两种选项。选定后传宿主真实聊天 ID `window_id`。创建群聊还需提供 `group_name`，创建者成为群主。扫码完成后，沿用线路参数及确认后的 `account_id` 并传 `reuse: true` 完成登记。已有在线的微信授权也可直接复用。同一个聊天只能登记一种线路，个人线路与群聊线路监听均须使用返回的 `listener_profile_dir`、`listener_window_id` 和 `account_id`。个人窗口可直接沿用 `listener_args`，追加真实标题和宿主。用 `weixin-bridge-service status --profile-dir "<listener_profile_dir>"` 核对同一实例。终端不一定继承 MCP 的环境变量。
 
 个人线路支持 `current_chat` 和高级 `cli_session`。使用 `cli_session` 时，先登记独立 CLI 会话并将其设为 `WX_CONVERSATION_CONFIG` 的默认目标。Windows Codex 群聊线路通过独立群聊窗口的 Queue 自动续聊，其他宿主使用独立聊天监听，群聊成员可发「群聊帮助」或 `/group help` 查看命令。
 
 ## 初始化本机配置
 
-默认本机安装提供无参数工具 `weixin_initialize`，用于新开一套空白配置或验收首次安装。它返回 `profile_directory` 和 `mcp_config_path`。新配置需要重新扫码，旧绑定、称呼、个人线路、群聊、文件及转发设置都留在原配置目录。用生成的文件替换宿主的微信桥 MCP 条目，包括其中的环境变量，重新加载后再调用 `weixin_connect`。使用显式端口和能力值的通道客户端只使用已授予的通道工具。
+标准安装的宿主登记位于系统用户的 Weixin-Bridge-Hosts/hosts.sqlite。微信账号、凭据和线路继续保存在选定的数据目录。检测到多套历史配置时，在本机「微信桥设置 → 宿主管理」确认使用哪套，再重新加载各宿主。已有配置不会自动合并。显式自定义目录和指定端口及令牌的独立集成保持隔离。宿主身份依据本机 MCP 客户端和启动环境识别，属于同一系统用户下的误操作防护，不隔离拥有本机文件权限的其他程序。
+
+调用 weixin_initialize 只打开本机确认页，返回 confirmation_required、manager、host 和 scopes。可传真实 window_id，未确认当前聊天时单条重置不可用。禁止使用昵称或其他窗口 ID。普通宿主提供 chat、host，主管理端另有 global。单条及宿主重置仅处理登记了归属的线路。旧版没有归属记录的线路不会按标题推断删除。群聊重置断开宿主助手，保留群和成员。全局初始化需要点击确认并输入「初始化整个微信桥」。所有宿主重新加载后使用新目录，原目录保留。
+
+后台恢复与权属交接分开。主管理端在线时由该端在本机页面选择「设为主管理端」，离线后可从其他宿主手动交接给在线宿主。心跳超时约 35 秒。旧页面不能覆盖新的管理权。接入普通聊天无需初始化或选择 CLI。
 
 ## 本机管理员配置
 
@@ -62,11 +66,11 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 | `weixin_delivery_status` | `account_id`、`delivery_id` | 同投递回执，可附 `reconciliation`。 |
 | `weixin_download_attachment` | `account_id`、`event_id`、`attachment_id` | 附件类型、文件名、已下载的本机路径和实际字节数。 |
 
-事件含 `event_id`、`message_id`、`account_id`、`conversation_id`、`time_ms`、`content`、`can_reply`。平台没有提供时间时 `time_ms` 为 0。回复用原事件的 `event_id` 作为 `reply_to`。内容格式为 `{"type":"text","text":"..."}` 或 `{"type":"link","url":"https://...","title":"..."}`，标题可省略。文本可在原段落中包含多个 HTTPS 网址。使用「微信桥设置 → 链接管理」设置默认权限或按微信账号覆盖。白名单按协议、域名和端口精确匹配，包含宿主授权和用户添加的来源。禁止链接也会阻止工作台等独立链接。单独的 link 类型被拒时仍返回 origin_denied。正文链接被过滤时保留其他文字，回执 links.allowed 和 links.filtered 分别统计保留和过滤的数量，links.reasons 按 disabled、https_required、invalid_url、credentials、origin_denied 计数，不回显网址。queued 表示排队，需用 weixin_delivery_status 核实最终状态。桥接通道把标题和 URL 作为文字发送，点击行为由微信决定。
+事件含 `event_id`、`message_id`、`account_id`、`conversation_id`、`time_ms`、`content`、`can_reply`。平台没有提供时间时 `time_ms` 为 0。回复用原事件的 `event_id` 作为 `reply_to`。内容格式为 `{"type":"text","text":"..."}` 或 `{"type":"link","url":"https://...","title":"..."}`，标题可省略。文本可在原段落中包含多个 HTTPS 网址。使用「微信桥设置 → 链接管理」设置默认权限或按微信账号覆盖。默认允许所有 HTTPS 链接，仍过滤含登录凭据、格式无效或使用其他协议的地址。已保存的全局或账号规则继续有效。白名单按协议、域名和端口精确匹配，包含宿主授权和用户添加的来源。禁止链接也会阻止工作台等独立链接。单独的 link 类型被拒时仍返回 origin_denied。正文链接被过滤时保留其他文字，回执 links.allowed 和 links.filtered 分别统计保留和过滤的数量，links.reasons 按 disabled、https_required、invalid_url、credentials、origin_denied 计数，不回显网址。queued 表示排队，需用 weixin_delivery_status 核实最终状态。桥接通道把标题和 URL 作为文字发送，点击行为由微信决定。
 
 宿主可在每个聊天窗口分别挂起读取请求，例如 `{"account_id":"weixin","wait_ms":20000,"window_title":"微信桥联调"}`。已有消息立即返回，队列为空时在收到新事件或达到等待时间后返回。空结果可继续等待。不同聊天窗口传入各自的 `window_title`（或 `window_id`）后各自持有独立游标与等待锁，同一 IDE 多开聊天窗口互不冲突。
 
-对于不支持外部续聊队列的 IDE 聊天窗口，推荐直接运行内置零额度等待命令 `weixin-bridge-service wait --title "<真实聊天名>" --host "<宿主名>"`（底层使用 `wait_ms: 20000` 长轮询，空等期间严格 0 模型额度消耗，收到非空事件输出 JSON 并退出唤醒主对话）。窗口主动断开或进程被终止时，该线路会立即从「线路」列表和工作台移除；正常重连或回复间隙仍保留 90 秒宽限期防止闪烁。普通微信消息只分发给当前激活的那条聊天线路，互不串话。
+对于不支持外部续聊队列的 IDE 聊天窗口，推荐直接运行内置零额度等待命令 `weixin-bridge-service wait --profile-dir "<listener_profile_dir>" --window-id "<listener_window_id>" --account "<account_id>" --title "<真实聊天名>" --host "<宿主名>"`（底层使用 `wait_ms: 20000` 长轮询，空等期间严格 0 模型额度消耗，收到非空事件输出 JSON 并退出唤醒主对话）。窗口主动断开或进程被终止时，该线路会立即从「线路」列表和工作台移除；正常重连或回复间隙仍保留 90 秒宽限期防止闪烁。普通微信消息只分发给当前激活的那条聊天线路，互不串话。
 
 ### 已登记的窗口线路
 

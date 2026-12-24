@@ -85,6 +85,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     CREATE TABLE IF NOT EXISTS active_windows (
       epoch TEXT PRIMARY KEY, route_key TEXT NOT NULL, label TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS stopped_routes(route_key TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS personal_routes (
       route_key TEXT PRIMARY KEY, account_id TEXT NOT NULL
     );
@@ -604,6 +605,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     }) };
   }
   function assertRoomRoute(row, key) {
+    if(get('SELECT 1 FROM stopped_routes WHERE route_key=?',key))fail('route_disconnected');
     if (!key.startsWith('room:')) {
       if (get('SELECT 1 FROM room_route_chat_ids WHERE window_id=?', key)) fail('route_type_conflict');
       const binding = get('SELECT account_id FROM personal_routes WHERE route_key=?', key);
