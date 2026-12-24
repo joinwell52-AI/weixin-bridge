@@ -32,7 +32,23 @@ If this helped, consider starring the project. If you get stuck, tell us which c
 
 ![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
 
-**Personal workspace**　On the managing host, open Weixin Bridge Settings → Personal workspace. Choose a bound account, arrange built-in tools, add HTTPS apps or PWAs, and grant access to individual static reports. Save and send `/workbench` in WeChat. Hiding a shortcut does not revoke report access. [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
+## Personal workspace · Add your own app
+
+Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s workspace. The screenshots use a demo account. Select either image to enlarge it. The desktop labels below match the Chinese settings screen.
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-desktop-en.png"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-desktop-en.png" width="460" alt="Desktop settings for Alex with the Team wiki URL and preview"></a>
+  <a href="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-mobile-en.png"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-mobile-en.png" width="295" alt="Team wiki appears first under Work on the phone"></a>
+</p>
+
+1. **Choose the account.** On the managing host, ask the AI to open Weixin Bridge settings (微信桥设置). Open Personal workspace (个人工作台) and select the WeChat account under 编辑对象.
+2. **Add the site.** Select **HTTPS 网页 / PWA** and click **＋ 添加应用**. Find the new entry under 我的应用 (My apps). Name it **Team wiki**, open 配置 (Configure) and enter the app URL under 应用网址. Replace `https://example.org/wiki/` with a stable HTTPS address your phone can reach. Leave out credentials, query parameters and URL fragments.
+3. **Place the shortcut.** Pick an icon, change the group to 常用工作 (Work) and use 上移 or 下移 to move it up or down. Check the preview and click **保存修改** (Save changes).
+4. **Open it in WeChat.** From the selected account, send `/workbench`, open the returned link and tap **Team wiki**. Refresh if the workspace is already open. The site handles its own sign-in. Use WeChat’s back button to return.
+
+**Have a local dashboard instead?** On Windows, expand 报告来源与授权 (Report sources and access). Click 登记报告文件 to register a static HTML file up to 4 MiB. Check the path and click 授权 to grant this account access. Choose 本机只读报告 (Local read-only report), select the report, click ＋ 添加应用 and save. Grants take effect immediately. Hiding or removing a shortcut preserves access. Click 撤销授权 to revoke it.
+
+[Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
 
 ## Approve a command from WeChat
 

@@ -28,7 +28,23 @@
 
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/discussions/new?category=q-a">提问</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/issues/new">问题反馈</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/compare">提交 PR</a></strong></p>
 
-**个人工作台**　主管理端打开「微信桥设置 → 个人工作台」，按微信账号配置内置功能、HTTPS 网页、PWA 和只读报告。保存后在微信发「工作台」打开。隐藏入口和撤销报告授权分开管理。[配置、迁移与回滚指南](docs/personal-workbench.md)
+## 个人工作台 · 添加自己的应用
+
+在电脑上给 Alex 添加「团队知识库」，手机上就能从「常用工作」直接打开。每个微信账号都有独立首页。下图使用示例账号，点击截图可放大。
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-desktop-zh.png"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-desktop-zh.png" width="460" alt="电脑端为 Alex 配置团队知识库并预览手机首页"></a>
+  <a href="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-mobile-zh.png"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-mobile-zh.png" width="295" alt="手机端常用工作第一项为团队知识库"></a>
+</p>
+
+1. **选账号。** 在主管理端对 AI 说「微信桥设置」，打开「个人工作台」，在「编辑对象」中选择要使用这个应用的微信账号。
+2. **添加网页。** 选择「HTTPS 网页 / PWA」，点「＋ 添加应用」。在「我的应用」中找到新入口，填入「团队知识库」。展开「配置」，在「应用网址」填入手机能访问的固定 HTTPS 首页。图中的 `https://example.org/wiki/` 仅作示例，请换成自己的网址，去掉登录凭据、查询参数和 `#` 片段。
+3. **安排位置。** 点击图标更换样式，把分组改为「常用工作」，用「上移」「下移」调整顺序。核对右侧预览，点「保存修改」。
+4. **手机打开。** 用刚才选的微信账号发送「工作台」，打开返回的链接，点击「团队知识库」。已打开工作台时刷新即可。网站仍按自己的规则登录，在微信里点返回可回到工作台。
+
+**想放一个电脑上的看板？** 在 Windows 上展开「报告来源与授权」，点「登记报告文件」，选择不超过 4 MiB 的静态 HTML，核对路径并为当前账号点「授权」。选择「本机只读报告」和已授权的报告，点「＋ 添加应用」再保存。授权立即生效，隐藏或移除入口仍保留访问权。要停止共享，请点「撤销授权」。
+
+[配置、迁移与回滚指南](docs/personal-workbench.md)
 
 ## 0.3.2 新功能 · What's new
 
