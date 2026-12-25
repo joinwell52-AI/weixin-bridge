@@ -3,7 +3,7 @@
 <p align="center"><em>既然你来过，或是偶然，或是注定。一颗星是我们永远的羁绊。谢谢你，你回眸的一秒。</em></p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="220">
+  <img src="./docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="220">
 </p>
 <h1 align="center">微信桥 · Weixin Bridge MCP</h1>
 <p align="center"><strong>出门后，在个人微信里接着用电脑上的 Codex 和 Cursor。</strong></p>
