@@ -3,7 +3,7 @@
 <p align="center"><em>You found your way here, whether by chance or by fate. A single star will be the bond we share forever. Thank you for that fleeting glance back.</em></p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="220">
+  <img src="./docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="220">
 </p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
 <p align="center"><strong>Continue your desktop Codex or Cursor conversation from WeChat.</strong></p>
