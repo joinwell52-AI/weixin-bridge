@@ -1,5 +1,7 @@
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.md">简体中文</a> &nbsp; | &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md">English</a></strong></p>
 
+<p align="center"><em>You found your way here, whether by chance or by fate. A single star will be the bond we share forever. Thank you for that fleeting glance back.</em></p>
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="220">
 </p>
