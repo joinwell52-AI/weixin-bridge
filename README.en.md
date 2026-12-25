@@ -10,7 +10,7 @@
 <p align="center">Weixin Bridge is an open-source MCP tool. Send instructions from your phone while your computer does the work. The Codex desktop queue can also send files back to WeChat.</p>
 
 <p align="center">
-  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/gh-pages/weixin-bridge-workbench.jpg" width="210" alt="Weixin Bridge, your AI workspace (1:00, in Mandarin)"></a><br>
+  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="210" alt="Weixin Bridge, your AI workspace (1:00, in Mandarin)"></a><br>
   <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ Weixin Bridge, your AI workspace (1:00, in Mandarin)</a></strong><br>
   <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Walkthrough, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, in Mandarin)</a>
 </p>
@@ -32,15 +32,15 @@ If this helped, consider starring the project. If you get stuck, tell us which c
 
 [Proactive notifications](#proactive-notifications) · [Multi-model chat](#codexmm-group) · [Where to find Weixin Bridge](#where-to-find-weixin-bridge) · [Quick start](#quick-start--installation) · [User guide and tools](docs/user-manual.en.md) · [Verification](#verification)
 
-![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
+![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](./docs/assets/weixin-bridge-promo.png)
 
 ## Personal workspace · Add your own app
 
 Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s workspace. The screenshots use a demo account. Select either image to enlarge it. The desktop labels below match the Chinese settings screen.
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-desktop-en.png"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-desktop-en.png" width="460" alt="Desktop settings for Alex with the Team wiki URL and preview"></a>
-  <a href="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-mobile-en.png"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-mobile-en.png" width="295" alt="Team wiki appears first under Work on the phone"></a>
+  <a href="./docs/assets/workspace-desktop-en.png"><img src="./docs/assets/workspace-desktop-en.png" width="460" alt="Desktop settings for Alex with the Team wiki URL and preview"></a>
+  <a href="./docs/assets/workspace-mobile-en.png"><img src="./docs/assets/workspace-mobile-en.png" width="295" alt="Team wiki appears first under Work on the phone"></a>
 </p>
 
 1. **Choose the account.** On the managing host, ask the AI to open Weixin Bridge settings (微信桥设置). Open Personal workspace (个人工作台) and select the WeChat account under 编辑对象.
@@ -229,7 +229,7 @@ Send `/workbench` in WeChat to open your switchable chat routes and personal fil
 <details>
 <summary>See the workbench with sample data</summary>
 
-![Weixin Bridge workbench with a conversation list and My files, shown with sample data](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workbench-preview.png)
+![Weixin Bridge workbench with a conversation list and My files, shown with sample data](./docs/assets/workbench-preview.png)
 
 </details>
 

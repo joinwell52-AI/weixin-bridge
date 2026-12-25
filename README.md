@@ -10,7 +10,7 @@
 <p align="center">微信桥是一个开源 MCP 工具。手机上发消息，电脑接着做。使用 Codex 桌面队列时，做好的文件还能发回微信。</p>
 
 <p align="center">
-  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/gh-pages/weixin-bridge-workbench.jpg" width="210" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
+  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="210" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
   <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 微信桥，你的AI工作台！ (1:00)</a></strong><br>
   <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">实测图文与附件｜调查报告、Excel 价格表</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 微信桥操作实测 (1:07)</a>
 </p>
@@ -35,8 +35,8 @@
 在电脑上给 Alex 添加「团队知识库」，手机上就能从「常用工作」直接打开。每个微信账号都有独立首页。下图使用示例账号，点击截图可放大。
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-desktop-zh.png"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-desktop-zh.png" width="460" alt="电脑端为 Alex 配置团队知识库并预览手机首页"></a>
-  <a href="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-mobile-zh.png"><img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workspace-mobile-zh.png" width="295" alt="手机端常用工作第一项为团队知识库"></a>
+  <a href="./docs/assets/workspace-desktop-zh.png"><img src="./docs/assets/workspace-desktop-zh.png" width="460" alt="电脑端为 Alex 配置团队知识库并预览手机首页"></a>
+  <a href="./docs/assets/workspace-mobile-zh.png"><img src="./docs/assets/workspace-mobile-zh.png" width="295" alt="手机端常用工作第一项为团队知识库"></a>
 </p>
 
 1. **选账号。** 在主管理端对 AI 说「微信桥设置」，打开「个人工作台」，在「编辑对象」中选择要使用这个应用的微信账号。
@@ -79,7 +79,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 [多模型群聊](#codexmm) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [快速安装](#快速安装与连接) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
 
-![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/weixin-bridge-promo.png)
+![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](./docs/assets/weixin-bridge-promo.png)
 
 <a id="codexmm"></a>
 
@@ -268,7 +268,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 <details>
 <summary>查看工作台实图</summary>
 
-![微信桥个人工作台，显示对话列表和我的文件，使用演示数据](https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/workbench-preview.png)
+![微信桥个人工作台，显示对话列表和我的文件，使用演示数据](./docs/assets/workbench-preview.png)
 
 </details>
 
