@@ -19,7 +19,7 @@
 
 Keep your computer awake and online with Codex running. CodexMM is optional. Use it to give different assistants different models for group tasks.
 
-If this helped, consider starring the project. If you get stuck, tell us which client you used and which step failed.
+If you get stuck, tell us which client you used and which step failed.
 
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>

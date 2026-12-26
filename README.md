@@ -19,7 +19,7 @@
 
 电脑需保持唤醒、联网，Codex 需保持运行。个人续聊无需另装 CodexMM。想让不同模型分工，可以再看[多模型群聊](#codexmm)。
 
-如果这个小实验帮到了你，欢迎点一下右上角的 Star。遇到问题，请在下方反馈使用的客户端和卡住的步骤。
+遇到问题，请在下方反馈使用的客户端和卡住的步骤。
 
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
