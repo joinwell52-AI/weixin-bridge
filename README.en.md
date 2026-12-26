@@ -1,25 +1,44 @@
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.md">简体中文</a> &nbsp; | &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md">English</a></strong></p>
 
-<p align="center"><em>You found your way here, whether by chance or by fate. A single star will be the bond we share forever. Thank you for that fleeting glance back.</em></p>
-
-<p align="center">
-  <img src="./docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="220">
-</p>
+<p align="center"><img src="./docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="144"></p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
-<p align="center"><strong>Continue your desktop Codex or Cursor conversation from WeChat.</strong></p>
-<p align="center">Weixin Bridge is an open-source MCP tool. Send instructions from your phone while your computer does the work. The Codex desktop queue can also send files back to WeChat.</p>
+<p align="center"><strong>One computer, one AI workstation. Keep working in WeChat.</strong></p>
+
+Weixin Bridge is an open-source MCP tool that connects your personal WeChat account to the AI assistants already configured on your computer.
+
+- **For individuals:** Continue an existing Codex or Cursor conversation away from your desk. With a supported Codex desktop queue, receive completed reports, spreadsheets and other files in WeChat.
+- **For teams:** One person installs and maintains the bridge. Authorized teammates use shared assistants from their own WeChat accounts while project files stay on the workstation under access controls. Mention multiple assistants in a bridge-managed room to divide up work.
+- **Mobile workspace:** Browse connected chats, exchange files and open authorized reports, websites and forms from your phone.
+
+<p align="center"><strong><a href="#install-with-ai">Get started</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 67-second demo (Mandarin)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">Team workspace walkthrough (English)</a> &nbsp; · &nbsp; <a href="docs/user-manual.en.md">User guide</a></strong></p>
+
+<a id="install-with-ai"></a>
+
+## Install with one request to your AI
+
+Copy this one request into a desktop AI assistant that can run local commands and configure MCP, such as Codex with the appropriate permissions:
+
+```text
+Please install and configure Weixin Bridge for me: https://github.com/joinwell52-AI/weixin-bridge
+```
+
+The assistant can follow the repository instructions to check Node.js, install the MCP server and configure your host. Reload MCP if needed. In the chat you want to connect, ask to connect WeChat using a personal route, scan the QR code with your own WeChat account, confirm the authorization and send "Hello". You must authorize the first connection yourself.
+
+If your assistant cannot install software or configure MCP, follow the [manual setup](#manual-install). CodexMM is optional for personal chats. Keep the computer awake, online and the relevant host running. See [integration options](#choose-an-integration) for host-specific capabilities and requirements.
+
+**First test:** Ask Codex on your computer to draft three numbered paragraphs. From WeChat, ask it to remove the second paragraph and send the rest as a TXT file. Open the file on your phone, check that only paragraphs one and three remain, and confirm the exchange in your original desktop chat.
 
 <p align="center">
-  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="210" alt="Weixin Bridge, your AI workspace (1:00, in Mandarin)"></a><br>
-  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ Weixin Bridge, your AI workspace (1:00, in Mandarin)</a></strong><br>
-  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Walkthrough, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, in Mandarin)</a>
+  <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="210" alt="Weixin Bridge, your AI workspace (1:00, in Mandarin)"></a><br>
+  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">▶ Weixin Bridge, your AI workspace (1:00, Mandarin) · English walkthrough</a></strong><br>
+  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Field test, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, Mandarin)</a>
 </p>
 
-**Try it**　[Connect your personal WeChat account](#quick-start--installation). Ask Codex on your computer to draft three paragraphs. Then send “Remove the second paragraph and send me the rest as a TXT file” in WeChat. Open the file on your phone and check that paragraphs one and three remain.
-
-Keep your computer awake and online with Codex running. CodexMM is optional. Use it to give different assistants different models for group tasks.
+Team members need individual WeChat authorization. Bridge-managed rooms are separate from native WeChat groups, and model/subscription usage is subject to provider terms. Web pages, forms and large-file access require a reachable HTTPS relay.
 
 If you get stuck, tell us which client you used and which step failed.
+
+<p align="center"><em>Whether chance or fate brought you here, a single star can be a lasting bond between us. Thank you for taking a moment to look.</em></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm version" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
@@ -267,6 +286,16 @@ A single Weixin Bridge service can host multiple bound WeChat accounts and clean
 > **Note**: Each WeChat account must send at least one inbound message to activate its session before receiving room invites or relayed messages. See [multi-account-room-spec.md](docs/multi-account-room-spec.md) for the full specification.
 
 ## Quick Start & Installation
+
+<a id="manual-install"></a>
+
+**Manual setup (Node.js 22.13 or later)**
+
+```sh
+npm install -g --ignore-scripts weixin-bridge-mcp
+```
+
+Add a local stdio MCP server to your desktop host, using `weixin-bridge-mcp` as its command. Reload MCP if required, then follow the pairing steps below. If the host cannot register the server itself, use its MCP settings.
 
 ### One-step pairing in an MCP host (recommended)
 
