@@ -29,11 +29,11 @@ export function policyFor(db,w,h){
  return {...p,files:!!(p.files&&w.files&&h.mediaDirectory)};
 }
 // Extra authority is private to persisted items. No MCP argument can opt in.
-export function taskPolicy(db,h,row,request){
+export function taskPolicy(db,h,row,request,resend=false){
  const w=db.prepare(`SELECT w.*,p.due,p.n,p.name,r.kind,p.status AS part FROM task_parts p JOIN task_runs r ON r.id=p.run
  JOIN task_watch w ON w.id=r.watch WHERE p.request=? AND w.epoch=? AND w.host=? AND w.account=?`).get(request,row.epoch,h.id,row.id);
  if(!w)return;
- const p=policyFor(db,w,h);return {...p,enabled:!!(p.enabled&&['pending','quiet','queued','retry','sending'].includes(w.part)),
+ const p=policyFor(db,w,h);return {...p,enabled:!!(p.enabled&&(resend||['pending','quiet','queued','retry','sending'].includes(w.part))),
  due:w.due,route:w.route,kind:w.kind};
 }
 export function begin(db,w,turn,time){

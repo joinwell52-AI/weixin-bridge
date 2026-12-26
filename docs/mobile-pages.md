@@ -60,7 +60,7 @@ args = ['--env-file=C:\path\to\channel.env', 'E:\path\to\weixin-bridge-mcp\core\
 WX_CONVERSATION_FORMS_ENV = 'C:\path\to\forms.env'
 ```
 
-配置后重新连接宿主或重开 Codex，即可在 `weixin-bridge-mcp` 下发现全部 12 个工具（原有 6 个微信通信工具 + 6 个表单与文件工具）。当前已运行的旧会话可能仍使用启动时载入的 MCP 定义。若 `WX_CONVERSATION_FORMS_ENV` 指向的文件缺失或配置无效，统一入口会在 `stderr` 输出诊断信息（不含凭据和文件内容）并继续提供 6 个基础通信工具；若表单发布服务暂时离线，工具列表保持不变，调用表单工具会返回 `form_service_unavailable`，待发布服务恢复后可直接重试。
+配置后重新连接宿主或重开 Codex，即可在 `weixin-bridge-mcp` 下发现全部 13 个工具（原有 7 个微信通信工具 + 6 个表单与文件工具）。当前已运行的旧会话可能仍使用启动时载入的 MCP 定义。若 `WX_CONVERSATION_FORMS_ENV` 指向的文件缺失或配置无效，统一入口会在 `stderr` 输出诊断信息（不含凭据和文件内容）并继续提供 7 个基础通信工具；若表单发布服务暂时离线，工具列表保持不变，调用表单工具会返回 `form_service_unavailable`，待发布服务恢复后可直接重试。
 
 > **兼容用法**：旧独立入口 `weixin-forms`（`codex mcp add weixin-forms -- node "--env-file=$wxFormsEnv" $wxFormsEntry`）继续保留支持，供尚未合并配置的旧宿主使用；新部署建议直接使用统一入口 `weixin-bridge-mcp`。
 
@@ -69,7 +69,7 @@ WX_CONVERSATION_FORMS_ENV = 'C:\path\to\forms.env'
 1. **备份配置**：先备份宿主的 MCP 配置文件（例如 Codex 的 `config.toml`）以及当前服务启动脚本。
 2. **统一版本并重启发布服务**：将 `weixin-bridge-mcp` 升级到包含统一入口的同一版本，确认通道服务与 `forms-entry.mjs serve` 使用该版本启动，继续复用原 `channel.env`、`forms.env` 及数据目录。
 3. **切换并验证**：在 `weixin-bridge-mcp` 的 `env` 中补充 `WX_CONVERSATION_FORMS_ENV` 指向现有 `forms.env`。先**禁用**（暂不删除）旧 `weixin-forms` 条目，避免宿主同时发现两组同名表单工具；若宿主有按 MCP 名称绑定的工具授权或工作流，将 `weixin-forms` 下的授权迁至 `weixin-bridge-mcp`。
-4. **迁移验收**：重连宿主确认 `weixin-bridge-mcp` 列出 12 个工具，验证微信收发、新建/回读迁移前表单记录、文件分享、「我的文件」和工作台均可正常访问后，再移除旧 `weixin-forms` 条目。
+4. **迁移验收**：重连宿主确认 `weixin-bridge-mcp` 列出 13 个工具，验证微信收发、新建/回读迁移前表单记录、文件分享、「我的文件」和工作台均可正常访问后，再移除旧 `weixin-forms` 条目。
 5. **回滚方式**：若需回退，恢复备份的宿主 MCP 配置并切回原启动版本即可，原有微信配对、SQLite、表单记录和个人文件均保持兼容。
 
 ### 指定表单保存目录

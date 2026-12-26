@@ -186,7 +186,7 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     } finally { await mcp.close(); }
   };
   const servers = [
-    ['core/server.mjs', { WX_MCP_PORT: '18771', WX_MCP_TOKEN: secret }, 6],
+    ['core/server.mjs', { WX_MCP_PORT: '18771', WX_MCP_TOKEN: secret }, 7],
     ['adapters/conversation/forms-entry.mjs', { WX_FORM_CONFIG: formsMcpConfig, WX_FORM_CAPABILITY: secret }, 6],
     ['weixin-mcp/server.mjs', { CFM_WEIXIN_PORT: '18772', CFM_WEIXIN_CAPABILITY: secret }, 8]
   ];

@@ -411,7 +411,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
       });
     }
     console.log(t('微信桥表单发布服务已就绪。', 'The Weixin Bridge form service is ready.'));
-    onReady?.(formLinkTtlSeconds, publisher.saveOutput, tunnel ? ()=>relayProbe.ensure(relay.origin) : undefined);
+    onReady?.(formLinkTtlSeconds, publisher.saveOutput, tunnel ? ()=>relayProbe.ensure(relay.origin) : undefined, publisher.readOutput);
     if (signal) {
       try { await once(signal, 'abort', { signal }); }
       catch (error) { if (!signal.aborted) throw error; }

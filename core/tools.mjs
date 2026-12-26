@@ -31,6 +31,9 @@ const event = object({
 const result = object({
   ...scope, delivery_id: id, request_id: id,
   state: deliveryState,
+  resend_of: id, original_delivery_id: id, confirmation_id: id, requested_at: cursor, source: id,
+  warning: text(400), my_files: text(160),
+  attempts: array(object({delivery_id:id,state:deliveryState,resend_of:id,requested_at:cursor,source:id},['delivery_id','state'])),
   links: object({allowed:cursor, filtered:cursor, reasons:object({disabled:cursor, https_required:cursor,
     invalid_url:cursor, credentials:cursor, origin_denied:cursor},[])}),
   reconciliation: choices('unsupported', 'confirmed', 'unverified')
@@ -59,6 +62,8 @@ export const tools = [
   ['weixin_send_message', 'Text may contain multiple HTTPS URLs. Check links.allowed, links.filtered and links.reasons in receipts. Queue text, an approved HTTPS link, an image or a file to an authorized conversation. Reuse request_id to retry. For authorized notifications omit reply_to and specify notification_type (completion, scheduled, alert, approval or progress). Pass notification_route with the registered source route ID for automatic attribution. Send the original .xlsx attachment for WeChat preview. Never convert it to PDF unless explicitly requested, even if link sharing is unavailable.',
     object({ ...scope, request_id: id, reply_to: id, notification_type: choices('completion','scheduled','alert','approval','progress'), notification_route: text(256), room_assistant: text(24), content },
       ['account_id', 'conversation_id', 'request_id', 'content']), result],
+  ['weixin_resend_message', 'Only after explicit user confirmation. Resend an existing personal delivery without rerunning work. Pass the latest delivery_id as resend_of and reuse one confirmation_id for duplicate clicks. Unknown may already have arrived. Check My files first.',
+    object({...scope,resend_of:id,confirmation_id:id}),result],
   ['weixin_delivery_status', 'Read the delivery state by delivery ID. Accepted means upstream accepted the send.',
     object({ ...account, delivery_id: id }), result],
   ['weixin_download_attachment', 'Download an authorized inbound attachment by its event and attachment IDs.',
@@ -69,6 +74,7 @@ export const tools = [
 }));
 
 const chineseDescriptions = {
+  weixin_resend_message: '仅在用户明确确认补发后调用。先查投递状态，未知可能已送达，有原件优先提示「我的文件」。resend_of 填最后一次个人投递 ID，同一次确认重试沿用 confirmation_id。不得重跑原任务。',
   weixin_channel_status: '列出已授权的微信账号和通道能力。选择账号时展示称呼（preferred_name）、账号编号和状态，未设置称呼时标明未设置。',
   weixin_read_events: '按游标读取消息和已授权的附件引用。省略 cursor 可从上次确认的位置继续。设置 wait_ms 可静默等待。个人聊天传 window_title。群聊请使用独立聊天窗口，并传该群聊的 room:<ID> 作为 window_id。',
   weixin_ack_events: '确认已处理到指定游标的全部消息。',

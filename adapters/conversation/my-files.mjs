@@ -795,5 +795,18 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
     return true;
   }
 
-  return { open, openWorkbenchEntry, handle, workbench, title, saveAttachment };
+  function readArchive(key,id){
+    const receipt=getArchive(id);
+    if(!receipt||receipt.size>mediaLimit)return;
+    const folder=personalFolder(key);
+    const item=listedFiles(folder).find(f=>sameFile(fileStat(join(folder,f.name)),receipt));
+    if(!item)return;
+    const {fd,info}=openListedFile(folder,item,mediaLimit);
+    try{
+      if(info.size!==receipt.size||!sameFile(fstatSync(fd,{bigint:true}),receipt))return;
+      const data=Buffer.alloc(info.size);
+      if(readSync(fd,data,0,data.length,0)===data.length)return data;
+    }finally{closeSync(fd)}
+  }
+  return { open, openWorkbenchEntry, handle, workbench, title, saveAttachment, readArchive };
 }

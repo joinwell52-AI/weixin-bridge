@@ -434,6 +434,13 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
       download: async () => source });
   }
 
+  function readOutput({account,epoch,id,name}){
+    const key=bindings.find(b=>b.id===account)?.libraryKey?.(epoch);
+    if(!key)return;
+    const archive=createHash('sha256').update(JSON.stringify(['output',key,epoch,id,name])).digest('hex');
+    return myFiles.readArchive(key,archive);
+  }
+
   async function openMyFiles(args) {
     const { binding, event } = fileEntryEvent(args);
     if (!filesRoot || !binding.libraryKey?.(event.epoch)) throw error('files_unavailable');
@@ -571,7 +578,7 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
       ...(submission && { values: submission.values, submitted_at: submission.submitted_at, ...(selection && {product_selection:selection}) }), ...(saved_file && { saved_file }) };
   }
 
-  return { browser, publish, publishFile, saveOutput, openMyFiles, openWorkbench, saveMyFile, readResult, idle: () => Promise.allSettled(pendingExports.values()) };
+  return { browser, publish, publishFile, readOutput, saveOutput, openMyFiles, openWorkbench, saveMyFile, readResult, idle: () => Promise.allSettled(pendingExports.values()) };
 
   async function prepareReview(binding, event, args, title, base, existing, pageLanguage) {
     let page;

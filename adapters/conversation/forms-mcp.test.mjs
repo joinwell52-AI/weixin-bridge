@@ -45,7 +45,7 @@ async function connectStdio(entry, env, { captureStderr = false } = {}) {
   return { client, getStderr: () => stderr };
 }
 
-test('基础模式仅列出 6 个微信通信工具并隔离表单工具名', async t => {
+test('基础模式仅列出 7 个微信通信工具并隔离表单工具名', async t => {
   const channelServer = await startHttpMock((req, res, body) => {
     assert.equal(req.headers.authorization, 'Bearer ' + channelSecret);
     assert.equal(req.url, '/v1/tools');
@@ -75,7 +75,7 @@ test('基础模式仅列出 6 个微信通信工具并隔离表单工具名', as
   assert.deepEqual(unknown.structuredContent, { code: 'invalid_arguments' });
 });
 
-test('统一入口启用表单扩展后列出 12 个工具、跟随语言配置并正确路由且不覆盖通道凭据', async t => {
+test('统一入口启用表单扩展后列出 13 个工具、跟随语言配置并正确路由且不覆盖通道凭据', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'wxbr-unified-mcp-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -122,8 +122,8 @@ test('统一入口启用表单扩展后列出 12 个工具、跟随语言配置�
 
   const { tools } = await client.listTools();
   const expectedTools = [...listTools('en'), ...listFormTools('en')];
-  assert.equal(tools.length, 12);
-  assert.equal(new Set(tools.map(tool => tool.name)).size, 12);
+  assert.equal(tools.length, 13);
+  assert.equal(new Set(tools.map(tool => tool.name)).size, 13);
   assert.deepEqual(tools.map(tool => tool.name), expectedTools.map(tool => tool.name));
   for (const [index, tool] of tools.entries()) {
     if (tool.name === 'weixin_send_message') {
@@ -217,7 +217,7 @@ test('显式表单配置损坏或缺失时回退到 6 个基础工具且诊断�
   }
 });
 
-test('表单服务离线时保留 12 个工具并返回 form_service_unavailable，恢复后可直接重试', async t => {
+test('表单服务离线时保留 13 个工具并返回 form_service_unavailable，恢复后可直接重试', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'wxbr-offline-forms-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
 
@@ -239,7 +239,7 @@ test('表单服务离线时保留 12 个工具并返回 form_service_unavailable
   });
   t.after(() => client.close());
 
-  assert.equal((await client.listTools()).tools.length, 12);
+  assert.equal((await client.listTools()).tools.length, 13);
 
   const offline = await client.callTool({ name: 'weixin_open_workbench', arguments: { event: '0123456789ab' } });
   assert.equal(offline.isError, true);

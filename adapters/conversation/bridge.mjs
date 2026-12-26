@@ -238,19 +238,22 @@ export function createConversationBridge({ store, channel, ask, account, convers
         return;
       }
     }
+    const active=jobs.get(id);
+    if(!active || active.waitingSince!==undefined)return;
     const timer=setTimeout(() => {
       timers.delete(id);
       try {
         const latest=get('message',id);
         if (!['queued','running'].includes(latest?.state) || get('wait_notice',id) || get('queue_notice',id)) return;
         const job=jobs.get(id);
-        const queued=job?.waitingSince!==undefined || (!job && [...jobs.values()].some(j=>j.key===latest.targetKey));
-        const message=queued ? t('消息正在排队，轮到后会在这里回复。','Your message is queued. I’ll reply here when it’s your turn.')
-          : t((assistantName || '微信桥')+'正在处理，请稍候。',(assistantName || 'Weixin Bridge')+' is working on your message.');
+        const queued=!job || job.waitingSince!==undefined;
+        // 消息还在排队时不发任何提示，轮到自己并开始处理后才按需提示。
+        if (queued) return;
+        const message=t((assistantName || '微信桥')+'正在处理，请稍候。',(assistantName || 'Weixin Bridge')+' is working on your message.');
         put('wait_notice',id,true);
         void notify(id,message);
       } catch { /* A failed notice must never interrupt the answer. */ }
-    }, Math.max(0,item.receivedAt+noticeDelay+1-Date.now()));
+    }, Math.max(0,active.processingSince+noticeDelay+1-Date.now()));
     timer.unref?.();
     timers.set(id,timer);
   }
@@ -382,8 +385,14 @@ export function createConversationBridge({ store, channel, ask, account, convers
         const onQueued = hostReceipt => put('message', id, { ...item, state: 'running', beforeDispatch:false, hostQueued: true,
           ...(hostReceipt && { hostReceipt }) });
         const onTurnState = state => {
-          if (state === 'waiting' && get('message', id)?.hostQueued) job.waitingSince ??= Date.now();
-          else delete job.waitingSince;
+          if (state === 'waiting' && get('message', id)?.hostQueued) {
+            job.waitingSince ??= Date.now();
+            cancelNotice(id);
+          } else if(job.waitingSince!==undefined) {
+            delete job.waitingSince;
+            job.processingSince=Date.now();
+            if(!item.connectionNotice)scheduleNotice(id,item);
+          }
         };
         const onModel = showModel ? value => {
           model = confirmedConversationModel(value) ?? t('模型未确认', 'Model unconfirmed');
@@ -642,8 +651,9 @@ export function createConversationBridge({ store, channel, ask, account, convers
           continue;
         }
         if ([...jobs.values()].some(job => job.key === item.targetKey)) continue;
-        const job = { key: item.targetKey };
+        const job = { key: item.targetKey, processingSince:Date.now() };
         jobs.set(id, job);
+        if(!item.connectionNotice)scheduleNotice(id,item);
         job.completion = run(id, item, target, recover, job).finally(() => { cancelNotice(id); jobs.delete(id); });
         job.completion.catch(() => {});
       }

@@ -63,7 +63,10 @@ Windows 默认使用 `%LOCALAPPDATA%\Weixin-Bridge\language.json`，由语言工
 | `weixin_read_events` | `account_id`，可选 `cursor`、`limit`、`wait_ms`、`window_id`、`window_title` | `events[]`、`next_cursor`。默认从已确认位置读取 20 条，最多 100 条。队列为空时可通过 `wait_ms` 等待，最长 20 秒；传入 `window_title`（可选 `window_id`）可把当前聊天绑定为一条独立可切换线路。 |
 | `weixin_ack_events` | `account_id`、`cursor`，可选 `window_id`、`window_title` | 已确认位置 `cursor`。确认到指定位置前的事件均已处理，重复确认安全。带窗口参数时确认的是该聊天线路的游标。 |
 | `weixin_send_message` | `account_id`、`conversation_id`、`request_id`、`content`，可选 `reply_to` | `delivery_id`、`account_id`、`conversation_id`、`request_id`、`state`。 |
-| `weixin_delivery_status` | `account_id`、`delivery_id` | 同投递回执，可附 `reconciliation`。 |
+| `weixin_delivery_status` | `account_id`、`delivery_id` | 原投递与补发各有状态。可附 `reconciliation`、`attempts`、`warning`、`my_files`。 |
+| `weixin_resend_message` | `account_id`、`conversation_id`、`resend_of`、`confirmation_id` | 用户明确确认后，按最后一次个人投递 ID 补发。新回执含 `resend_of`、`original_delivery_id`、`requested_at`（毫秒）、`source`。 |
+
+同一请求网络重试沿用原 `request_id`，不调用补发工具。结果未知时先提示用户核对微信和「我的文件」。确认后为这次操作生成稳定的 `confirmation_id`，重复提交沿用它。桥侧分配新的请求和投递 ID，按投递 ID 分别对账。即使确认标识不同，同一个父投递也只能产生一条补发。再次主动补发需用户重新确认最新投递。旧记录可查询，缺少来源时不允许补发。
 | `weixin_download_attachment` | `account_id`、`event_id`、`attachment_id` | 附件类型、文件名、已下载的本机路径和实际字节数。 |
 
 事件含 `event_id`、`message_id`、`account_id`、`conversation_id`、`time_ms`、`content`、`can_reply`。平台没有提供时间时 `time_ms` 为 0。回复用原事件的 `event_id` 作为 `reply_to`。内容格式为 `{"type":"text","text":"..."}` 或 `{"type":"link","url":"https://...","title":"..."}`，标题可省略。文本可在原段落中包含多个 HTTPS 网址。使用「微信桥设置 → 链接管理」设置默认权限或按微信账号覆盖。默认允许所有 HTTPS 链接，仍过滤含登录凭据、格式无效或使用其他协议的地址。已保存的全局或账号规则继续有效。白名单按协议、域名和端口精确匹配，包含宿主授权和用户添加的来源。禁止链接也会阻止工作台等独立链接。单独的 link 类型被拒时仍返回 origin_denied。正文链接被过滤时保留其他文字，回执 links.allowed 和 links.filtered 分别统计保留和过滤的数量，links.reasons 按 disabled、https_required、invalid_url、credentials、origin_denied 计数，不回显网址。queued 表示排队，需用 weixin_delivery_status 核实最终状态。桥接通道把标题和 URL 作为文字发送，点击行为由微信决定。

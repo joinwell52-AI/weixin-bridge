@@ -48,11 +48,11 @@
 
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
-## 0.3.2 新功能 · What's new
+## 0.3.3 新功能 · What's new
 
-在「微信桥设置 → 个人工作台」选择微信账号，为每个人配置常用应用。手机首页只显示入口，点开工具后可返回工作台。自建转发连续失败时自动恢复。多宿主升级请阅读[共享与初始化说明](#一台电脑一个工作站)。
+在个人线路发「投递记录」，查状态、找原件，确认后按编号补发。排队期间不发提示。多宿主升级请阅读[共享与初始化说明](#一台电脑一个工作站)。
 
-Customize the workspace for each WeChat account. Open tools on demand and return home in one tap. Self-hosted relays now recover automatically. [English guide](https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md).
+Send `/deliveries` on a personal route to check results and confirm a resend. Queued messages wait silently. [English guide](https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md).
 
 ## 快速上手 · Quick start
 
@@ -136,7 +136,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.2 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.2/weixin-bridge-mcp-0.3.2.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.2)。
+- **离线安装包** — [下载 0.3.3 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.3/weixin-bridge-mcp-0.3.3.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.3)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -152,7 +152,16 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 - **重发文章**　发「@小桥 再发一次 HTML」，取回这位助手在本群分享的最近一篇 HTML 文章。私聊文件不会自动带进群。
 - **手机预览**　在「我的文件」中可预览最大 16 MiB 的 HTML。普通网页仅静态展示，禁用脚本和外部资源。只有通过模板校验的微信桥文章可运行内置试算器。下载原件后请只打开可信文件。
 
-### 微信桥 0.3.2
+### 微信桥 0.3.3
+
+**个人线路投递记录与补发**
+
+1. 在微信个人线路发送「投递记录」，查看本线路最近 8 条个人投递。每条显示编号、状态和摘要。「已受理」只表示平台已接收请求，不能证明手机已收到或已读。
+2. 结果未知时先检查微信。附件投递失败或未确认时，已启用的个人工作台会尝试保存原件。记录中有文件名时可发「我的文件」下载。工作台离线、空间不足或权限失效时可能无法保存。
+3. 确认需要再发时，发送 `补发 1a2b3c4d`，把示例编号换成记录中的 8 位编号。补发可能造成重复收件。同一编号重复确认只创建一次补发，后续请查最新记录。箭头指向上一次投递，原任务不会重新执行。
+4. 群聊、审批请求、历史版本未记录来源的消息不通过此入口补发。原件不可用、文件内容变化或权限不符时停止。渠道不支持回查时，原结果保持未知。
+
+排队期间不发送等待提示。开始处理后，耗时超过 10 秒才按需提示一次。升级时保留原数据目录，重启后台并重新加载 MCP。
 
 **个人工作台**
 
@@ -347,7 +356,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.2) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.3) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -355,7 +364,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.2'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.3'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
@@ -394,9 +403,9 @@ Set-Location (Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App')
 
 已有绑定时，同一命令会沿用授权直接启动。授权过期时，停止该数据目录的旧服务，用 `connect <账号别名> --repair` 拉起扫码流程。用原微信确认后继续使用原会话、已登记线路及称呼。欢迎语是否在手机上显示，以原微信会话为准。
 
-**只注册一次，按聊天分线路，表单按需启用。** 在 Antigravity IDE、Cursor、Codex 或其他支持本地 stdio MCP 的宿主里只需注册一次 `weixin-bridge-mcp`（安装目录的 `core/server.mjs`）。每个聊天窗口调用 `weixin_read_events` 时传入各自的 `window_title`（可选 `window_id`）即可注册为独立可切换线路、各自维护游标与等待锁。使用显式 `WX_MCP_PORT` 和 `WX_MCP_TOKEN` 连接通用通道服务时，基础配置提供 6 个微信通信工具，同一服务支持配置多个宿主和账号。
+**只注册一次，按聊天分线路，表单按需启用。** 在 Antigravity IDE、Cursor、Codex 或其他支持本地 stdio MCP 的宿主里只需注册一次 `weixin-bridge-mcp`（安装目录的 `core/server.mjs`）。每个聊天窗口调用 `weixin_read_events` 时传入各自的 `window_title`（可选 `window_id`）即可注册为独立可切换线路、各自维护游标与等待锁。使用显式 `WX_MCP_PORT` 和 `WX_MCP_TOKEN` 连接通用通道服务时，基础配置提供 7 个微信通信工具，同一服务支持配置多个宿主和账号。
 
-需要即页表单、文件链接、「我的文件」和工作台工具时，按[手机表单文档](docs/mobile-pages.md#在-codex-当前对话生成并发出新表)启动表单发布服务，并在同一个 `weixin-bridge-mcp` 配置中补充 `WX_CONVERSATION_FORMS_ENV` 指向 `forms.env` 的绝对路径。重连宿主后，同一入口即自动列出全部 12 个工具；若未配置或配置无效，仍保留 6 个基础通信工具不受影响。
+需要即页表单、文件链接、「我的文件」和工作台工具时，按[手机表单文档](docs/mobile-pages.md#在-codex-当前对话生成并发出新表)启动表单发布服务，并在同一个 `weixin-bridge-mcp` 配置中补充 `WX_CONVERSATION_FORMS_ENV` 指向 `forms.env` 的绝对路径。重连宿主后，同一入口即自动列出全部 13 个工具；若未配置或配置无效，仍保留 7 个基础通信工具不受影响。
 
 通用工具以微信账号、会话、消息和附件标识工作。新宿主可先通过 tools/list 读取接口结构，再查询通道状态，按本账号获准的消息类型启用发送或附件操作。宿主自己的聊天 ID、任务 ID、审批规则写在适配器里。独立培训应用的测试覆盖只安装微信桥时的发现、收信、回复与查询回执。
 

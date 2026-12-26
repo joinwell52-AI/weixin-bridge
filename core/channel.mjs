@@ -1,3 +1,4 @@
+import {historySchema,deliveryHistory} from './delivery-history.mjs';
 import {linkSchema,linkPolicy,filterLinks,linkError} from './links.mjs';
 import bridgePackage from '../package.json' with {type:'json'};
 
@@ -32,7 +33,7 @@ const welcomeRequest = 'welcome';
 const contextualWelcomeRequest = 'welcome-on-first-message';
 
 export function openChannel(file, { notificationGrants, updates, fetchAttachment = fetchMedia, currentChat = false,
-  packetLimit = quotaLimit(), workspaceEnabled = false, language = defaultLanguage, routeGraceMs = 90_000 } = {}) {
+  saveOutput, readOutput, packetLimit = quotaLimit(), workspaceEnabled = false, language = defaultLanguage, routeGraceMs = 90_000 } = {}) {
   const db = new DatabaseSync(file);
   // Host registration and mobile commands write the same WAL as the iLink poller.
   db.exec('PRAGMA busy_timeout=3000');
@@ -45,6 +46,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     const waitingCols = db.prepare('PRAGMA table_info(waiting_windows)').all().map(col => col.name);
     if (waitingCols.length && !waitingCols.includes('route_key')) db.exec('DROP TABLE waiting_windows');
     db.exec(`
+    ${historySchema}
     ${notificationSchema}
     ${linkSchema}
     ${taskSchema}
@@ -619,9 +621,12 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     if (room.owner_account_id !== row.id &&
         get('SELECT 1 FROM room_route_chat_ids WHERE room_id=?', room.room_id)) fail('not_found');
   }
-  function publicDelivery({delivery_id,account_id,conversation_id,request_id,state,reconciliation}) {
+  const history=deliveryHistory({db,get,run,list,fail,checkContent,wakeDelivery,identifier,event,t,readOutput,
+    isExpired:id=>['expired','disabled'].includes(status.get(id))});
+  function publicDelivery(delivery) {
+    const {delivery_id,account_id,conversation_id,request_id,state,reconciliation}=delivery;
     const links = get('SELECT report FROM link_report WHERE delivery_id=?',delivery_id);
-    return {delivery_id,account_id,conversation_id,request_id,state,...(reconciliation && {reconciliation}),
+    return {delivery_id,account_id,conversation_id,request_id,state,...history.describe(delivery),...(reconciliation && {reconciliation}),
       ...(links && {links:JSON.parse(links.report)})};
   }
   function recordLinks(id, result, host, digest=null) {
@@ -813,6 +818,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     switch (command) {
       case 'operation_permission':
         answer=approvals.respond(row,text.trim(),time);
+        break;
+      case 'delivery_history':
+        answer=history.mobile(row,notificationGrants?.get('local'),text);
         break;
       case 'bridge_version':
       case 'bridge_update': {
@@ -1192,6 +1200,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           '/capabilities · Assistant features',
           '/members · Members and assistants',
           '/workbench · Chats and files',
+          '/deliveries · Check personal deliveries and confirm a resend',
           '/group history · Latest Q&A',
           '/group history 2 · Previous Q&A',
           '/group continue · Resume delivery',
@@ -1222,6 +1231,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           '【常用入口】',
           '「工作台」查看对话和文件',
           '「我的文件」打开个人文件夹',
+          '「投递记录」查个人投递，确认后按编号补发',
           '「成员」查看成员，群内还可看 AI',
           '「AI能力」查看当前线路功能',
           '「微信桥版本」「更新微信桥」',
@@ -1829,6 +1839,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         }
         return { cursor: Math.max(args.cursor, validRoute ? routeSub.ack : sub.ack) };
       }
+      if (name === 'weixin_resend_message') return publicDelivery(history.resend(row,host,args));
       if (name === 'weixin_delivery_status') {
         const delivery = get('SELECT * FROM deliveries WHERE epoch=? AND host=? AND delivery_id=?', row.epoch, host.id, args.delivery_id);
         if (delivery) return publicDelivery(delivery);
@@ -1899,6 +1910,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       try {
         run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', delivery_id, row.id, row.conversation,
           row.epoch, host.id, args.request_id, body, reply, 'queued');
+        if (!room) history.record(delivery_id,task?'task':generated?'desktop':'mcp',data);
         recordLinks(delivery_id,filtered,host,digest);
         if (data) run('INSERT INTO delivery_files VALUES (?,?)', delivery_id, data);
         if (!reply) {
@@ -1927,7 +1939,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         throw error;
       }
       wakeDelivery(row.id);
-      return publicDelivery({ delivery_id, account_id: row.id, conversation_id: row.conversation, request_id: args.request_id, state: 'queued' });
+      return publicDelivery(get('SELECT * FROM deliveries WHERE delivery_id=?',delivery_id));
     },
     waitForDelivery(id,signal) {
       if (outgoing.delete(id) || signal.aborted) return Promise.resolve();
@@ -1948,7 +1960,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     async drain(id, transport, grants, signal) {
       articles.sweep();
       const row = active(id);
-      const messages = list("SELECT * FROM deliveries WHERE epoch=? AND (state='queued' OR (state='unknown' AND reconciliation IS NULL)) ORDER BY rowid", row.epoch);
+      const messages = list(`SELECT * FROM deliveries WHERE epoch=? AND (state='queued' OR
+        (state='unknown' AND (reconciliation IS NULL OR reconciliation='unverified') AND NOT EXISTS
+        (SELECT 1 FROM delivery_lookup l WHERE l.id=deliveries.delivery_id AND l.due>?))) ORDER BY rowid`, row.epoch, Date.now());
       const combined = new Set();
       for (const item of messages) {
         if (signal?.aborted) break;
@@ -1967,6 +1981,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         };
         if (item.state === 'unknown') {
           if (!transport.lookup) { save('unknown', 'unsupported'); continue; }
+          // A read-only receipt lookup must never become a hot loop or a second send.
+          const tries=get('SELECT tries FROM delivery_lookup WHERE id=?',item.delivery_id)?.tries||0;
+          const due=Date.now()+Math.min(3600000,30000*2**Math.min(tries,7));
+          run('INSERT OR REPLACE INTO delivery_lookup VALUES (?,?,?)',item.delivery_id,tries+1,due);
           try {
             const state = await transport.lookup(item.delivery_id);
             if (state === 'accepted' || state === 'failed') save(state, 'confirmed');
@@ -2004,8 +2022,11 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         }
         const host = grants.get(item.host);
         if (!isBindingWelcome && !host?.accounts.includes(id)) { save('failed'); continue; }
+        let resendJob;
+        try { resendJob=history.validateQueued(row,host,item); }
+        catch { save('failed'); continue; }
         if (!isBindingWelcome && !item.reply) {
-          const job=taskPolicy(db,host,row,item.request_id);
+          const job=resendJob||taskPolicy(db,host,row,item.request_id);
           const policy=job||notificationPolicy(db,host,row);
           if(job&&!job.enabled){save('failed','task_revoked');continue;}
           if(job?.due>Date.now())continue;
@@ -2065,6 +2086,28 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           if (!file) { save('failed'); continue; }
           attachment = { type: content.type, name: content.name, data: Buffer.from(file.data) };
         }
+        async function offerFile(){
+          if(!attachment || roomReply || !host || !saveOutput || !workspaceEnabled || isBindingWelcome)return;
+          const m=history.info(item.delivery_id);
+          if(!m||m.parent||m.archive)return;
+          const current=()=>{
+            try{
+              const bound=active(id);
+              history.check(bound,grants.get(item.host),item);
+              return bound.epoch===row.epoch;
+            }catch{return false}
+          };
+          if(!current())return;
+          const data=attachment.data;
+          const stored=await saveOutput({account:id,epoch:row.epoch,id:item.delivery_id,active:current,
+            source:{name:attachment.name,size:data.length,copyTo:handle=>handle.writeFile(data)}});
+          if(!stored?.name||!current())return;
+          run('UPDATE delivery_history SET archive=? WHERE id=?',stored.name,item.delivery_id);
+          if(!item.reply)return;
+          const text=t('附件投递未确认。原件「'+stored.name+'」已保存，发送「我的文件」下载。补发可能重复。',
+            'Attachment unconfirmed. Send /files to download '+stored.name+'. A resend may duplicate it.');
+          if(queueSystemText(row,'archive-'+item.delivery_id,text,item.reply,host))wakeDelivery(id);
+        }
         save('sending');
         try {
           let rejected;
@@ -2099,6 +2142,8 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           }
           if (state === 'expired') break;
         } catch { save('unknown'); }
+        if(attachment && ['failed','unknown'].includes(get('SELECT state FROM deliveries WHERE delivery_id=?',item.delivery_id)?.state))
+          await offerFile().catch(()=>{});
       }
     }
   };

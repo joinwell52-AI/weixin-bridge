@@ -115,6 +115,7 @@ export function chatCommand(text) {
   if (workbenchCommand.test(text)) return 'workbench';
   if (myFilesCommand.test(text)) return 'files';
   if (welcomeCommand.test(text)) return 'welcome';
+  if (/^(?:投递记录|\/deliveries|(?:补发|\/resend)\s+[a-f0-9]{8})$/iu.test(text)) return 'delivery_history';
   if (/^(?:微信桥版本|\/bridge version)[？?。！.!]?$/iu.test(text)) return 'bridge_version';
   if (/^(?:更新微信桥|升级微信桥|\/bridge update)[。！!]?$/iu.test(text)) return 'bridge_update';
   if (helpCommand.test(text)) return 'help';

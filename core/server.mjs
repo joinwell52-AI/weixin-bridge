@@ -69,7 +69,7 @@ const windowTools = windowId && process.env.WX_CONVERSATION_CONFIG ? [{
     model: { type: 'string', minLength: 1, maxLength: 100, pattern: conversationModelPattern }
   } }
 }] : [];
-const routerOnlyTools = new Set(['weixin_read_events', 'weixin_ack_events', 'weixin_send_message']);
+const routerOnlyTools = new Set(['weixin_read_events', 'weixin_ack_events', 'weixin_send_message', 'weixin_resend_message']);
 const chatIdPattern = /^[A-Za-z0-9_.-]{1,128}$/u;
 const connectTool = {
   name: 'weixin_connect',

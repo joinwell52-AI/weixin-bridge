@@ -1035,6 +1035,12 @@ test('个人 Queue 大文件自动存入我的文件，单入口下载、重试�
   t.after(async()=>{await new Promise(r=>browser.close(r));store.close();await rm(directory,{recursive:true,force:true});});
   const bytes=Buffer.alloc(16*1024*1024+1,0);
   const archive=(id,source)=>publisher.saveOutput({account:'a',epoch:'a',active:()=>true,id,source});
+  const proof={account:'b',epoch:'b',id:'same',name:'result.txt'};
+  await publisher.saveOutput({...proof,active:()=>true,source:{name:proof.name,size:3,copyTo:h=>h.writeFile('abc')}});
+  assert.equal(publisher.readOutput(proof).toString(),'abc');
+  assert.equal(publisher.readOutput({...proof,epoch:'a'}),undefined);
+  await rm(join(root,fileUserKey('b'),'result.txt'));
+  assert.equal(publisher.readOutput(proof),undefined);
   let source;
   const bridge=createConversationBridge({store,account:'a',conversation:'chat',initialTarget:'test',
     targets:[{name:'test',sessionId:'own',kind:'codex-queue',workspace:directory}],

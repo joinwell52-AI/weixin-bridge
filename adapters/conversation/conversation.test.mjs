@@ -198,7 +198,7 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
   assert.notEqual(messages[4],messages[5]);
 });
 
-test('十秒内不提示，超时每条只提示一次，正式答复无需再 tick', async t => {
+test('十秒内不提示；排队消息静默等待；开始处理后才提示一次；正式答复无需再 tick', async t => {
   t.mock.timers.enable({ apis: ['Date','setTimeout'], now: 1000 });
   const store = openStore(':memory:');
   t.after(() => store.close());
@@ -227,21 +227,30 @@ test('十秒内不提示，超时每条只提示一次，正式答复无需再 t
       content: { type: 'text', text: '处理 ' + id } });
   }
   await bridge.tick();
+  const busyReplies = () => replies.filter(item => item.content.text.includes('正在处理')).map(item => item.reply_to);
   const queueReplies = () => replies.filter(item => item.content.text.includes('正在排队')).map(item => item.reply_to);
   assert.equal(turns.has('first'),true);
   t.mock.timers.tick(10000);
   assert.equal(replies.length,0);
   t.mock.timers.tick(1);
-  assert.deepEqual(queueReplies(), ['first', 'second']);
+  // 排队中的消息不再收到“消息正在排队”提示
+  assert.equal(replies.length,0);
   turns.get('first').phase('started');
   turns.get('first').done.resolve('第一条答复');
   await bridge.idle();
   assert.match(replies.at(-1).content.text,/第一条答复/);
   await bridge.tick();
   turns.get('second').phase('started');
+  await bridge.tick();
+  t.mock.timers.tick(10000);
+  assert.deepEqual(busyReplies(), []);
+  t.mock.timers.tick(1);
+  // 轮到第二条并开始处理后，才提示“正在处理”，且只提示一次
+  assert.deepEqual(busyReplies(), ['second']);
+  assert.deepEqual(queueReplies(), []);
   t.mock.timers.tick(6000);
   await bridge.tick();
-  assert.deepEqual(queueReplies(), ['first', 'second']);
+  assert.deepEqual(busyReplies(), ['second']);
   turns.get('second').done.resolve('第二条答复');
   await bridge.idle();
   await bridge.tick();

@@ -431,7 +431,11 @@ async function main() {
         channel?.invoke(configuration.grants.get('local'),'weixin_channel_status',{}).accounts
           .some(a=>a.account_id===id && a.state==='online'));
     }
-    channel = openChannel(join(directory, 'channel.sqlite'), { notificationGrants:configuration?.grants, updates, currentChat: setup && !adapter, workspaceEnabled, language });
+    let automaticWorkspace;
+    channel = openChannel(join(directory, 'channel.sqlite'), {
+      saveOutput: args=>automaticWorkspace?.saveOutput?.(args),
+      readOutput: args=>automaticWorkspace?.readOutput?.(args),
+      notificationGrants:configuration?.grants, updates, currentChat: setup && !adapter, workspaceEnabled, language });
     if (mode === 'revoke') {
       const credentials = storage(id);
       channel.revoke(id);
@@ -531,11 +535,10 @@ async function main() {
     accountsStarted = true;
     const accounts = new Set([...grants.values()].flatMap(host => host.accounts));
     for (const alias of accounts) startAccount(alias);
-    let automaticWorkspace;
     if (workspaceEnabled) {
       const { readWorkspaceRuntime, runDefaultWorkspace } = workspace;
       automaticWorkspace = () => readWorkspaceRuntime(directory);
-      jobs.push(runDefaultWorkspace({ registerOutput: save => { automaticWorkspace.saveOutput = save; }, channel, grant: grants.get('local'), directory,
+      jobs.push(runDefaultWorkspace({ registerOutput: (save,read) => { automaticWorkspace.saveOutput = save; automaticWorkspace.readOutput = read; }, channel, grant: grants.get('local'), directory,
         channelConfig: process.env.WX_MCP_CONFIG, signal: shutdown.signal, language,
         conversationEnv: profile ? process.env : undefined, handleWorkbenchCommands: !adapter,
         report: code => console.error(code === 'relay_rate_limited'
