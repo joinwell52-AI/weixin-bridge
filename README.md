@@ -1,25 +1,44 @@
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.md">简体中文</a> &nbsp; | &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md">English</a></strong></p>
 
-<p align="center"><em>既然你来过，或是偶然，或是注定。一颗星是我们永远的羁绊。谢谢你，你回眸的一秒。</em></p>
-
-<p align="center">
-  <img src="./docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="220">
-</p>
+<p align="center"><img src="./docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="144"></p>
 <h1 align="center">微信桥 · Weixin Bridge MCP</h1>
-<p align="center"><strong>出门后，在个人微信里接着用电脑上的 Codex 和 Cursor。</strong></p>
-<p align="center">微信桥是一个开源 MCP 工具。手机上发消息，电脑接着做。使用 Codex 桌面队列时，做好的文件还能发回微信。</p>
+<p align="center"><strong>一台电脑，一个 AI 工作站。用微信继续工作。</strong></p>
+
+微信桥是开源 MCP 工具，把个人微信连接到电脑上已经配置好的 AI 助手。
+
+- **个人使用：** 出门后选回原来的 Codex 或 Cursor 对话，继续工作；通过受支持的 Codex 桌面队列接收报告、表格等成品。
+- **团队使用：** 一人安装维护，多位获授权的成员用自己的微信使用共享助手；项目和工作资料集中在工作站，按授权访问。需要时可在微信桥协作房间中点名多个 AI 分工。
+- **手机工作台：** 查看对话、收发文件、打开获授权的报告、网页和表单。
+
+<p align="center"><strong><a href="#install-with-ai">立即安装</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 67 秒操作实测</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/">团队协作示例</a> &nbsp; · &nbsp; <a href="docs/user-manual.md">使用手册</a></strong></p>
+
+<a id="install-with-ai"></a>
+
+## 一句话，让 AI 帮你安装
+
+在能够执行本机命令和配置 MCP 的电脑端 AI 助手（如具备相应权限的 Codex）里，复制这句话：
+
+```text
+请帮我安装并配置微信桥：https://github.com/joinwell52-AI/weixin-bridge
+```
+
+AI 可按仓库说明检查 Node.js 版本、安装 MCP 并配置当前宿主。需要时重新加载宿主，在要接入的对话中说「连接微信，个人线路」，按提示用自己的微信扫码确认并发「你好」。首次连接需要本人授权。
+
+如果你的 AI 不具备本机安装或配置权限，使用[手工安装说明](#manual-install)即可。个人续聊无需另装 CodexMM；电脑和相应宿主需保持在线。不同宿主的能力和接入条件见[接入方式](#选择接入方式)。
+
+**第一次试用：** 在电脑 Codex 对话里写三段编号文字，再从手机微信说「删掉第二段，把剩下的存成 TXT 发我」。核对手机收到的文件只含第一、三段，并回到电脑原对话确认刚才的交流。
 
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="210" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
-  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 微信桥，你的AI工作台！ (1:00)</a></strong><br>
+  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 微信桥，你的 AI 工作台！(1:00)</a></strong><br>
   <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">实测图文与附件｜调查报告、Excel 价格表</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 微信桥操作实测 (1:07)</a>
 </p>
 
-**第一次试用**　[安装并连接个人微信](#快速安装与连接)。在电脑上让 Codex 写三段话，接着在微信里说「删掉第二段，把剩下的存成 TXT 发我」。打开文件，看看第一段和第三段还在不在。
-
-电脑需保持唤醒、联网，Codex 需保持运行。个人续聊无需另装 CodexMM。想让不同模型分工，可以再看[多模型群聊](#codexmm)。
+团队使用需逐个授权微信账号；协作房间不是原生微信群，AI 订阅和模型使用仍须符合服务商授权。网页、表单和大文件访问需要可用的 HTTPS 转发服务。
 
 遇到问题，请在下方反馈使用的客户端和卡住的步骤。
+
+<p align="center"><em>既然你来过，或是偶然，或是注定。一颗星是我们永远的羁绊。谢谢你，你回眸的一秒。</em></p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/weixin-bridge-mcp"><img alt="npm 版本" src="https://img.shields.io/npm/v/weixin-bridge-mcp?style=flat-square&amp;color=087c62"></a>
@@ -64,7 +83,9 @@ Send `/deliveries` on a personal route to check results and confirm a resend. Qu
 | **操作审批**　在微信确认电脑上的单次命令。只有一项时直接回复「同意」或「拒绝」。 | **Command approvals** — Reply with `/approve` or `/deny` for one request. Add the six-digit code if several are pending. |
 | **文件与表单**　收发图片和文件，在手机工作台填写表单。 | **Files and forms** — Exchange images and documents and fill out forms on your phone. |
 
-**首次安装 · First install** &nbsp; Node.js 22.13+
+<a id="manual-install"></a>
+
+**手工安装 · Manual install** &nbsp; Node.js 22.13+
 
 ```sh
 npm install -g --ignore-scripts weixin-bridge-mcp
@@ -80,8 +101,6 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 [多模型群聊](#codexmm) · [哪里可以找到微信桥](#哪里可以找到微信桥) · [快速安装](#快速安装与连接) · [功能说明书](docs/user-manual.md) · [验收记录](docs/acceptance.md)
 
 ![微信桥 · Weixin Bridge。在微信里与数字员工协作，电脑上通过工作台查看对话和个人文件。](./docs/assets/weixin-bridge-promo.png)
-
-<a id="codexmm"></a>
 
 ## 在微信里批准或拒绝电脑操作
 
@@ -109,6 +128,8 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 - **手机查看** 在微信发「工作台」，打开「我的通知」，查看接收类型、免打扰和最近五条通知的投递状态。提供来源线路的通知会显示线路名称。权限只在电脑端修改。
 
 先在个人线路发一条消息，再用电脑上的「发送测试通知」核对收件。免打扰按电脑时间计算，期间的通知会排队。定时任务由宿主安排，微信桥负责投递。平台受理后仍需在微信确认收件。
+
+<a id="codexmm"></a>
 
 ## 微信桥 + CodexMM｜在微信里和多个 AI 模型聊天
 
