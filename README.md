@@ -10,6 +10,12 @@
 - **团队使用：** 一人安装维护，多位获授权的成员用自己的微信使用共享助手；项目和工作资料集中在工作站，按授权访问。需要时可在微信桥协作房间中点名多个 AI 分工。
 - **手机工作台：** 查看对话、收发文件、打开获授权的报告、网页和表单。
 
+<p align="center">
+  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="320" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
+  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 微信桥，你的 AI 工作台！(1:00)</a></strong><br>
+  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">实测图文与附件｜调查报告、Excel 价格表</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 微信桥操作实测 (1:07)</a>
+</p>
+
 <p align="center"><strong><a href="#install-with-ai">立即安装</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 67 秒操作实测</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/">团队协作示例</a> &nbsp; · &nbsp; <a href="docs/user-manual.md">使用手册</a></strong></p>
 
 <a id="install-with-ai"></a>
@@ -27,12 +33,6 @@ AI 可按仓库说明检查 Node.js 版本、安装 MCP 并配置当前宿主。
 如果你的 AI 不具备本机安装或配置权限，使用[手工安装说明](#manual-install)即可。个人续聊无需另装 CodexMM；电脑和相应宿主需保持在线。不同宿主的能力和接入条件见[接入方式](#选择接入方式)。
 
 **第一次试用：** 在电脑 Codex 对话里写三段编号文字，再从手机微信说「删掉第二段，把剩下的存成 TXT 发我」。核对手机收到的文件只含第一、三段，并回到电脑原对话确认刚才的交流。
-
-<p align="center">
-  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="210" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
-  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 微信桥，你的 AI 工作台！(1:00)</a></strong><br>
-  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">实测图文与附件｜调查报告、Excel 价格表</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 微信桥操作实测 (1:07)</a>
-</p>
 
 团队使用需逐个授权微信账号；协作房间不是原生微信群，AI 订阅和模型使用仍须符合服务商授权。网页、表单和大文件访问需要可用的 HTTPS 转发服务。
 

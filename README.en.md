@@ -10,6 +10,12 @@ Weixin Bridge is an open-source MCP tool that connects your personal WeChat acco
 - **For teams:** One person installs and maintains the bridge. Authorized teammates use shared assistants from their own WeChat accounts while project files stay on the workstation under access controls. Mention multiple assistants in a bridge-managed room to divide up work.
 - **Mobile workspace:** Browse connected chats, exchange files and open authorized reports, websites and forms from your phone.
 
+<p align="center">
+  <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="320" alt="Weixin Bridge, your AI workspace (1:00, in Mandarin)"></a><br>
+  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ Weixin Bridge, your AI workspace (1:00, Mandarin)</a> · <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">English walkthrough</a></strong><br>
+  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Field test, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, Mandarin)</a>
+</p>
+
 <p align="center"><strong><a href="#install-with-ai">Get started</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 67-second demo (Mandarin)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">Team workspace walkthrough (English)</a> &nbsp; · &nbsp; <a href="docs/user-manual.en.md">User guide</a></strong></p>
 
 <a id="install-with-ai"></a>
@@ -27,12 +33,6 @@ The assistant can follow the repository instructions to check Node.js, install t
 If your assistant cannot install software or configure MCP, follow the [manual setup](#manual-install). CodexMM is optional for personal chats. Keep the computer awake, online and the relevant host running. See [integration options](#choose-an-integration) for host-specific capabilities and requirements.
 
 **First test:** Ask Codex on your computer to draft three numbered paragraphs. From WeChat, ask it to remove the second paragraph and send the rest as a TXT file. Open the file on your phone, check that only paragraphs one and three remain, and confirm the exchange in your original desktop chat.
-
-<p align="center">
-  <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="210" alt="Weixin Bridge, your AI workspace (1:00, in Mandarin)"></a><br>
-  <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">▶ Weixin Bridge, your AI workspace (1:00, Mandarin) · English walkthrough</a></strong><br>
-  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Field test, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, Mandarin)</a>
-</p>
 
 Team members need individual WeChat authorization. Bridge-managed rooms are separate from native WeChat groups, and model/subscription usage is subject to provider terms. Web pages, forms and large-file access require a reachable HTTPS relay.
 
