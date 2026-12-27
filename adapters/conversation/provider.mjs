@@ -142,9 +142,12 @@ function checkCodexThread(target, result) {
       relative(target.workspace, result.thread.cwd) !== '') throw new Error('host_session_mismatch');
 }
 
-async function modelForTurn(path, turnId) {
+export async function modelForTurn(path, turnId) {
   if (typeof path !== 'string' || !isAbsolute(path) || !path.endsWith('.jsonl') || typeof turnId !== 'string') return;
-  const input = createReadStream(path, { encoding: 'utf8' });
+  // Model attribution is optional. Never scan a multi-gigabyte rollout before delivery.
+  let start;
+  try { start=Math.max(0,statSync(path).size-4*1024*1024); } catch { return; }
+  const input = createReadStream(path, { encoding: 'utf8',start });
   const lines = createInterface({ input, crlfDelay: Infinity });
   let model;
   try {
@@ -376,7 +379,12 @@ async function queuedCodex(target, input, { approve, personalChat = false, queue
       }
       if(managed){
         const session=await peer.request('thread/resume',{threadId:target.sessionId,excludeTurns:true,
-          approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only'},60000);
+          approvalPolicy:'on-request',approvalsReviewer:'user',sandbox:'read-only'},60000).catch(error=>{
+          // A second writer cannot attach. Never downgrade an approval-bound route to unrestricted CLI.
+          if(error.cause?.code===-32600 && /already has an active writer/i.test(error.cause?.message))
+            throw Error('host_approval_writer_busy');
+          throw error;
+        });
         checkCodexThread(target,session);
         if(session.approvalPolicy!=='on-request'||session.approvalsReviewer!=='user'||session.sandbox?.type!=='readOnly'||
            !target.wechatApprovals)throw Error('host_approval_unavailable');

@@ -177,6 +177,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
   });
 
   const saveDeliveries = (id, deliveries) => put('message', id, {
+    ...(get('message',id)?.trace && {trace:get('message',id).trace}),
     state: deliveries.some(delivery => pendingDelivery(delivery.state)) ? 'delivering' : 'sent', deliveries
   });
 
@@ -361,6 +362,17 @@ export function createConversationBridge({ store, channel, ask, account, convers
 
   async function run(id, item, target, recover, job) {
     const mediaReceipts=[];
+    const tracked=!!desktopTitle && target.kind==='codex-queue';
+    const trace=tracked ? (item.trace ?? {at:item.receivedAt??Date.now(),phase:'preflight',submitted:recover?'unknown':'no',queued:!!item.hostQueued}) : null;
+    if(trace){
+      item.trace=trace;
+      if(!recover)trace.phase='preflight';
+    }
+    function mark(phase, values={}) {
+      if(!trace)return;
+      Object.assign(trace,values,{phase,ms:Math.max(0,Date.now()-trace.at)});
+      put('message',id,{...get('message',id),trace});
+    }
     let answer;
     let model;
     let links;
@@ -380,11 +392,17 @@ export function createConversationBridge({ store, channel, ask, account, convers
         if (!recover) put('message', id, { ...item, state: 'running', beforeDispatch:desktop });
         const onDispatch=()=>{
           if(desktop && routeActive && !routeActive())throw Error('route_disconnected');
-          if(desktop)put('message',id,{...item,state:'running',beforeDispatch:false});
+          if(desktop){
+            Object.assign(trace,{phase:'dispatch',submitted:'unknown',ms:Date.now()-trace.at});
+            put('message',id,{...item,state:'running',beforeDispatch:false});
+          }
         };
-        const onQueued = hostReceipt => put('message', id, { ...item, state: 'running', beforeDispatch:false, hostQueued: true,
-          ...(hostReceipt && { hostReceipt }) });
+        const onQueued = hostReceipt => {
+          if(trace)Object.assign(trace,{phase:'queued',queued:true,submitted:'yes',ms:Date.now()-trace.at});
+          put('message', id, { ...item, state: 'running', beforeDispatch:false, hostQueued: true,
+          ...(hostReceipt && { hostReceipt }) }); };
         const onTurnState = state => {
+          if(state==='started')mark('started',{submitted:'yes',started:true});
           if (state === 'waiting' && get('message', id)?.hostQueued) {
             job.waitingSince ??= Date.now();
             cancelNotice(id);
@@ -422,6 +440,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
           ...(autoReturn && {onGeneratedImage:data=>enqueue('generated'+imageSuffix(data),data,'image'),
             onArticleImage:file?.onArticleImage}),
           personalChat: true, sourceName: item.preferredName, hostReceipt: item.hostReceipt, onModel, language });
+        mark('completed',{completed:true,submitted:'yes'});
         if (model !== undefined) put('target_model', targetKey(target), confirmedConversationModel(model) ?? null);
         let response=file?.finish ? file.finish(output) : output;
         if (personal && file?.large?.length) {
@@ -459,11 +478,17 @@ export function createConversationBridge({ store, channel, ask, account, convers
     } catch (error) {
       if (error.message === 'window_router_stopped' || (error.message==='route_disconnected' && routeActive && !routeActive())) return;
       const saved=get('message',id);
-      if (desktopTitle && target.kind==='codex-queue' && saved?.state==='running' &&
-          /^(?:codex_probe_timeout|codex_probe_failed|codex_desktop_closed|host_connection_failed|host_disconnected|host_timeout|host_queue_unconfirmed|host_connection_timeout|ETIMEDOUT|EPIPE)(?::|$)/u.test(error.message)) {
-        const unsent=saved.beforeDispatch===true && !saved.hostQueued && !recover;
-        const retries=(saved.connectionRetries??0)+1;
-        const reason=error.message.split(':')[0];
+      const historical=tracked && !saved?.trace && recover;
+      const unsent=saved?.beforeDispatch===true && !saved.hostQueued && !recover;
+      const retries=(saved?.connectionRetries??0)+1;
+      const code=String(error.message).split(':')[0];
+      const reason=/^(?:codex_probe_timeout|codex_probe_failed|codex_desktop_closed|host_connection_failed|host_disconnected|host_timeout|host_queue_unconfirmed|host_connection_timeout|ETIMEDOUT|EPIPE|host_request_failed|host_approval_writer_busy|host_session_mismatch|host_approval_unavailable|host_turn_failed|model_refused)$/u.test(code)?code:'host_error';
+      const transient=/^(?:codex_probe_timeout|codex_probe_failed|codex_desktop_closed|host_connection_failed|host_disconnected|host_timeout|host_queue_unconfirmed|host_connection_timeout|ETIMEDOUT|EPIPE|host_approval_writer_busy)$/u.test(reason);
+      const pending=tracked && saved?.state==='running' && !trace.completed && !unsent &&
+        !['host_turn_failed','model_refused','host_session_mismatch'].includes(reason);
+      if(tracked && saved?.state==='running' && ((unsent && transient && retries<=2) ||
+          (pending && retries<=60 && Date.now()-trace.at<3600000))) {
+        mark(unsent?'retry':'verifying',{error:reason,retries});
         const notice=unsent?'reconnecting':'verifying';
         put('message',id,{...saved,state:unsent?'queued':'running',beforeDispatch:unsent,
           retryAt:retryClock()+Math.min(60000,5000*2**Math.min(retries-1,4)),
@@ -477,10 +502,23 @@ export function createConversationBridge({ store, channel, ask, account, convers
         }
         return;
       }
+      if(historical && pending){
+        // Old builds could leave a stale running row forever. Don't push new notices into another chat on upgrade.
+        put('message',id,{state:'unconfirmed',deliveries:[],trace:{...trace,phase:'unconfirmed',error:reason,ms:Date.now()-trace.at}});
+        cancelNotice(id);
+        return;
+      }
+      mark(trace?.completed?'delivery_error':unsent?'not_submitted':pending?'unconfirmed':'failed',{error:reason,retries:retries-1});
       const connectionError = (target.kind === 'acp' || target.kind === 'cursor' || target.kind === 'http-session-events' ||
         target.kind === 'codex-queue') &&
         !recover && !get('message', id)?.hostQueued ? hostConnectionMessage(hostConnectionCode(error), language) : undefined;
-      answer = error.message === 'host_window_offline'
+      answer = tracked && unsent && reason==='host_approval_writer_busy'
+        ? t('未提交。桌面正在占用这段对话，微信桥无法接管审批。请在原桌面对话继续，或关闭该对话后重试。','Not submitted. The desktop owns this chat and approval cannot attach. Continue there or close the chat before retrying.')
+        : tracked && unsent ? t('未提交。','Not submitted. ')+(connectionError??t('请检查桌面连接及审批设置后重试。','Check the desktop connection and approval settings before retrying.'))
+        : tracked && pending ? t('原任务结果仍未确认，已停止查询。请核对桌面对话，勿重复发送。','Result unconfirmed. Polling stopped. Check the original thread before resending.')
+        : tracked && trace.completed ? t('任务已完成，回传处理异常。请核对桌面原结果。','Task completed. Check the original desktop result.')
+        : tracked && reason==='host_turn_failed' ? t('Codex 报告本轮任务失败，请在桌面核对。','Codex reported a failed turn. Check the desktop.')
+        : error.message === 'host_window_offline'
         ? t('这个聊天窗口还没有开启微信等待，请在电脑上启动后再发。', 'This chat window is not waiting for WeChat. Start waiting in the window and try again.')
         : error.message === 'host_window_timeout'
         ? t('这个窗口未在本轮内返回答复，请在电脑上核对。', 'This window did not reply in time. Check the chat on your computer.')
@@ -602,13 +640,14 @@ export function createConversationBridge({ store, channel, ask, account, convers
           return;
         }
         put('message', id, { state: 'queued', name, targetKey: targetKey(target), text,
+          ...(desktopTitle && target.kind==='codex-queue' && {trace:{at:Date.now(),phase:'received',submitted:'no'}}),
           ...(attachments.length && { attachments }), preferredName: event.preferred_name ?? get('context', 'preferred_name'), receivedAt: Date.now() });
       });
     },
     async tick() {
       const failures = [], blocked=new Set();
       for (let [id, item] of store.all(scope, 'message')) {
-        if (item.state === 'sent') continue;
+        if (item.state === 'sent' || item.state==='unconfirmed') continue;
         if (item.state === 'delivering') {
           try { await settleDeliveries(id, item.deliveries); } catch (error) { failures.push(error); }
           continue;

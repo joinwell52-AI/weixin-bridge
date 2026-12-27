@@ -1,3 +1,4 @@
+import {queueDiagnostics} from './queue-diagnostics.mjs';
 import {adminDesk} from './personal-apps.mjs';
 import {readDefaultProfile} from './setup.mjs';
 import {createChannelClient} from './http.mjs';
@@ -129,6 +130,7 @@ export async function openRelaySettings({registry,windowId,showHosts=false,direc
         if(!info.directory)fail('请先选定共享配置。');
         if(!info.managerAccess && !['status','links-list','notify-list'].includes(action))fail('请从主管理端打开微信桥设置。');
       }
+      if(registry && action==='queue-diagnostics')return reply(200,queueDiagnostics(directory,config));
       if(action==='status')return reply(200,status(directory));
       if(busy)fail('正在执行其他操作，请稍候。');
       acquired=busy=true;

@@ -1032,3 +1032,49 @@ test('个人线路断线跨重启保留原文，提交后仅查回执，长回�
   assert.ok(sent.every(v=>v.length<=4000 && v.isWellFormed()));
   assert.ok(sent.slice(1).map((v,i)=>v.replace('【'+(i+1)+'/3】','')).join('').endsWith(answer));
 });
+
+test('个人审批写入冲突不绕过审批，按事件去重，投递提示不代表任务完成',async t=>{
+  const store=openStore(':memory:');t.after(()=>store.close());
+  let now=1,tries=0;const sent=[];
+  const event={account_id:'wx',conversation_id:'chat',event_id:'e1',can_reply:true,content:{type:'text',text:'test'}};
+  const start=()=>createConversationBridge({store,account:'wx',conversation:'chat',desktopTitle:()=> 'desk',
+    initialTarget:'desk',retryClock:()=>now,
+    targets:[{name:'desk',kind:'codex-queue',workspace:process.cwd(),sessionId:'desk',wechatApprovals:true}],
+    async ask(target){assert.equal(target.wechatApprovals,true);tries++;throw Error('host_approval_writer_busy')},
+    channel(tool,args){sent.push(args.content.text);return {delivery_id:args.request_id,state:'accepted'}}
+  });
+  for(let i=0;i<5;i++){
+    const bridge=start();bridge.receive(event);await bridge.tick();await bridge.idle();now+=60001;
+  }
+  assert.equal(tries,3);assert.equal(sent.length,1);assert.match(sent[0],/未提交/);
+  const saved=store.get(conversationScope('wx','chat'),'message','e1');
+  assert.equal(saved.trace.phase,'not_submitted');assert.equal(saved.trace.submitted,'no');
+  assert.ok(!saved.trace.completed);assert.equal(saved.deliveries[0].state,'accepted');
+  const b=start();b.receive({...event,event_id:'e2'});await b.tick();await b.idle();assert.equal(tries,4);
+});
+test('提交后未知异常只核对原事件，达到上限停止且不二次执行',async t=>{
+  const store=openStore(':memory:');t.after(()=>store.close());
+  let now=1,count=0,reads=0;
+  const b=createConversationBridge({store,account:'wx',conversation:'chat',desktopTitle:()=> 'desk',
+    initialTarget:'desk',retryClock:()=>now,
+    targets:[{name:'desk',kind:'codex-queue',workspace:process.cwd(),sessionId:'desk'}],
+    async ask(target,input,o){if(!o.recover){count++;o.onDispatch()}else reads++;throw Error('unknown sensitive content')},
+    channel(tool,args){return {delivery_id:args.request_id,state:'accepted'}}
+  });
+  b.receive({account_id:'wx',conversation_id:'chat',event_id:'e1',can_reply:true,content:{type:'text',text:'test'}});
+  for(let i=0;i<65;i++){await b.tick();await b.idle();now+=60001}
+  assert.equal(count,1);assert.equal(reads,60);
+  const saved=store.get(conversationScope('wx','chat'),'message','e1');
+  assert.equal(saved.trace.phase,'unconfirmed');assert.equal(saved.trace.error,'host_error');
+  assert.doesNotMatch(JSON.stringify(saved),/sensitive/);
+});
+
+test('长会话只从末尾核对同一回合的模型，不冒用其他轮次',async t=>{
+  const {modelForTurn}=await load('conversation/provider.mjs');
+  const dir=await mkdtemp(join(tmpdir(),'wxbr-model-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,'thread.jsonl');
+  const line=id=>JSON.stringify({type:'turn_context',payload:{turn_id:id,model:'model-'+id}})+'\n';
+  await writeFile(path,line('old')+' '.repeat(4200000)+'\n'+line('current')+line('other'));
+  assert.equal(await modelForTurn(path,'current'),'model-current');
+  assert.equal(await modelForTurn(path,'old'),undefined);
+});

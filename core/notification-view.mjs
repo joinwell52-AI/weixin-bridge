@@ -13,7 +13,13 @@ export const noticeStyle=`
 #noticeMsg{margin:12px 0;overflow-wrap:anywhere;color:#006759}
 #noticeMsg.error{color:#a6371e}#notice .grid>*{min-width:0}
 `;
-export const noticePanel=managed=>`<div class="tabs"><button id="relayTab" aria-pressed="true">转发服务</button><button id="noticeTab" aria-pressed="false">主动通知</button><button id="linksTab" aria-pressed="false">链接管理</button>${managed?'<button id="deskTab" aria-pressed="false">个人工作台</button><button id="hostTab" aria-pressed="false">宿主管理</button>':""}</div>
+export const noticePanel=managed=>`<div class="tabs"><button id="relayTab" aria-pressed="true">转发服务</button><button id="noticeTab" aria-pressed="false">主动通知</button><button id="linksTab" aria-pressed="false">链接管理</button>${managed?'<button id="deskTab" aria-pressed="false">个人工作台</button><button id="hostTab" aria-pressed="false">宿主管理</button><button id="queueTab" aria-pressed="false">续聊诊断</button>':""}</div>
+<section id="queuePanel" hidden><h2>个人线路 · 续聊与投递</h2>
+<p>最多显示最近 100 条新记录。编号与桌面 WXBR 回执对应。平台受理不代表已读，异常提示送达也不代表任务完成。</p>
+<label>线路编号<select id="queueRoute"><option value="">全部线路</option></select></label>
+<label>开始时间<input type="datetime-local" id="queueSince"></label>
+<label>截止时间<input type="datetime-local" id="queueUntil"></label>
+<button id="queueRefresh">查询</button><div id="queueRows" aria-live="polite"></div></section>
 <section id="linksPanel" hidden><h2>微信消息中的链接</h2>
 <p>个人聊天、群聊和通知按接收账号校验。正文中被过滤的网址显示为 [×]，其余段落保留。</p>
 <label>接收账号<select id="linksAccount"></select></label>
@@ -120,7 +126,31 @@ async function manageLinks(save){
 }
 $('linksSave').onclick=()=>manageLinks(true);
 $('linksTab').onclick=()=>{switchTab('links');manageLinks(false)};
+async function loadQueueDiagnostics(){
+ const box=$('queueRows'),list=$('queueRoute'),route=list.value;
+ const date=(id,fallback)=>$(id).value?new Date($(id).value).getTime():fallback;
+ try{
+  const data=await api('queue-diagnostics',{route,since:date('queueSince',0),until:date('queueUntil',Date.now())+59999});
+  list.replaceChildren(new Option('全部线路',''),...data.routes.map(x=>new Option(x,x)));list.value=route;
+  box.textContent=data.rows.length?'':'没有符合条件的新记录';
+  for(const r of data.rows){
+   const card=document.createElement('p');card.style.whiteSpace='pre-line';
+   card.textContent=[new Date(r.at).toLocaleString()+' · '+r.phase+' · '+r.ms+' ms',
+    '线路 '+r.line+' · WXBR '+r.event,
+    '提交 '+r.submitted+' · 入队证据 '+(r.queued?'有':'无')+' · 完成证据 '+(r.completed?'有':'无'),
+    '重试 '+r.retries+' 次 '+r.error,
+    (r.completed?'结果':'提示')+'投递 '+(r.deliveries.join('、')||'暂无回执')].join(String.fromCharCode(10));
+   box.append(card);
+  }
+ }catch{box.textContent='无法查询，请核对时间范围并从主管理端打开设置。'}
+}
+if($('queueTab')){
+ $('queueTab').onclick=()=>{switchTab('queue');loadQueueDiagnostics()};
+ $('queueRefresh').onclick=loadQueueDiagnostics;
+}
 function switchTab(on){
+ if($('queueTab')){$('queuePanel').hidden=on!=='queue';$('queueTab').setAttribute('aria-pressed',String(on==='queue'))}
+
  if($('hostTab')){
    $('deskPanel').hidden=on!=='desk';$('deskTab').setAttribute('aria-pressed',String(on==='desk'));
    $('hostPanel').hidden=on!=='hosts';
