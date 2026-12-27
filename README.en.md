@@ -32,7 +32,18 @@ Copy this one request into a desktop AI assistant that can run local commands an
 Please install and configure Weixin Bridge for me: https://github.com/joinwell52-AI/weixin-bridge
 ```
 
-The assistant can follow the repository instructions to check Node.js, install the MCP server and configure your host. Reload MCP if needed. In the chat you want to connect, ask to connect WeChat using a personal route, scan the QR code with your own WeChat account, confirm the authorization and send "Hello". You must authorize the first connection yourself.
+Your assistant can check Node.js, install the MCP server and configure your host. Reload MCP if prompted. In the desktop conversation you want to continue, ask the assistant to connect WeChat using a personal route.
+
+### First connection: send “Hello” in WeChat after scanning
+
+1. Scan the QR code in your desktop browser with your own WeChat account and confirm access on your phone.
+2. **Open the ClawBot chat you just connected on your phone and send “Hello”.** This first message gives Weixin Bridge the context it needs to reply.
+3. Check your phone for the welcome message. With the default setup, Xiaoqiao also asks what to call you.
+4. Return to the original desktop conversation and check that the route is registered and listening. Send “Reply with 666” from WeChat. Check that the message appears in the desktop conversation and that your phone receives the matching reply.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/first-message-en.png" width="480" alt="Weixin Bridge in the browser after authorization, waiting for the first Hello from WeChat">
+</p>
 
 If your assistant cannot install software or configure MCP, follow the [manual setup](#manual-install). CodexMM is optional for personal chats. Keep the computer awake, online and the relevant host running. See [integration options](#choose-an-integration) for host-specific capabilities and requirements.
 
