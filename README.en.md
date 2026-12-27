@@ -11,7 +11,7 @@ Weixin Bridge is an open-source MCP tool that connects your personal WeChat acco
 - **Mobile workspace:** Browse connected chats, exchange files and open authorized reports, websites and forms from your phone.
 
 <p align="center">
-  <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo"><img src="./docs/assets/weixin-bridge-workbench-en.jpg" width="320" alt="Weixin Bridge, your AI workspace (1:00, English audio and captions)"></a><br>
+  <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo"><img src="https://joinwell52-ai.github.io/weixin-bridge/weixin-bridge-workbench-en.jpg" width="320" alt="Weixin Bridge, your AI workspace (1:00, English audio and captions)"></a><br>
   <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo">▶ Weixin Bridge, your AI workspace (1:00, English)</a> · <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#connect">English walkthrough</a></strong><br>
   <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Field test, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, Mandarin)</a>
 </p>
