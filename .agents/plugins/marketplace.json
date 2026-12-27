@@ -1,0 +1,20 @@
+{
+  "name": "weixin-bridge-plugins",
+  "interface": {
+    "displayName": "微信桥 · Weixin Bridge"
+  },
+  "plugins": [
+    {
+      "name": "weixin-bridge",
+      "source": {
+        "source": "local",
+        "path": "./plugins/weixin-bridge"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

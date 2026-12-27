@@ -18,6 +18,10 @@
 
 <p align="center"><strong><a href="#install-with-ai">立即安装</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 67 秒操作实测</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/">团队协作示例</a> &nbsp; · &nbsp; <a href="docs/user-manual.md">使用手册</a></strong></p>
 
+## 在 Codex 中安装微信桥插件
+
+在「插件」中添加市场 `joinwell52-AI/weixin-bridge`，安装 **微信桥 · Weixin Bridge**。新开对话，说「连接微信」。需要 Node.js 22.13+ 和 npm，已有手动配置请避免重复启用。[安装、权限与卸载](plugins/weixin-bridge/README.md)
+
 <a id="install-with-ai"></a>
 
 ## 一句话，让 AI 帮你安装

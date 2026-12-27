@@ -18,6 +18,10 @@ Weixin Bridge is an open-source MCP tool that connects your personal WeChat acco
 
 <p align="center"><strong><a href="#install-with-ai">Get started</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 67-second demo (Mandarin)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">Team workspace walkthrough (English)</a> &nbsp; · &nbsp; <a href="docs/user-manual.en.md">User guide</a></strong></p>
 
+## Install the Codex plugin
+
+Add `joinwell52-AI/weixin-bridge` as a plugin marketplace, install **Weixin Bridge**, then ask to connect WeChat in a new chat. Requires Node.js 22.13+ and npm. Avoid duplicate manual registrations. [Setup, permissions and removal](plugins/weixin-bridge/README.md)
+
 <a id="install-with-ai"></a>
 
 ## Install with one request to your AI
