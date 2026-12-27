@@ -37,7 +37,8 @@ Your assistant can check Node.js, install the MCP server and configure your host
 ### First connection: send “Hello” in WeChat after scanning
 
 1. Scan the QR code in your desktop browser with your own WeChat account and confirm access on your phone.
-2. **Open the ClawBot chat you just connected on your phone and send “Hello”.** This first message gives Weixin Bridge the context it needs to reply.
+2. **Open the ClawBot chat you just connected on your phone and send “Hello”.** This first message gives Weixin Bridge the context it needs to reply.<br>
+   <sub>Scanning the QR code confirms authorization only. A successful response from WeChat’s iLink send API doesn’t confirm delivery to your phone. Seeing Xiaoqiao’s welcome message after you send “Hello” verifies that messages went both ways.</sub>
 3. Check your phone for the welcome message. With the default setup, Xiaoqiao also asks what to call you.
 4. Return to the original desktop conversation and check that the route is registered and listening. Send “Reply with 666” from WeChat. Check that the message appears in the desktop conversation and that your phone receives the matching reply.
 
