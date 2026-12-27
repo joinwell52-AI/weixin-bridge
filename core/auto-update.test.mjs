@@ -1,10 +1,11 @@
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openChannel } from './channel.mjs';
-import { newer, managed } from './auto-update.mjs';
+import { newer, managed, compatiblePatch } from './auto-update.mjs';
 import { activate } from './update-worker.mjs';
 import { idle } from './update-idle.mjs';
 import info from '../package.json' with { type: 'json' };
@@ -19,6 +20,13 @@ test('only newer stable versions, never modify a source checkout', () => {
   for (const v of ['0.2.15', '0.2.14', '0.3.0-rc', '../latest', '1.0.0;cmd', '01.0.0'])
     assert.ok(!newer(v, '0.2.15'));
   assert.ok(!managed());
+});
+test('Instant Page updates accept only stable patches inside the declared range', () => {
+  assert.ok(compatiblePatch('0.10.2','0.10.1','~0.10.0'));
+  for (const v of ['0.10.1','0.10.0','0.10.2-rc','0.11.0','1.0.0','latest'])
+    assert.ok(!compatiblePatch(v,'0.10.1','~0.10.0'));
+  assert.ok(!compatiblePatch('0.10.2','0.10.1','0.10.1'));
+  assert.ok(!compatiblePatch('0.10.2','0.10.1','~0.10.3'));
 });
 for (const success of [true, false])
   test('health check ' + (success ? 'keeps new tree' : 'restores old tree'), async (t) => {
@@ -93,4 +101,25 @@ test('Windows locked working directory survives rollback', {skip:process.platfor
       assert.deepEqual(started,ok?[stage]:[stage,root]);
     }
   }finally{process.chdir(cwd);}
+});
+test('passive listeners and parked room replies allow updates, active deliveries block them', t => {
+  let db, channel;
+  t.after(() => { db?.close(); channel?.close(); });
+  const root = temp(t);
+  const path = join(root, 'channel.sqlite');
+  channel = openChannel(path, { currentChat: true });
+  channel.bind('training', 'bot-a', 'person-a');
+  db = new DatabaseSync(path);
+  db.exec(`
+    INSERT INTO waiting_windows SELECT 'local',epoch,'win','test',9999999999999 FROM accounts;
+    INSERT INTO rooms VALUES ('r','room:r','test','training','mention',1,1);
+    INSERT INTO active_windows SELECT epoch,'room:r','test',1 FROM accounts;
+    INSERT INTO room_reply_deliveries VALUES ('d','r',NULL);
+    INSERT INTO deliveries SELECT 'd',id,conversation,epoch,'local','req','{}',NULL,'queued','room_rejected_-2' FROM accounts;
+  `);
+  assert.ok(idle(root));
+  db.exec("UPDATE deliveries SET reconciliation=NULL");
+  assert.ok(!idle(root));
+  db.exec("UPDATE deliveries SET state='sending'");
+  assert.ok(!idle(root));
 });

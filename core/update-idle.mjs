@@ -34,9 +34,9 @@ export function idle(dir, now = Date.now()) {
             "SELECT 1 FROM route_subscriptions s JOIN events e ON e.seq=s.issued WHERE s.issued>s.ack AND json_extract(e.content,'$.time_ms')>?",
             now - 1800000,
           ) ||
-          has('SELECT 1 FROM waiting_windows WHERE expires_at>?', now) ||
+          // Long polls reconnect. A parked group reply persists until the next inbound message.
           has(
-            "SELECT 1 FROM deliveries d JOIN accounts a ON a.epoch=d.epoch AND a.active=1 LEFT JOIN room_reply_deliveries r ON r.delivery_id=d.delivery_id LEFT JOIN rooms g ON g.room_id=r.room_id LEFT JOIN active_windows w ON w.epoch=d.epoch WHERE d.state='queued' AND (r.room_id IS NULL OR g.route_key=w.route_key)",
+            "SELECT 1 FROM deliveries d JOIN accounts a ON a.epoch=d.epoch AND a.active=1 LEFT JOIN room_reply_deliveries r ON r.delivery_id=d.delivery_id LEFT JOIN rooms g ON g.room_id=r.room_id LEFT JOIN active_windows w ON w.epoch=d.epoch WHERE d.state='queued' AND (r.room_id IS NULL OR (g.route_key=w.route_key AND coalesce(d.reconciliation,'') NOT IN ('room_rejected_-2','room_wait_context','room_wait_budget')))",
           ),
       )
     )

@@ -35,7 +35,15 @@ export function managed(base = root) {
     return false;
   }
 }
-export async function prepare(base, version, integrity) {
+const ipm = 'instant-page-mcp';
+const installedPage = () => read(fileURLToPath(import.meta.resolve('instant-page-mcp/package.json'))).version;
+export function compatiblePatch(next, current, range) {
+  if (!newer(next, current) || typeof range !== 'string' || !range.startsWith('~')) return false;
+  const floor = range.slice(1);
+  return newer(floor, '0.0.0') && !newer(floor, next) &&
+    [floor,current].every(v => v.split('.').slice(0,2).join('.') === next.split('.').slice(0,2).join('.'));
+}
+export async function prepare(base, version, integrity, patch) {
   if (!newer(version, '0.0.0') || !/^sha512-[a-zA-Z0-9+/]+=*$/u.test(integrity)) throw Error('invalid_release');
   const npm = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const stage = mkdtempSync(join(base, '.wxbr-stage-'));
@@ -76,6 +84,20 @@ export async function prepare(base, version, integrity) {
     if (manifest.name !== pkg || manifest.version !== version) throw Error('wrong_package');
     await run(process.execPath, [join(folder, 'core', 'service.mjs'), '--help'], { ...opts, timeout: 15000 });
     await run(process.execPath, ['--check', join(folder, 'core', 'server.mjs')], opts);
+    if (manifest.dependencies?.[ipm]) {
+      const page = read(join(stage, 'package-lock.json')).packages['node_modules/' + ipm];
+      if (patch && (page.version !== patch.version || page.integrity !== patch.integrity ||
+          !page.resolved.startsWith(registry + '/'))) throw Error('page_integrity');
+      // Exercise the staged bridge against the actual installed schema before stopping the live service.
+      if (manifest.dependencies[ipm].startsWith('~')) {
+        await run(process.execPath, ['--input-type=module', '-e', `
+          import {dashboardSpec} from './node_modules/weixin-bridge-mcp/adapters/conversation/dashboard.mjs';
+          const page = dashboardSpec({title:'Check', dashboard:{purpose:'Compatibility',theme:'glass',
+            blocks:[{kind:'rows',title:'Data',columns:['Label'],rows:[['Value']]}]}});
+          if (!page || page.actions.length) throw Error('dashboard_contract');
+        `], { ...opts, timeout: 15000 });
+      }
+    }
     copyFileSync(new URL('./update-worker.mjs', import.meta.url), join(stage, 'worker.mjs'));
     return stage;
   } catch (e) {
@@ -128,7 +150,18 @@ export function updater(dir, account, signal, stop, online) {
       if (!res.ok) throw Error('registry');
       const { name, version, dist } = await res.json();
       if (name !== pkg || !newer(version, '0.0.0')) throw Error('version');
-      if (!newer(version, info.version)) {
+      let patch;
+      if (version === info.version) {
+        const response = await fetch(registry + '/' + ipm + '/latest', {
+          signal: AbortSignal.timeout(12000), redirect: 'error',
+        });
+        if (!response.ok) throw Error('page_registry');
+        const page = await response.json();
+        if (page.name !== ipm) throw Error('page_package');
+        if (compatiblePatch(page.version, installedPage(), info.dependencies[ipm]))
+          patch = {version: page.version, integrity: page.dist?.integrity};
+      }
+      if (!patch && !newer(version, info.version)) {
         report('current', version);
         return;
       }
@@ -146,7 +179,7 @@ export function updater(dir, account, signal, stop, online) {
       writeFileSync(lock, String(process.pid), { flag: 'wx' });
       locked = true;
       report('preparing', version);
-      stage = await prepare(root, version, dist?.integrity);
+      stage = await prepare(root, version, dist?.integrity, patch);
       if (!ready() || !managed()) {
         postpone();
         return;
@@ -202,7 +235,7 @@ export function updater(dir, account, signal, stop, online) {
         current: t('未发现更高版本', 'No newer version found'),
       };
       return (
-        t('自动更新已开启', 'Auto-update enabled') +
+        t('内置即页 ', 'Instant Page ') + installedPage() + ' · ' + t('自动更新已开启', 'Auto-update enabled') +
         ' · ' +
         (busy ? t('检查中', 'Checking') : (labels[last.state] ?? t('待检查', 'Pending'))) +
         (newer(last.version, info.version) ? ' v' + last.version : '')

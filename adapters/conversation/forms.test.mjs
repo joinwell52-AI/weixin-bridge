@@ -684,6 +684,7 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
   const pageService = createPageService({ directory: join(directory, 'pages'), contextFile, capability: secret });
   const store = openStore(join(directory, 'wx.sqlite'));
   const event = { id: randomUUID(), conversation: 'original', epoch: 'first' };
+  const dashEvent={...event,id:randomUUID()};
   const followup = { ...event, id: randomUUID() };
   const registration = { ...event, id: randomUUID() };
   const own = '111111111111', later = '222222222222', other = '333333333333', register = '444444444444';
@@ -697,7 +698,7 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
     find: marker => events.has(marker) ? [events.get(marker)] : [],
     async channel(name, args) {
       assert.equal(name, 'weixin_send_message');
-      const expected = new Map([['旧表单', followup.id], ['车辆登记册', registration.id]]);
+      const expected = new Map([['经营看板',dashEvent.id],['旧表单', followup.id], ['车辆登记册', registration.id]]);
       assert.equal(args.reply_to, expected.get(args.content.title) ?? event.id);
       assert.equal(args.account_id, 'one');
       assert.equal(args.conversation_id, 'original');
@@ -799,6 +800,23 @@ test('真实即页支持预填核对、登记册修订及按原账号回读', { 
     fields: legacyArgs.fields, initial_values: legacyArgs.initial_values,
     blocks: [{ kind: 'input', field_ref: 'item' }], actions: [{ kind: 'submit_response', reference: 'page-submit' }]
   } });
+  events.set('555555555555',dashEvent);
+  const dash={event:'555555555555',title:'经营看板',dashboard:{theme:'glass',purpose:'模拟数据',blocks:[
+    {kind:'chart',title:'租金',type:'bar',items:[{label:'机场店',value:32.6}]},
+    {kind:'rows',title:'门店',columns:['门店','租金'],rows:[['机场店','32.6']]}]}};
+  await assert.rejects(publish({...dash,fields:[]}),/invalid_form_arguments/);
+  await assert.rejects(publish({...dash,dashboard:{...dash.dashboard,theme:'unknown'}}),/invalid_form_arguments/);
+  const report=await publish(dash);
+  assert.deepEqual(await publish(dash),report);
+  const reportEntry=await visit(new URL(link).pathname);
+  assert.equal(reportEntry.headers.location,'/p/'+report.page_id);
+  assert.equal((await visit(reportEntry.headers.location)).status,403);
+  const reportView=await visit(reportEntry.headers.location,reportEntry.headers['set-cookie'][0].split(';')[0]);
+  assert.equal(reportView.status,200);
+  assert.match(reportView.html,/ipm-column-/);
+  assert.match(reportView.html,/机场店/);
+  assert.doesNotMatch(reportView.html,/<form/);
+
   const recovered = await publish(legacyArgs);
   assert.equal(recovered.page_id, legacyPage.page_id);
   assert.deepEqual(await restarted.publish(legacyArgs), recovered);
