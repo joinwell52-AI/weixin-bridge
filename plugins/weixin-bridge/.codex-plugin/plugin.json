@@ -1,6 +1,6 @@
 {
   "name": "weixin-bridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Connect a desktop Codex conversation to personal WeChat through Weixin Bridge MCP.",
   "author": {
     "name": "joinwell52-AI",

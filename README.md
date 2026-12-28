@@ -86,7 +86,13 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
-## 0.3.4 新功能 · What's new
+## 0.3.5 · 个人聊天和操作审批分开处理
+
+- **继续原对话**　微信个人消息直接进入 Codex 原生 Queue。即使桌面正打开这个对话，微信桥也无需另开写入会话。
+- **权限跟随原对话**　选择「完全访问」时，从微信发起的任务也具有完全访问权限。需要逐次审批时，请在 Codex 选择「请求批准」，信任并启用钩子，再为个人线路开启微信任务审批。普通聊天不触发审批。[审批设置](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/command-approvals.md)
+- **排查漏回**　在微信桥设置中打开「续聊诊断」，核对提交、执行和投递记录。提交结果不明时只核对原任务，避免重复执行。[恢复说明](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/personal-queue-diagnostics.md)
+
+### 0.3.4 · 原生看板与即页升级
 
 微信桥安装时自动带上即页 0.10.0 或同系列正式补丁。直接在微信要一份只读看板，手机上就能查看指标、图表和明细表，可选七种主题。无需另装即页。
 
@@ -180,7 +186,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.4 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.4/weixin-bridge-mcp-0.3.4.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.4)。
+- **离线安装包** — [下载 0.3.5 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.5/weixin-bridge-mcp-0.3.5.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.5)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -452,7 +458,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.4) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.5) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -460,7 +466,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.4'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.5'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

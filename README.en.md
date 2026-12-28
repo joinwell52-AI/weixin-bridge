@@ -90,6 +90,12 @@ Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s
 
 [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
 
+## 0.3.5 · Personal chats and command approvals
+
+- **Continue the original conversation.** WeChat messages enter the native Codex Queue without opening a second writer when the desktop already has the thread open.
+- **Check your permissions.** Full access extends to tasks sent from WeChat. To review commands, select Request approval in Codex, trust and enable the hook, and turn on WeChat task approvals for the personal route. Ordinary chat does not trigger approval.
+- **Investigate missing replies.** Open Queue diagnostics (续聊诊断) in bridge settings to check submission, execution and delivery. If submission is uncertain, the bridge checks the original task without running it again.
+
 ## Approve a command from WeChat
 
 When Codex asks for permission, Weixin Bridge can send the command and its source to your private WeChat conversation. On the computer, open **Weixin Bridge settings → Proactive notifications**, select the recipient account and enable notifications and approval requests. Then choose the switch for the personal route.
@@ -147,7 +153,7 @@ Send a personal message first, then use **发送测试通知** (Send test notifi
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.3.4](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.4/weixin-bridge-mcp-0.3.4.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.4).
+- **Offline package** — [Download 0.3.5](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.5/weixin-bridge-mcp-0.3.5.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.5).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -405,7 +411,7 @@ The first two options preserve accounts, group membership, other hosts’ routes
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.4), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.5), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -413,7 +419,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.4'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.5'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

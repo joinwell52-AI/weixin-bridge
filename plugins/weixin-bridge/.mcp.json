@@ -5,7 +5,7 @@
       "args": [
         "--yes",
         "--ignore-scripts",
-        "--package=weixin-bridge-mcp@0.3.4",
+        "--package=weixin-bridge-mcp@0.3.5",
         "weixin-bridge-mcp"
       ],
       "startup_timeout_sec": 120

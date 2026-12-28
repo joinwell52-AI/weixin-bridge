@@ -23,7 +23,7 @@ To connect, request a personal route, choose your account and confirm on your ph
 
 ## Execution, privacy and removal
 
-- Runs `npx --yes --ignore-scripts --package=weixin-bridge-mcp@0.3.4 weixin-bridge-mcp` over stdio. First launch downloads the MIT package and dependencies from the configured registry into the npm cache. The direct version is pinned, transitive resolution may vary. No global install. Review [source](https://github.com/joinwell52-AI/weixin-bridge/tree/v0.3.4) before enabling.
+- Runs `npx --yes --ignore-scripts --package=weixin-bridge-mcp@0.3.5 weixin-bridge-mcp` over stdio. First launch downloads the MIT package and dependencies from the configured registry into the npm cache. The direct version is pinned, transitive resolution may vary. No global install. Review [source](https://github.com/joinwell52-AI/weixin-bridge/tree/v0.3.5) before enabling.
 - The server can start a background channel and a local pairing page. It reads and writes host registration, local settings, credentials, SQLite records and attachments under local app data or home (Weixin-Bridge*), or a configured WX_MCP_DATA_DIR. Protect these files and never share QR links, tokens or raw logs.
 - Pair only accounts you control. Linked senders can request desktop actions under host permissions. Messages and selected files travel via Tencent iLink and media services. Chat content may reach your model provider. Optional pages send content through your chosen relay. Group members see shared files and messages. Check recipients and permissions before sharing.
 - Missing npx or a blocked registry prevents startup. Check PATH, Node version and registry access, then reopen the chat. Check route status before retrying. Queue acceptance alone does not establish delivery.
