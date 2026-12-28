@@ -1,4 +1,5 @@
 import {openSync,closeSync,readSync,fstatSync,readdirSync,lstatSync} from 'node:fs';
+import {desktopTrigger,recentTurnLines} from './queue-permission.mjs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 
@@ -42,27 +43,8 @@ export function desktopReveals(root,started=Date.now()){
 export function autoReviewOrigin(file,time){
  const fd=openSync(file,'r');
  try{
-  const size=fstatSync(fd).size;
-  // Scan backwards in bounded chunks. Active browser turns can include large screenshots.
-  function* recent(){
-   let end=size, tail=Buffer.alloc(0);
-   while(end>0 && size-end<64*1024*1024){
-    const length=Math.min(end,512*1024),block=Buffer.alloc(length);
-    end-=length;
-    if(readSync(fd,block,0,length,end)!==length)return;
-    const data=Buffer.concat([block,tail]);
-    let stop=data.length;
-    for(let i=data.lastIndexOf(10);i>=0;i=i?data.lastIndexOf(10,i-1):-1){
-     if(stop>i+1)yield data.toString('utf8',i+1,stop);
-     stop=i;
-    }
-    if(stop>12*1024*1024)return;
-    tail=data.subarray(0,stop);
-   }
-   if(!end&&tail.length)yield tail.toString('utf8');
-  }
   let ctx,original;
-  for(const l of recent()){
+  for(const l of recentTurnLines(fd)){
    if(!l.trim())continue;
    const {type,payload:p,timestamp}=JSON.parse(l);
    if(type==='response_item'&&p.type==='message'&&p.role==='user')original=p;
@@ -73,7 +55,7 @@ export function autoReviewOrigin(file,time){
     if(!(Date.parse(timestamp)<=time)||!p.turn_id||p.turn_id!==ctx?.turn_id||
        !['auto_review','guardian_subagent','user'].includes(ctx.approvals_reviewer??'user'))return;
     const source=p.turn_attribution?.turn_trigger;
-    if(source==='composer')return {source};
+    if(desktopTrigger(source,original))return {source:'composer'};
     if(source==='queue'&&original?.content?.length===1&&original.content[0].type==='input_text'){
      const text=original.content[0].text;
      const marker=typeof text==='string'&&/\n【WXBR ([0-9a-f]{12})】$/u.exec(text);

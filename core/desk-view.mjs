@@ -192,6 +192,12 @@ export const deskScript =
         btn(controls, '选择本机文件…', () => request('register', { label: x.label.trim() || '本机报告' }, x));
         if (src) {
           field('来源路径', src.path);
+          const limit = node(field('过期提醒（小时，0 关闭）'), 'input');
+          limit.type = 'number';
+          limit.min = '0';
+          limit.max = '8760';
+          limit.value = String(x.warnHours ?? 0);
+          limit.oninput = () => { x.warnHours = Number(limit.value); changed(false); };
           field(src.stale ? '上次成功版本' : '文件更新', format(src.stamp));
           if (src.stale) node(box, 'p', '文件不可用，请检查路径或重新选择文件。');
           const auth = field('授权账号');

@@ -36,6 +36,7 @@ const web = {
 };
 test('personal desk: isolated accounts, stale editor, rebind and link safety', (t) => {
   const { a, b, db, run, view } = setup(t);
+  assert.deepEqual(normalizeDesk(defaults.slice(0,4)), defaults);
   assert.deepEqual(view(a).items, defaults);
   for (const url of [
     'http://example.org',
@@ -81,9 +82,9 @@ test('personal desk: explicit migration, live reads, stale fallback and revocati
   );
   assert.throws(() => run(a, 'import', args));
   for (const sourceId of [board, short]) run(a, 'grant', { allow: true, sourceId });
-  assert.equal(run(a, 'import', args).items.length, 12);
+  assert.equal(run(a, 'import', args).items.length, 13);
   assert.throws(() => run(a, 'import', args));
-  assert.equal(view(a).items.length, 11);
+  assert.equal(view(a).items.length, 12);
   assert.equal(view(b, board), null);
   assert.equal(view(a, short).body, '<html>brief</html>');
   assert.ok(!JSON.stringify(view(a)).includes('live.html'));
@@ -96,7 +97,27 @@ test('personal desk: explicit migration, live reads, stale fallback and revocati
   assert.equal(view(a, board).body, '<html>v3</html>');
   run(a, 'grant', { sourceId: board, allow: false });
   assert.equal(view(a, board), null);
-  assert.equal(view(a).items.length, 10);
+  assert.equal(view(a).items.length, 11);
+});
+
+test('issue 3: report prose, active attributes and per-account age limits', async t=>{
+  const { dir, run, view, a, b } = setup(t);
+  const path=join(dir,'status.html');
+  for(const html of ['<p onclick="x">','<img/onerror=x>', '<p title=">" onfocus=x>']){
+    writeFileSync(path,'<html>'+html+'</html>');
+    assert.throws(()=>run(a,'register',{label:'Status'},path));
+  }
+  writeFileSync(path,'<html><p>workers online = 4</p><p>one = 1 run</p></html>');
+  const when=new Date(Date.now()-9*3600000);
+  (await import('node:fs')).utimesSync(path,when,when);
+  const sourceId=run(a,'register',{label:'Status'},path).registered;
+  for(const recipient of [a,b]) run(a,'grant',{sourceId,recipient,allow:true});
+  const save=warnHours=>run(a,'save',{revision:'initial',items:[...defaults,{id:'live',kind:'report',label:'Live',sourceId,enabled:true,group:'work',warnHours}]});
+  assert.throws(()=>save(-1));
+  save(8);
+  assert.ok(view(a,sourceId).minutes>=540);
+  assert.equal(view(a,sourceId).overdue,true);
+  assert.equal(view(b,sourceId).overdue,false);
 });
 
 test('desktop report configuration: replace source locally and manage grants independently', (t) => {

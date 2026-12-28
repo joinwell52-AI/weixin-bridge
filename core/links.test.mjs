@@ -9,6 +9,13 @@ import {filterLinks,linkSettings} from './links.mjs';
 import {openRelaySettings} from './relay-settings.mjs';
 
 const policy = {mode:'allowlist',origins:new Set(['https://github.com'])};
+test('issue 3: HTTPS archive, redirect and metadata paths retain link policy',()=>{
+  const urls='https://web.archive.org/web/2026/https://example.com/ https://example.com/login?next=https://example.com/a https://example.org/metadata:schema';
+  assert.equal(filterLinks(urls,{mode:'https'}).text,urls);
+  for (const target of ['http://github.com','https://other.test','https://user@github.com','data:text/html','javascript:run()'])
+    assert.equal(filterLinks('https://github.com/?next='+target,policy).text,'[×]');
+});
+
 const brief = '微信桥每日推广简报\n\n项目主页\nhttps://github.com/joinwell52-AI/weixin-bridge\n\n投稿\nhttps://github.com/ruanyf/weekly/issues/15742\nGitHubDaily\nhttps://github.com/GitHubDaily/GitHubDaily/issues/1749';
 test('逐条校验 HTTPS，保留原段落、标点和重复链接',()=>{
  const urls=brief+'。再看（https://github.com/a?q=b&lang=en#tab），见 https://github.com/a(b).';

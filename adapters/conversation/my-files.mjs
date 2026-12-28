@@ -372,19 +372,52 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
       if (!connected) return redirect(res, '/workbench');
       return redirect(res, base(share) + '/form', req.method==='GET' ? rememberCookies(auth[1],auth[2],share) : cookie(share,auth[1]+'.'+auth[2]));
     }
+    const key=/^\/workbench\/profile\?approval=(pending|history-[a-f0-9-]{36}|[0-9a-f]{48})$/.exec(req.url)?.[1];
+    if(key){
+      const send=(status,body)=>res.writeHead(status,{...safeHeaders,'content-type':htmlType,'cache-control':'private, no-store',
+        'content-security-policy':"sandbox allow-forms allow-same-origin; default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        'referrer-policy':'same-origin'}).end(body);
+      if(!connected)return send(401,'请先在原微信中打开「工作台」完成验证，再打开此链接。');
+      const proof=createHmac('sha256',secret).update(JSON.stringify(['review-once',auth[1],auth[2],key,share.epoch])).digest('hex');
+      try{
+        const {reviewPage,reviewList,historyPage}=await import('./approval-page.mjs');
+        const list=()=>reviewDetail?.(share.account,share.epoch,'pending')??{items:[],history:[]};
+        if(key.startsWith('history-')){
+          if(req.method!=='GET')return send(405,'历史记录只可查看。');
+          const entry=reviewDetail?.(share.account,share.epoch,key);
+          return entry?send(200,historyPage(entry)):send(404,'未找到此审批记录。');
+        }
+        if(key==='pending')return req.method==='GET'?send(200,reviewList(list())):send(405,'请打开具体申请。');
+        if(req.method==='POST'){
+          if(req.headers.origin!==share.origin||req.headers['content-type']?.split(';')[0]!==formContentType)
+            return send(403,'来源验证失败，未提交决定。');
+          let body='';
+          for await(const chunk of req.iterator({destroyOnReturn:false})){
+            if(body.length+chunk.length>128)return send(413,'请求过长。');
+            body+=chunk.toString('utf8');
+          }
+          const fields=/^proof=([a-f0-9]{64})&choice=(allow|deny)$/.exec(body);
+          if(!req.complete||!fields||!validCsrf(fields[1],proof))return send(403,'验证失败，未提交决定。');
+          const latest=getShare(auth[1]);
+          if(!remembered(latest)||!authenticated(latest,auth[2])||latest.account!==share.account||
+             latest.epoch!==share.epoch||!binding.libraryKey(share.epoch))return send(403,'登录已失效。');
+          const current=reviewDetail?.(share.account,share.epoch,key);
+          if(!current?.decide?.(fields[2]))return send(409,'该申请已处理、已过期或已取消。未重复提交。');
+          const result=fields[2]==='allow'?'允许一次':'拒绝';
+          return send(200,reviewList(list(),{result,code:current.code}));
+        }
+        if(req.method!=='GET')return send(405,'无效操作。');
+
+        const data=reviewDetail?.(share.account,share.epoch,key,true);
+        const back=' <a href="/workbench/profile?approval=pending">我的审批</a>';
+        if(data?.status==='confirming')return send(202,'正在确认微信投递。请稍后<a href="?approval='+key+'">刷新本页</a>。'+back);
+        if(data?.status==='expired')return send(410,'微信审批已于电脑时间 '+new Date(data.expires).toLocaleTimeString('zh-CN',{hour12:false})+' 到期，请查看电脑原任务。'+back);
+        if(data?.status==='ended')return send(410,'本次申请已结束，请查看审批记录。'+back);
+        if(data?.status==='unavailable')return send(403,'暂不能审批，请核对原账号、线路和授权。'+back);
+        return data?send(200,reviewPage(data,data.decide?proof:null,list().items)):send(403,'审批已失效或当前账号无权查看。<a href="/workbench/profile?approval=pending">我的审批</a>');
+      }catch{return send(503,'无法确认审批结果，请查看原任务。')}
+    }
     if (req.method === 'GET') {
-      const key=/^\/workbench\/profile\?approval=([0-9a-f]{48})$/.exec(req.url)?.[1];
-      if(key){
-        const send=(status,body)=>res.writeHead(status,{...safeHeaders,'content-type':htmlType,'cache-control':'private, no-store',
-          'content-security-policy':"sandbox; default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
-          'referrer-policy':'no-referrer'}).end(body);
-        if(!connected)return send(401,'请先在原微信中打开「工作台」完成验证，再打开此链接。');
-        try{
-          const {reviewPage}=await import('./approval-page.mjs');
-          const data=reviewDetail?.(share.account,share.epoch,key);
-          return data?send(200,reviewPage(data)):send(403,'审批已失效或当前账号无权查看。');
-        }catch{return send(503,'即页暂不可用，请在电脑查看原请求。')}
-      }
       if (!connected) return json(401, { connected: false });
       if(req.url.includes('?')){
         const id=/^\/workbench\/profile\?report=([a-zA-Z0-9_-]{1,64})$/.exec(req.url)?.[1];
@@ -392,8 +425,11 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
         try{
           const report=binding.desk?.(share.epoch,id);
           if(!report)return json(403,{code:'forbidden'});
+          const minutes=report.minutes ?? 0;
+          const age=minutes<60?t(minutes+' 分钟前',minutes+' min ago'):t(Math.floor(minutes/60)+' 小时前',Math.floor(minutes/60)+' h ago');
+          const warning=report.overdue?t('⚠ 报告可能已过期 · ','⚠ Report may be outdated · '):'';
           const stamp=new Date(report.stamp).toISOString().replace('T',' ').slice(0,19)+' UTC';
-          const info='<nav style="padding:14px"><a href="/workbench" style="display:inline-block;padding:9px 14px;border:1px solid #c3dbd1;border-radius:10px;background:white;color:#135f46;text-decoration:none">‹ '+t('返回工作台','Back to workspace')+'</a></nav><aside style="padding:12px;background:#fff7df;color:#594b2d">'+(report.stale?report.stale+' · 上次成功版本 / Last available':'文件更新 / Updated')+' · '+stamp+'</aside>';
+          const info='<nav style="padding:14px"><a href="/workbench" style="display:inline-block;padding:9px 14px;border:1px solid #c3dbd1;border-radius:10px;background:white;color:#135f46;text-decoration:none">‹ '+t('返回工作台','Back to workspace')+'</a></nav><aside style="padding:12px;background:#fff7df;color:#594b2d">'+(report.stale?report.stale+' · 上次成功版本 / Last available':'文件更新 / Updated')+' · '+warning+age+' · '+stamp+'</aside>';
           const anchor=/<(?:main|body)\b[^>]*>/i.test(report.body)?/<(?:main|body)\b[^>]*>/i:/<html\b[^>]*>/i;
           const body=Buffer.from(report.body.replace(anchor,m=>m+info));
           res.setHeader('set-cookie',rememberCookies(auth[1],auth[2],share));

@@ -17,7 +17,19 @@ export function linkError(raw, policy) {
   if (policy.mode === 'off') return 'disabled';
   if (!/^https:\/\//i.test(raw)) return 'https_required';
   if (raw.length > 2048 || /[\s\\\x00-\x1f\x7f<>"]/u.test(raw) || !/^https:\/\/[^/?#]/i.test(raw)) return 'invalid_url';
-  if (/:\/\/|javascript:|vbscript:|data:/i.test(raw.slice(8))) return 'invalid_url';
+  const tail = raw.slice(8);
+  if (/\b(?:javascript|vbscript|data):/i.test(tail)) return 'invalid_url';
+  // Validate nested HTTPS targets without interpreting a path like metadata:schema as a scheme.
+  for (const match of tail.matchAll(/:\/\//g)) {
+    const start = match.index - 5;
+    if (start < 1 || !/[/?#=&]/.test(tail[start-1]) || tail.slice(start,match.index).toLowerCase() !== 'https')
+      return 'invalid_url';
+    const nested = tail.slice(start);
+    const target = URL.parse(nested);
+    if (!target || !/^https:\/\/[^/?#]/i.test(nested)) return 'invalid_url';
+    if (target.username || target.password || /^https:\/\/[^/?#]*@/i.test(nested)) return 'credentials';
+    if (policy.mode !== 'https' && !policy.origins.has(target.origin)) return 'origin_denied';
+  }
   const url = URL.parse(raw);
   if (!url || url.protocol !== 'https:') return 'invalid_url';
   if (url.username || url.password || /^https:\/\/[^/?#]*@/i.test(raw)) return 'credentials';

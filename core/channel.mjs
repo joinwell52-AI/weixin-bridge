@@ -2111,11 +2111,23 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
             'Attachment unconfirmed. Send /files to download '+stored.name+'. A resend may duplicate it.');
           if(queueSystemText(row,'archive-'+item.delivery_id,text,item.reply,host))wakeDelivery(id);
         }
+        const approval=isBindingWelcome&&item.request_id.startsWith('permission-')
+          ?approvals.prepareDelivery(item.request_id,row.epoch,target):undefined;
+        if(approval===false)continue;
+        if(approval)body=body.replace(/\d+ 秒内未处理，将转回电脑审批。$/u,approval.remaining+' 秒内未处理，将转回电脑审批。');
         save('sending');
+        let rejected,network;
         try {
-          let rejected;
-          const state = await transport.send({ onRejected: code => { rejected = code; }, id: item.delivery_id, peer: row.peer, token: target?.token, body,
+          const state = await transport.send({ onRejected: (code,detail) => { rejected = code;network=detail; }, id: item.delivery_id, peer: row.peer, token: approval?.token??target?.token, body,
             ...(attachment && { attachment }) });
+          if(approval){
+            const retry=approval.finish(state,rejected,network);
+            if(retry){save('queued',retry);continue;}
+            // Do not replay ambiguous sends, or a send interrupted by shutdown.
+            save(['accepted','failed','expired'].includes(state)?state:'unknown',state==='accepted'?null:'approval_terminal');
+            if(state==='expired')break;
+            continue;
+          }
           if(state==='failed' && ['offline','upload'].includes(rejected) && !item.reply){
             const job=get('SELECT tries FROM task_parts WHERE request=?',item.request_id);
             if(job && (rejected==='offline'||job.tries<4)){
@@ -2144,7 +2156,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
             try { reportRoomFailure(item,roomReply.room_id); } catch { /* Keep the confirmed failure. */ }
           }
           if (state === 'expired') break;
-        } catch { save('unknown'); }
+        } catch {
+          save('unknown',approval?'approval_terminal':null);
+          if(approval)approval.finish('unknown',rejected,network);
+        }
         if(attachment && ['failed','unknown'].includes(get('SELECT state FROM deliveries WHERE delivery_id=?',item.delivery_id)?.state))
           await offerFile().catch(()=>{});
       }

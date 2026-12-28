@@ -261,10 +261,10 @@
       make(copy,'small',text('当前 AI 对话','Current AI chat'));
       make(copy,'strong',selected?.label||selected?.name||text('尚未选择对话','No chat selected'));
       make(bar,'a',text('切换','Switch')).href='#routes';
-      const targets={chat:'routes',files:'files',members:'members-heading',notifications:'notices-heading'};
-      const translations={chat:['AI 对话','AI chats'],files:['我的文件','My files'],members:['成员与群聊','Groups'],notifications:['我的通知','Notifications']};
+      const targets={chat:'routes',files:'files',members:'members-heading',notifications:'notices-heading',approvals:'approvals'};
+      const translations={chat:['AI 对话','AI chats'],files:['我的文件','My files'],members:['成员与群聊','Groups'],notifications:['我的通知','Notifications'],approvals:['我的审批','Approvals']};
       const entries=profile.desk?.items??Object.keys(targets).map((target,i)=>({
-        target,group:'work',label:translations[target][0],icon:['💬','📁','👥','🔔'][i]
+        target,group:'work',label:translations[target][0],icon:['💬','📁','👥','🔔','📝'][i]
       }));
       for(const group of ['work','apps']){
         const items=entries.filter(x=>x.group===group&&
@@ -277,6 +277,7 @@
           a.rel='noreferrer noopener';a.referrerPolicy='no-referrer';
           if(x.kind==='web')a.href=x.url;
           else if(x.kind==='report')a.href='/workbench/profile?report='+encodeURIComponent(x.sourceId);
+          else if(x.target==='approvals')a.href='/workbench/profile?approval=pending';
           else a.href=x.target==='files'?'/workbench/files':'#'+targets[x.target];
           if(typeof deskIcon==='function')a.append(deskIcon(x.icon));
           const pair=translations[x.target];

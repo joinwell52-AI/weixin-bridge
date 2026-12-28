@@ -4,10 +4,10 @@ import {pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {desktop} from './task-events.mjs';
 import {readDefaultProfile} from './setup.mjs';
-import {reviewableInspection,nativeCommand,desktopGrant,queueAuthorized} from './operation-approval.mjs';
+import {nativeCommand,desktopGrant,queueAuthorized} from './operation-approval.mjs';
 import {validPort,validSecret} from './config.mjs';
 
-import {category,describe} from './approval-detail.mjs';
+import {category,inspectDetail} from './approval-detail.mjs';
 import {permissionTurn,queueSource} from './queue-permission.mjs';
 
 export function validDesktopTool(tool){
@@ -36,12 +36,8 @@ export async function desktopDecision(input,directory,signal=AbortSignal.timeout
  }
  const source=match();
  const actual=realpathSync.native(cwd);
- const cross=!!relative(target.cwd,actual);
- const limit=cross&&(!reviewableInspection(actual,tool.command)||relative(cwd,actual))?'directory':
-   !nativeCommand(tool.command)?'command':!validDesktopTool(tool)?'scope':'';
  const detail={name,cwd:actual,input:tool};
- const extended=name!=='Bash'||!!limit;
- const actionable=!extended||(!relative(cwd,actual)&&!!describe(detail)&&Buffer.byteLength(JSON.stringify(detail))<26000);
+ const limit=relative(cwd,actual)?'directory':inspectDetail(detail).limit;
  const description=name==='Bash'&&typeof tool.description==='string'&&tool.description.length<=180?tool.description:undefined;
  if(!source)return null;
  const env=readDefaultProfile({WX_MCP_DATA_DIR:directory});
@@ -49,9 +45,9 @@ export async function desktopDecision(input,directory,signal=AbortSignal.timeout
  const response=await fetch('http://127.0.0.1:'+Number(env.WX_MCP_PORT)+'/v1/operation-approval',{
    method:'POST',redirect:'error',signal,headers:{authorization:'Bearer '+env.WX_MCP_TOKEN,'content-type':'application/json'},
    body:JSON.stringify({name:'desktop',args:{route,identity:target.identity,turn,...(source!=='composer'&&{queueEvent:source}),
-     ...(actionable&&extended?{detail,description}:actionable?{...(cross?{inspection:{cwd:actual,command:tool.command}}:{command:tool.command}),description:tool.description}:{desktopOnly:true,limit,kind,description}),...(name==='Bash'&&tool.sandbox_permissions&&{escalated:true})}})
+     ...(!limit?{detail,description}:{desktopOnly:true,limit,kind,description}),...(name==='Bash'&&tool.sandbox_permissions&&{escalated:true})}})
  });
- if(!actionable||!response.ok)return null;
+ if(limit||!response.ok)return null;
  const {approved}=await response.json();
  if(approved!==true)return approved===false?false:null;
  return !signal.aborted&&realpathSync.native(cwd)===actual&&desktop(route)?.identity===target.identity&&match()===source;

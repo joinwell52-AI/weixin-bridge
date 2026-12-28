@@ -21,7 +21,7 @@ export function createILinkTransport(credentials, request = fetch) {
       body: JSON.stringify({ ...data, base_info: { channel_version: version, bot_agent: 'WeixinBridge/0.1.0' } }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)])
     });
-    if (!response.ok) { await response.body?.cancel(); throw new Error('ilink_http_error'); }
+    if (!response.ok) { await response.body?.cancel(); throw Object.assign(new Error('ilink_http_error'),{httpStatus:response.status}); }
     const result = JSON.parse(await response.text(), (key, value, context) =>
       key === 'message_id' && typeof value === 'number' && messageId(context?.source)
         ? context.source : value);
@@ -87,9 +87,12 @@ export function createILinkTransport(credentials, request = fetch) {
         // A bare success code can hide a dropped send when no conversation context exists yet.
         return messageId(result.message_id) || (token && result.ret === 0) ? 'accepted' : 'unknown';
       } catch (error) {
-        if (error instanceof SessionExpired) return 'expired';
+        if (error instanceof SessionExpired) {onRejected?.('-14');return 'expired';}
+        if(Number.isInteger(error.httpStatus))onRejected?.('HTTP_'+error.httpStatus);
+        else if(error.name==='TimeoutError')onRejected?.('TIMEOUT');
+        else if(typeof error.cause?.code==='string'&&!['EAI_AGAIN','ENOTFOUND','ENETUNREACH','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause.code))onRejected?.('unknown',error.cause.code);
         if(['EAI_AGAIN','ENOTFOUND','ENETUNREACH','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code)){
-          onRejected?.('offline');return 'failed';
+          onRejected?.('offline',error.cause.code);return 'failed';
         }
         throw error;
       }

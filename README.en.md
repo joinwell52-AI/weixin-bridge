@@ -10,6 +10,26 @@ Weixin Bridge is an open-source MCP tool that connects your personal WeChat acco
 - **For teams:** One person installs and maintains the bridge. Authorized teammates use shared assistants from their own WeChat accounts while project files stay on the workstation under access controls. Mention multiple assistants in a bridge-managed room to divide up work.
 - **Mobile workspace:** Browse connected chats, exchange files and open authorized reports, websites and forms from your phone.
 
+## 0.3.9 · Review Codex requests inside WeChat
+
+When Codex pauses a task, open the WeChat link or go to **Workspace → My approvals**. Check the conversation, requested action and deadline. Choose **Allow once** to let Codex proceed with this operation or **Deny** to block it. Open the history to check your decision. Check the original conversation for the execution result.
+
+1. Bind a personal Codex route. Enable desktop or WeChat approvals for the right account in **Bridge settings → Proactive notifications**. Use an authorized HTTPS relay and sign in to the workspace from WeChat.
+2. Choose **Request approval** in Codex. Verify the installed PermissionRequest hook in `/hooks` before trusting it. Only requests passed to the hook qualify. Patches and MCP calls require matching rules.
+3. Desktop tasks can reach the bound account after you switch chats. Keep the original route selected for tasks started in WeChat. Open each pending request separately. Code -2 triggers one automatic retry after about three seconds without a chat reply. After two such rejections, use My approvals before the deadline. If delivery fails, the bridge records the error and retries eligible failures once within the original 90 seconds. Unanswered native requests return to Codex. Alerts for existing desktop dialogs, including some browser transfers, require a decision on the computer.
+
+**Phone screenshots from testing** · The detail screenshot shows an earlier expanded view. The links shown have expired.
+
+| Workspace | WeChat request |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-1.jpg" alt="Workspace" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-2.jpg" alt="WeChat request" width="280"> |
+
+| Instant Page review | Approval history |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-3.jpg" alt="Instant Page review" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-4.jpg" alt="Approval history" width="280"> |
+
+Also in [#3](https://github.com/joinwell52-AI/weixin-bridge/issues/3) · Valid nested HTTPS links and ordinary report text now pass validation. For each local report, set a warning threshold in hours in its workspace configuration. Zero disables warnings. The phone shows time since the file changed.
+
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo"><img src="https://joinwell52-ai.github.io/weixin-bridge/weixin-bridge-workbench-en.jpg" width="320" alt="Weixin Bridge, your AI workspace (1:00, English audio and captions)"></a><br>
   <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo">▶ Weixin Bridge, your AI workspace (1:00, English)</a> · <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#connect">English walkthrough</a></strong><br>
@@ -104,7 +124,7 @@ Includes Instant Page 0.11.0. Managed Windows installations can upgrade to newer
 
 - **Connect once.** When a new personal Codex route comes online, desktop approval forwarding, WeChat approval forwarding and task notifications start automatically, subject to the account policy. Manage each switch in Proactive notifications. Reconnecting preserves manual choices. Existing routes, groups and schedules are unchanged.
 - **Switch chats without missing desktop requests.** Desktop requests follow the bound WeChat account. For tasks started in WeChat, keep the original personal route selected. Forwarding a request never approves it.
-- **Review the actual action.** Reply to a short command in chat. Review scripts, cross-directory changes, patches and MCP arguments in Instant Page with the same account, then reply with the code shown. Patch and MCP requests require additional hook matchers. Unanswered requests return to the desktop after 90 seconds.
+- **Review the original request** in Instant Page. Choose Allow once or Deny without sending a code.
 - **Auto review.** Codex handles automatic decisions. Existing Windows desktop dialogs can only trigger alerts when a matching desktop event is available. Some dialogs emit no detectable event.
 
 - **Continue the original conversation.** WeChat messages enter the native Codex Queue without opening a second writer when the desktop already has the thread open.
@@ -120,13 +140,11 @@ When Codex asks for permission, Weixin Bridge can send the command and its sourc
 | Codex desktop composer | Desktop task approvals (开启电脑任务审批) | Install and trust the PermissionRequest hook. WeChat can stay on another route. |
 | WeChat personal chat | WeChat task approvals (开启微信任务审批) | Use Codex Queue and keep the original route selected. |
 
-Personal messages use the native Codex Queue with the original thread permissions. Full access also applies to requests from WeChat. For approvals, select Request approval in Codex, enable and trust the PermissionRequest hook, and check the route settings. Only actual supported command requests are forwarded. Keep the personal route selected for WeChat tasks. Desktop and WeChat tasks have separate forwarding switches. Turning off forwarding does not restrict the thread.
+Personal messages use the native Codex Queue with the original thread permissions. Full access also applies to requests from WeChat. For approvals, select Request approval in Codex, enable and trust the PermissionRequest hook, and check the route settings. Only actual supported operation requests are forwarded. Keep the personal route selected for WeChat tasks. Desktop and WeChat tasks have separate forwarding switches. Turning off forwarding does not restrict the thread.
 
-New Codex personal routes automatically enable desktop approval forwarding, WeChat approval forwarding and task notifications when connected, subject to account settings. No second confirmation is needed. Reconnecting preserves disabled switches. Only future tasks are monitored and attachments follow the account policy. Set Codex to **Request approval**. Only supported one-time commands qualify. Group chats and delegated turns are excluded. Installing the MCP package does not grant hook trust.
+New Codex personal routes automatically enable desktop approval forwarding, WeChat approval forwarding and task notifications when connected, subject to account settings. No second confirmation is needed. Reconnecting preserves disabled switches. Only future tasks are monitored and attachments follow the account policy. Set Codex to **Request approval**. Only supported one-time operations qualify. Group chats and delegated turns are excluded. Installing the MCP package does not grant hook trust.
 
-- **One request** — Review the command and reply `/approve` or `/deny` within 90 seconds.
-- **Multiple requests** — Send `/pending` and include the actual six-digit code, for example `/deny 123456`. Without a code, the bridge lists requests and takes no action.
-- **No requests** — Ordinary replies still go to the chat. An approval receipt confirms your decision. Check the original task for the execution result.
+- Handle native approvals in Instant Page. For alerts only, use the computer. Follow text instructions only on legacy requests that offer them.
 
 [Set up the Codex hook and verify permissions](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/command-approvals.md#english)
 
@@ -168,7 +186,7 @@ Send a personal message first, then use **发送测试通知** (Send test notifi
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.3.8](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.8/weixin-bridge-mcp-0.3.8.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.8).
+- **Offline package** — [Download 0.3.9](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.9/weixin-bridge-mcp-0.3.9.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.9).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
@@ -426,7 +444,7 @@ The first two options preserve accounts, group membership, other hosts’ routes
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.8), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.9), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -434,7 +452,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.8'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.9'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

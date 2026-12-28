@@ -3,7 +3,7 @@ import {describe,pageKey} from './approval-detail.mjs';
 import {permissionTurn,queueSource} from './queue-permission.mjs';
 import {desktop} from './task-events.mjs';
 import {autoReviewOrigin} from './desktop-reveals.mjs';
-import {randomInt,randomUUID} from 'node:crypto';
+import {createHash,randomInt,randomUUID} from 'node:crypto';
 import {accountSettings,defaults,personalContext,notificationPolicy,quietNow} from './notifications.mjs';
 
 export const approvalSchema = `
@@ -11,6 +11,14 @@ export const approvalSchema = `
    epoch TEXT NOT NULL,route_key TEXT PRIMARY KEY,expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS desktop_approval_routes(
    epoch TEXT NOT NULL,route_key TEXT PRIMARY KEY,identity TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS approval_views(
+   request TEXT PRIMARY KEY,account TEXT NOT NULL,epoch TEXT NOT NULL,digest TEXT UNIQUE NOT NULL,
+   first_get INTEGER,first_status TEXT);
+ CREATE TABLE IF NOT EXISTS approval_attempts(
+   request TEXT NOT NULL,epoch TEXT NOT NULL,attempt INTEGER NOT NULL,at INTEGER NOT NULL,
+   result TEXT NOT NULL,code TEXT,PRIMARY KEY(request,epoch,attempt));
+ CREATE TABLE IF NOT EXISTS approval_details(
+   request TEXT PRIMARY KEY, account TEXT NOT NULL, epoch TEXT NOT NULL, content TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS operation_approvals(
    request TEXT PRIMARY KEY, epoch TEXT NOT NULL, host TEXT NOT NULL, event TEXT NOT NULL,
    created INTEGER NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL, ended INTEGER);
@@ -21,6 +29,7 @@ export const displayableCommand = value => typeof value==='string' && value.leng
  /^[\p{L}\p{N}][\p{L}\p{N} ._/@-]*$/u.test(value) && !/(?:token|password|secret|credential|api.?key|[\w-]{32,}|(?:^|\s)\/|www\.|\.env\b)/iu.test(value);
 // Native hooks only. Keep ordinary senders on the short command policy.
 // Render each line as data. Do not pass code payloads, links or credentials to chat.
+const pageDigest = key => createHash('sha256').update(key).digest('hex');
 const nativeScope=Symbol('native hook');
 export function nativeCommand(cmd){
  if(displayableCommand(cmd))return true;
@@ -97,13 +106,22 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   a.signal.removeEventListener('abort',a.abort);
   try{
    db.prepare("UPDATE operation_approvals SET state=?,ended=? WHERE request=? AND state='waiting'").run(state,now(),a.id);
+   if(a.detail&&(sent(a)==='accepted'||a.opened&&['approved','denied'].includes(state))){
+    const {kind,name,scope,cwd,body}=a.detail;
+    const snapshot={label:a.label,reason:a.reason,code:a.code,kind,name,scope,cwd,body};
+    try{
+     db.prepare('INSERT OR IGNORE INTO approval_details VALUES(?,?,?,?)').run(a.id,a.row.id,a.row.epoch,JSON.stringify(snapshot));
+     db.prepare("DELETE FROM approval_details WHERE epoch=? AND request NOT IN (SELECT request FROM operation_approvals WHERE epoch=? AND state!='waiting' ORDER BY ended DESC,rowid DESC LIMIT 50)").run(a.row.epoch,a.row.epoch);
+    }catch{/* A history write must never affect the decision. */}
+   }
    db.prepare("UPDATE deliveries SET state='expired' WHERE request_id=? AND epoch=? AND state='queued'").run(a.id,a.row.epoch);
   }finally{
    queueMicrotask(()=>{
     let ok=false;
     try{ok=state==='approved'&&valid(a)&&db.prepare('SELECT state FROM operation_approvals WHERE request=?').get(a.id)?.state==='approved'}catch{}
     // Only a native PermissionRequest can abstain. A rejection always denies.
-    a.resolve(a.native && state==='expired' && !a.signal.aborted ? null : ok);
+    const fallback=state==='expired'||state==='undelivered';
+    a.resolve(a.native && fallback && !a.signal.aborted ? null : ok);
    });
   }
  }
@@ -116,7 +134,7 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
  function forward(host,args,row,label,eventId,identity,signal){
   const key=args.route;
   const d=args.description;
-  const reason=typeof d==='string'&&d.length<=180&&/^[\p{L}\p{N} ，。？！、（）·《》：；,.!?()-]+$/u.test(d)&&
+  const reason=typeof d==='string'&&d.length<=180&&/^[\p{L}\p{N} ，。？！、（）·《》：；,.!?「」()-]+$/u.test(d)&&
     !/(密码|密钥|口令|cookie|bearer|passwd|authorization|www\.|https?[:：]|\.[a-z]{2,}(?:\b|$)|凭据|令牌|验证码|token|password|secret|credential|api.?key|[a-z0-9-]{24,}|\d{7,})/iu.test(d)?d:'';
   const detail=args[detailScope];
   const url=detail&&reviewOrigin?reviewOrigin+'/workbench/profile?approval='+pageKey():null;
@@ -132,10 +150,14 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
    if(localNotices.size>=32)return null;
    const id='permission-local-'+randomUUID();
    localNotices.set(id,{privateNotice:args.privateNotice,fromHook:!args.reveal,expires:now()+ttl,host,row,key,identity});
-   const why=args.limit==='page'?'即页未就绪或链接被禁用':args.limit==='directory'?'执行目录与本对话不同':args.limit==='scope'?'请求包含额外权限或参数':'命令无法完整安全展示';
-   const text=args.reveal==='declined'?'【电脑审批提醒 · '+label+'】\n浏览器或 MCP 请求无法在当前线路安全确认，直连任务已拒绝本次操作。':args.reveal?'【电脑审批提醒 · '+label+'】\nCodex 已弹出'+args.reveal+'审批，请在电脑查看并决定。此提醒不能用于授权。':['【请在电脑审批 · '+label+'】',reason?'申请说明：'+reason:'申请说明未提供或含敏感信息。',
+   const why=new Map([
+    ['page','即页未就绪或链接被禁用'],['directory','执行路径与实际目录不一致'],
+    ['scope','请求包含不支持的权限或参数'],['size','操作原文超过即页展示上限'],
+    ['sensitive','操作内容可能包含敏感信息或不可见字符'],['environment','包含未确认安全的环境变量引用']
+   ]).get(args.limit)||'无法完整展示操作原文';
+   const text=args.reveal==='declined'?'【电脑审批提醒 · '+label+'】\n浏览器或 MCP 请求无法在当前线路安全确认，直连任务已拒绝本次操作。':args.reveal?'【电脑审批提醒 · '+label+'】\nCodex 已弹出'+args.reveal+'审批，请在电脑或已配对的手机 ChatGPT App → Codex 中查看原对话。此提醒不能用于授权。':['【请在电脑审批 · '+label+'】',reason?'申请说明：'+reason:'申请说明未提供或含敏感信息。',
      args.escalated?'操作：在沙箱外执行命令':'操作：'+(detail?.kind||(['MCP 工具','文件修改'].includes(args.kind)?args.kind:'执行命令')),
-     why+'，已隐藏命令。','请在电脑核对原文，选择允许一次或拒绝。微信回复无效。'].join('\n');
+     why+'，已隐藏操作原文。','请在电脑核对原文，选择允许一次或拒绝。微信回复无效。'].join('\n');
    if(!enqueue(row,id,text,eventId))localNotices.delete(id);
    return null;
   }
@@ -226,9 +248,13 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   const multiple=mineFor(row).length>0;
   const place=args[locationScope]?'执行目录（跨目录）：'+args[locationScope]+'\n':'';
   const detail=args[detailScope];
-  const notice=detail?['【操作授权 · '+args.label+'】',detail.kind+' · '+detail.name,detail.scope,args[reasonScope],
-    '打开即页，核对完整操作后按页尾编号回复。',detail.url,
-    '如需拒绝，回复「拒绝 '+code+'」。'+Math.ceil(ttl/1000)+' 秒后转回电脑。'].filter(Boolean).join('\n'):(identity?'【电脑操作授权 · ':'【操作授权 · ')+args.label+'】\n'+(args.escalated?'需在沙箱外执行。\n':'')+(args[reasonScope]?'申请说明：'+args[reasonScope]+'\n':'')+place+'仅本次执行 '+renderCommand(args.command)+'\n'+
+  if(detail) {
+   db.prepare('DELETE FROM approval_views WHERE rowid IN (SELECT rowid FROM approval_views ORDER BY rowid DESC LIMIT -1 OFFSET 499)').run();
+   db.prepare('INSERT INTO approval_views(request,account,epoch,digest) VALUES(?,?,?,?)').run(id,row.id,row.epoch,pageDigest(detail.url.split('approval=')[1]));
+  }
+  const notice=detail?['【操作授权 · '+args.label+'】',args[reasonScope]||'有一项操作需要你确认。',
+    '点击下方链接核对操作，在页面上点「允许一次」或「拒绝」。',detail.url,
+    '请在电脑时间 '+new Date(expires).toLocaleTimeString('zh-CN',{hour12:false})+' 前处理，超时转回电脑审批。'].filter(Boolean).join('\n'):(identity?'【电脑操作授权 · ':'【操作授权 · ')+args.label+'】\n'+(args.escalated?'需在沙箱外执行。\n':'')+(args[reasonScope]?'申请说明：'+args[reasonScope]+'\n':'')+place+'仅本次执行 '+renderCommand(args.command)+'\n'+
     '请在 '+Math.ceil(ttl/1000)+' 秒内'+(multiple?'带编号回复「同意 '+code+'」或「拒绝 '+code+'」。':'直接回复「允许一次」或「拒绝」，也可回复「同意」。\n编号 '+code+'（多项待授权时使用）')+(args[nativeScope]?'\n超时转回电脑审批，不会自动允许。':'\n不回复将取消。');
   db.prepare("INSERT INTO operation_approvals VALUES(?,?,?,?,?,?,'waiting',NULL)").run(id,row.epoch,host.id,args.event,now(),expires);
   return new Promise(resolve=>{
@@ -263,7 +289,7 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   if(!code){
    const open=mine.filter(a=>valid(a)&&sent(a)==='accepted');
    if(!open.length)return '当前没有待授权操作。';
-   const lines=['待授权 '+mine.length+' 项',open.some(a=>a.detail)?'有即页的申请请先核对详情，再按页尾编号回复。':mine.length===1?'直接回复「允许一次」或「拒绝」，也可回复「同意」。':'请带编号回复，例如「同意 '+open[0].code+'」或「拒绝 '+open[0].code+'」。'];
+   const lines=['待授权 '+mine.length+' 项',open.some(a=>a.detail)?'有即页的申请可在页面核对并直接决定。':mine.length===1?'直接回复「允许一次」或「拒绝」，也可回复「同意」。':'请带编号回复，例如「同意 '+open[0].code+'」或「拒绝 '+open[0].code+'」。'];
    if(open.length<mine.length)lines.push('部分申请正在送达。');
    for(const a of open){
     const line=a.code+' · '+a.label+' · '+(a.detail?a.detail.kind+' '+a.detail.url:a.place+renderCommand(a.command))+' · 剩余 '+Math.ceil((a.expires-now())/1000)+' 秒';
@@ -276,9 +302,46 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   if(a)check(a);
   if(!a||!pending.has(code)||!valid(a)||sent(a)!=='accepted')return '申请不存在、未送达或已失效，请查看「待授权」。';
   const yes=/^(同意|允许一次|\/approve)/iu.test(input);
-  if(yes&&a.detail&&(!a.opened||!reviewOrigin||new URL(a.detail.url).origin!==reviewOrigin||linkError(a.detail.url,linkPolicy(db,row.epoch))||!input.endsWith(a.code)))return '请先打开即页核对全文，再按页面编号回复。';
+  if(yes&&a.detail&&(!a.opened||!reviewOrigin||new URL(a.detail.url).origin!==reviewOrigin||linkError(a.detail.url,linkPolicy(db,row.epoch))||!input.endsWith(a.code)))return '请打开即页核对操作，再点击「允许一次」或「拒绝」。';
   end(a,yes?'approved':'denied');
   return yes?'已收到本次同意，执行结果以原任务回复为准。':'已拒绝本次操作。';
+ }
+ // The reply event stays immutable. A new context may change only the transport token.
+ function prepareDelivery(id,epoch,original){
+  const a=[...pending.values()].find(x=>x.id===id&&x.row.epoch===epoch);
+  if(!a)return; // Reminder only, no decision is waiting.
+  if(!valid(a)||a.sending||a.workspaceOnly||sent(a)!=='queued')return false;
+  let target=original;
+  if(a.retry){
+   if(a.retry.due>now())return false;
+   if(a.retry.refresh){
+    const latest=db.prepare(personalContext).get(epoch);
+    if(latest?.token&&latest.seq>a.retry.after)target=latest;
+   }
+  }
+  const attempt=a.retry?2:1;
+  const after=db.prepare('SELECT max(seq) AS n FROM events WHERE epoch=?').get(epoch).n;
+  a.sending=true;
+  return {token:target.token,remaining:Math.max(1,Math.ceil((a.expires-now())/1000)),
+   finish(state,rejected,network){
+    a.sending=false;
+    const raw=String(network||rejected||'');
+    const code=/^(?:-?\d{1,16}(?:_-?\d{1,16})?|HTTP_\d{3}|[A-Z_]{2,48}|offline|upload)$/.test(raw)?raw:
+      state==='accepted'?null:state==='expired'?'SESSION_EXPIRED':'UNCONFIRMED';
+    db.prepare('INSERT OR IGNORE INTO approval_attempts VALUES(?,?,?,?,?,?)').run(id,epoch,attempt,now(),state,code);
+    if(state!=='failed'||pending.get(a.code)!==a||!valid(a))return;
+    const refresh=String(rejected).split('_').includes('-2');
+    if(attempt===2){
+     // No third send. Leave the authenticated page usable until the native deadline.
+     if(refresh&&a.native&&a.detail){a.workspaceOnly=true;return 'approval_workspace_only'}
+     return;
+    }
+    if(!refresh&&rejected!=='offline')return;
+    const due=now()+3000;
+    if(due>=a.expires)return;
+    a.retry={due,refresh,after};
+    return 'approval_retry';
+   }};
  }
  function canDeliver(id){
   const n=localNotices.get(id);
@@ -319,14 +382,79 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   const source=db.prepare(personalContext).get(row.epoch);
   if(source)forward(host,{desktopOnly:true,route:key,reveal:label},row,grant.title,source.id,grant.identity);
  }
- function reviewDetail(accountId,epoch,key){
+ function records(accountId,epoch,id=null){
+  // Never send command bodies or live action URLs with the list.
+  const rows=db.prepare("SELECT o.request,o.created,o.ended,o.expires,o.state,d.body,h.content,(SELECT code FROM approval_attempts WHERE request=o.request AND epoch=o.epoch ORDER BY attempt DESC LIMIT 1) AS deliveryError FROM operation_approvals o LEFT JOIN deliveries d ON d.epoch=o.epoch AND d.reply=o.event AND d.request_id=o.request AND d.account_id=? LEFT JOIN approval_details h ON h.request=o.request AND h.account=? AND h.epoch=o.epoch WHERE o.epoch=? AND o.state!='waiting' ORDER BY o.ended DESC,o.rowid DESC LIMIT 50").all(accountId,accountId,epoch);
+  return rows.filter(x=>!id||x.request==='permission-'+id).map(x=>{
+   let saved={},lines=[];
+   try{saved=JSON.parse(x.content)||{}}catch{}
+   try{lines=JSON.parse(x.body).text.split('\n')}catch{}
+   const label=saved.label||/^【(?:电脑)?操作授权 · ([^\n】]{1,120})】/u.exec(lines[0])?.[1]||'操作审批';
+   const match=/^(终端命令|文件修改|MCP 工具) · ([\w-]+)$/u.exec(lines[1]);
+   const scope=match&&['沙箱外执行','按原请求执行'].includes(lines[2])?lines[2]:'';
+   const legacy=/^点击下方链接/.test(lines[2])?lines[1]:scope&&/^(?:打开即页|点击下方链接)/.test(lines[4])?lines[3]:lines.find(l=>l.startsWith('申请说明：'))?.slice(5);
+   const item={key:x.request.slice('permission-'.length),created:x.created,ended:x.ended,expires:x.expires,state:x.state,label,
+    kind:saved.kind||match?.[1],name:saved.name||match?.[2],scope:saved.scope||scope,reason:saved.reason||legacy,code:saved.code};
+   return {key:item.key,created:item.created,ended:item.ended,state:item.state,label:item.label,reason:item.reason,...(x.deliveryError?{deliveryError:x.deliveryError}:{})};
+  });
+ }
+ // Authorized native requests belong to the authenticated workspace independently of push receipts.
+ // Text replies still require confirmed acceptance of the original notice.
+ function pageAvailable(a){
+  const delivery=sent(a);
+  return delivery==='accepted'||((a.native||!!a.retry)&&['queued','sending'].includes(delivery));
+ }
+ function reviewDetail(accountId,epoch,key,observe=false){
+  if(/^history-[a-f0-9-]{36}$/.test(key)){
+   const row=account(accountId);
+   if(!row||row.epoch!==epoch)return;
+   return records(accountId,epoch,key.slice(8))[0];
+  }
+  if(key==='pending'){
+   const row=account(accountId);
+   if(!row||row.epoch!==epoch)return;
+   const items=[];
+   for(const a of pending.values()){
+    if(!a.detail||a.row.id!==accountId||a.row.epoch!==epoch||!valid(a)||!pageAvailable(a)||
+     !reviewOrigin||!a.detail.url.startsWith(reviewOrigin+'/workbench/profile?approval=')||linkError(a.detail.url,linkPolicy(db,epoch)))continue;
+    items.push({retrying:sent(a)!=='accepted',path:a.detail.url.slice(reviewOrigin.length),label:a.label,reason:a.reason,kind:a.detail.kind,code:a.code,expires:a.expires});
+   }
+   items.sort((a,b)=>a.expires-b.expires);
+   const history=records(accountId,epoch);
+   return {items,history};
+  }
+  // A GET never decides. A POST must recheck the original live request and account.
+  const at=now();
+  const track=status=>{
+   if(observe)db.prepare('UPDATE approval_views SET first_get=?,first_status=? WHERE request=? AND first_get IS NULL').run(at,status,view.request);
+  };
+  const view=observe&&/^[a-f0-9]{48}$/.test(key)&&account(accountId)?.epoch===epoch&&db.prepare(
+   'SELECT v.request,o.expires,o.state FROM approval_views v JOIN operation_approvals o USING(request,epoch) WHERE v.account=? AND v.epoch=? AND v.digest=?'
+  ).get(accountId,epoch,pageDigest(key));
   for(const a of pending.values()){
-   if(!a.detail||a.row.id!==accountId||a.row.epoch!==epoch||!valid(a)||sent(a)!=='accepted'||
+   if(!a.detail||a.row.id!==accountId||a.row.epoch!==epoch||!valid(a)||
       a.detail.url!==reviewOrigin+'/workbench/profile?approval='+key||linkError(a.detail.url,linkPolicy(db,epoch)))continue;
+   if(!pageAvailable(a)){
+    if(view&&['queued','sending'].includes(sent(a))){track('confirming');return {status:'confirming'}}
+    continue;
+   }
+   if(view)track(sent(a)==='accepted'?'ready':'workspace');
    a.opened=true;
-   return {detail:a.detail,label:a.label,reason:a.reason,code:a.code,expires:a.expires};
+   return {detail:a.detail,label:a.label,reason:a.reason,code:a.code,expires:a.expires,
+    decide(choice){
+     if(!['allow','deny'].includes(choice)||pending.get(a.code)!==a||!valid(a)||!pageAvailable(a)||
+        a.detail.url!==reviewOrigin+'/workbench/profile?approval='+key||linkError(a.detail.url,linkPolicy(db,epoch)))return false;
+     end(a,choice==='allow'?'approved':'denied');
+     return true;
+    }};
+  }
+  if(view){
+   const status=view.state==='expired'||(view.state==='waiting'&&at>=view.expires)?'expired':
+     view.state==='waiting'?'unavailable':'ended';
+   track(status);
+   return {status,expires:view.expires};
   }
  }
  function setReviewOrigin(origin){reviewOrigin=origin&&URL.parse(origin)?.protocol==='https:'&&new URL(origin).origin===origin?origin:null}
- return {setReviewOrigin,reviewDetail,desktopReveal,desktopRequest,request,handles,respond,canDeliver,close(){for(const a of pending.values())end(a,'interrupted')}};
+ return {prepareDelivery,setReviewOrigin,reviewDetail,desktopReveal,desktopRequest,request,handles,respond,canDeliver,close(){for(const a of pending.values())end(a,'interrupted')}};
 }

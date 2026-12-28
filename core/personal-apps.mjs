@@ -15,13 +15,13 @@ import {
 import { fileUserKey } from '../adapters/conversation/file-folder-grants.mjs';
 import { linkError, linkPolicy } from './links.mjs';
 
-export const defaults = ['chat', 'files', 'notifications', 'members'].map((target, i) => ({
+export const defaults = ['chat', 'files', 'notifications', 'members', 'approvals'].map((target, i) => ({
   id: target,
   kind: 'builtin',
   target,
-  label: ['AI 对话', '我的文件', '我的通知', '成员与群聊'][i],
+  label: ['AI 对话', '我的文件', '我的通知', '成员与群聊', '我的审批'][i],
   group: 'work',
-  icon: ['💬', '📁', '🔔', '👥'][i],
+  icon: ['💬', '📁', '🔔', '👥', '📝'][i],
   enabled: true,
 }));
 export const icons = [
@@ -31,7 +31,6 @@ export const icons = [
   '🚙',
   '🪪',
   '📌',
-  '📝',
   '🎮',
   '🌐',
   '📈',
@@ -89,7 +88,7 @@ function address(url) {
   return u.href;
 }
 export function normalizeDesk(items) {
-  if (!Array.isArray(items) || items.length > 40) fail('最多 40 个入口。');
+  if (!Array.isArray(items) || items.length > 41) fail('最多 41 个入口。');
   const ids = new Set(),
     targets = new Set();
   const clean = items.map((x) => {
@@ -114,14 +113,20 @@ export function normalizeDesk(items) {
     if (x.kind === 'builtin' && defaults.some((b) => b.target === x.target && x.id === b.id))
       out.target = x.target;
     else if (x.kind === 'web') out.url = address(x.url);
-    else if (x.kind === 'report' && typeof x.sourceId === 'string' && keyRE.test(x.sourceId))
+    else if (x.kind === 'report' && typeof x.sourceId === 'string' && keyRE.test(x.sourceId)) {
       out.sourceId = x.sourceId;
-    else fail('请选择有效的入口类型和来源。');
+      if (x.warnHours !== undefined) {
+        if (!Number.isSafeInteger(x.warnHours) || x.warnHours < 0 || x.warnHours > 8760)
+          fail('过期提醒请填写 0 至 8760 的整数小时。');
+        out.warnHours = x.warnHours;
+      }
+    } else fail('请选择有效的入口类型和来源。');
     const target = out.url || out.target || out.sourceId;
     if (targets.has(target)) fail('相同的应用或报告已添加。');
     targets.add(target);
     return out;
   });
+  if (!ids.has('approvals')) clean.push({ ...defaults.find(x => x.target === 'approvals') });
   if (defaults.some((b) => !clean.some((x) => x.kind === 'builtin' && x.id === b.id)))
     fail('内置功能可以隐藏，不能删除。');
   return clean;
@@ -134,6 +139,29 @@ function identity(db, account, epoch) {
   const row = db.prepare('SELECT peer,epoch FROM accounts WHERE id=? AND active=1').get(account);
   if (!row?.peer || row.epoch !== epoch) fail('微信绑定已变化，请重新选择账号。');
   return { owner: JSON.stringify([account, fileUserKey(row.peer)]), policy: linkPolicy(db, row.epoch) };
+}
+// Only inspect markup. Keep quoted '>' inside a tag, and reject malformed open tags.
+function hasEventAttribute(body) {
+  const start = /<[a-z]/ig;
+  const attribute = /on\w+\s*=/iy;
+  while (start.exec(body)) {
+    let quote = '';
+    let i = start.lastIndex;
+    for (; i < body.length; i++) {
+      const ch = body[i];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '>') break;
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '/' || /\s/.test(ch)) {
+        attribute.lastIndex = i + 1;
+        if (attribute.test(body)) return true;
+      }
+    }
+    if (i === body.length) return true;
+    start.lastIndex = i + 1;
+  }
+  return false;
 }
 function readReport(path) {
   if (
@@ -163,7 +191,8 @@ function readReport(path) {
       !/<html\b/i.test(body) ||
       !/<\/html>\s*$/i.test(body) ||
       body.includes('\ufffd') ||
-      /<(?:script|iframe|object|embed|form|base|svg|math)\b|<meta[^>]+http-equiv|\son\w+\s*=/i.test(body)
+      /<(?:script|iframe|object|embed|form|base|svg|math)\b|<meta[^>]+http-equiv/i.test(body) ||
+      /<[a-z][^<>]*[\s/]on\w+\s*=/i.test(body) || hasEventAttribute(body)
     )
       fail('报告须为完整 UTF-8 静态 HTML，不允许脚本、表单或嵌入网页。');
     return { body, stamp: Math.floor(st.mtimeMs) };
@@ -344,6 +373,11 @@ export function mobileDesk(directory, channel, account, epoch, reportId) {
       if (!keyRE.test(reportId) || !allowed(db, owner, reportId)) return null;
       const src = db.prepare('SELECT * FROM reports WHERE id=?').get(reportId);
       if (!src) return null;
+      const warnHours = load(db, owner).items.find(x => x.kind === 'report' && x.sourceId === reportId)?.warnHours;
+      const age = stamp => {
+        const minutes = Math.max(0, Math.floor((Date.now() - stamp) / 60000));
+        return { minutes, overdue: !!warnHours && minutes >= warnHours * 60 };
+      };
       try {
         const current = readReport(src.path);
         if (current.stamp !== src.stamp || current.body !== src.last)
@@ -352,11 +386,12 @@ export function mobileDesk(directory, channel, account, epoch, reportId) {
             current.stamp,
             reportId,
           );
-        return current;
+        return { ...current, ...age(current.stamp) };
       } catch (e) {
         return {
           body: src.last,
           stamp: src.stamp,
+          ...age(src.stamp),
           stale: e.code === 'ENOENT' ? '文件未生成或已移动' : '报告损坏或不可读取',
         };
       }

@@ -1,6 +1,6 @@
 {
   "name": "weixin-bridge-mcp",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "mcpName": "io.github.joinwell52-AI/weixin-bridge",
   "description": "微信桥 · Weixin Bridge MCP",
   "license": "MIT",
@@ -30,6 +30,10 @@
     "README.md",
     "README.en.md",
     "docs/*.md",
+    "docs/assets/approval-039-1.jpg",
+    "docs/assets/approval-039-2.jpg",
+    "docs/assets/approval-039-3.jpg",
+    "docs/assets/approval-039-4.jpg",
     "docs/assets/weixin-bridge-logo-final.png",
     "docs/assets/weixin-bridge-icon.png",
     "docs/assets/weixin-bridge-promo.png",

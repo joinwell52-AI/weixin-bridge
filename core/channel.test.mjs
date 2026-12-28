@@ -434,8 +434,10 @@ test('Windows 安装入口在扫码确认后主动下发欢迎语', async t => {
     const run = spawnSync(process.execPath, ['--import', pathToFileURL(fixture).href,
       join(root, 'core/service.mjs'), 'bind', 'training', '--qr-page'], {
       env: { ...process.env, WX_MCP_DATA_DIR: join(directory, language), WX_BRIDGE_LANGUAGE_FILE: languageFile },
-      encoding: 'utf8', timeout: 7000
+      // Includes cold Node startup, local QR server and the welcome screen display delay.
+      encoding: 'utf8', timeout: 25000
     });
+    assert.ifError(run.error);
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, accepted);
     const requests = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);

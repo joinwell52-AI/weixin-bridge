@@ -77,9 +77,10 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     }
   });
   const a = binding('a', '111111111111'), b = binding('b', '222222222222');
+  const choices=[];
   const publisher = createFormPublisher({ origin, secret, store, bindings: [a, b], filesRoot: root,
     reviewDetail:(id,epoch,key)=>id==='a'&&epoch==='first-a'&&key==='a'.repeat(48)?
-      {detail:{kind:'文件修改',cwd:'/test',name:'apply_patch',scope:'test',body:'<script>demo</script>'},label:'test',code:'123456',expires:Date.now()+60000}:undefined,
+      {detail:{kind:'文件修改',cwd:'/test',name:'apply_patch',scope:'test',body:'<script>demo</script>'},label:'test',code:'123456',decide:choice=>!choices.length&&!!choices.push(choice),expires:Date.now()+60000}:undefined,
     fileLimits: { maxFileMiB: 1, quotaMiB: 2 } });
   const api = createFormApi({ secret, openMyFiles: publisher.openMyFiles, openWorkbench: publisher.openWorkbench,
     saveMyFile: publisher.saveMyFile });
@@ -345,11 +346,30 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   const detailUrl='/workbench/profile?approval='+'a'.repeat(48);
   assert.equal((await visit(detailUrl)).status,401);
   assert.equal((await visit(detailUrl,{cookie:bDevice})).status,403);
+  const indexUrl='/workbench/profile?approval=pending';
+  assert.equal((await visit(indexUrl)).status,401);
+  assert.match((await visit(indexUrl,{cookie:aDevice})).body,/审批历史/);
   const review=await visit(detailUrl,{cookie:aDevice});
   assert.equal(review.status,200);
   assert.match(review.headers['cache-control'],/no-store/);
   assert.match(review.body,/&lt;script&gt;demo/);
-  assert.match(review.body,/允许一次 123456/);
+  assert.match(review.body,/申请编号 123456/);
+  assert.doesNotMatch(review.body,/回复/);
+  assert.match(review.body,/value="allow">允许一次/);
+  assert.match(review.body,/value="deny">拒绝/);
+  const proof=review.body.match(/name="proof" value="([a-f0-9]{64})"/)[1];
+  const approve={method:'POST',cookie:aDevice,type:'application/x-www-form-urlencoded',body:'proof='+proof+'&choice=allow'};
+  for(const bad of [{source:'https://untrusted.example'},{cookie:bDevice},{body:approve.body+'&choice=deny'},{source:null},{body:'proof='+'0'.repeat(64)+'&choice=allow'}])
+    assert.equal((await visit(detailUrl,{...approve,...bad})).status,403);
+  assert.deepEqual(choices,[]);
+  const pastUrl='/workbench/profile?approval=history-'+'a'.repeat(36);
+  assert.equal((await visit(pastUrl)).status,401);
+  assert.equal((await visit(pastUrl,{cookie:bDevice})).status,404);
+  assert.equal((await visit(pastUrl,approve)).status,405);
+  assert.equal((await visit(indexUrl,approve)).status,405);
+  assert.equal((await visit(detailUrl,approve)).status,200);
+  assert.equal((await visit(detailUrl,approve)).status,409);
+  assert.deepEqual(choices,['allow']);
   const other = JSON.parse((await visit('/workbench/profile', { cookie: bDevice })).body);
   const reportUrl='/workbench/profile?report=demo';
   const serveReport=(_,id)=>id==='demo'?{stamp:1,body:'<html><main>report data</main></html>'}:null;

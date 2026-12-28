@@ -11,6 +11,21 @@ import {createChannelServer,requestOperation} from './http.mjs';
 import {defaultPolicy} from './notifications.mjs';
 import {askHost} from '../adapters/conversation/provider.mjs';
 
+test('iLink preserves approval rejection diagnostics without leaking response bodies',async()=>{
+ const {createILinkTransport}=await import('./ilink.mjs');
+ for(const [reply,code,state] of [
+  [()=>new Response('private',{status:503}),'HTTP_503','unknown'],
+  [()=>Response.json({ret:0,errcode:-14}),'-14','expired'],
+  [()=>Response.json({ret:0,errcode:-2}),'0_-2','failed'],
+  [()=>{throw new TypeError('network',{cause:{code:'ECONNREFUSED'}})},'ECONNREFUSED','failed']
+ ]){
+  const client=createILinkTransport({baseUrl:'https://ilinkai.weixin.qq.com',token:'test'},async()=>reply());
+  let actual;
+  const result=await client.send({id:'test',peer:'fixture',token:'test',body:'test',onRejected:(v,c)=>actual=c||v}).catch(()=>'unknown');
+  assert.equal(actual,code);
+  assert.equal(result,state);
+ }
+});
 async function fixture(t){
  const dir=mkdtempSync(join(tmpdir(),'wxbr-perm-')),file=join(dir,'channel.sqlite');
  const host={id:'local',secret:'a'.repeat(40),accounts:['a','b'],origins:[]};
@@ -292,10 +307,17 @@ test('desktop approval stays private on another route, revokes and persists beyo
  }
  assert.deepEqual(hookAnswer(null),{});
  const file=join(dir,'log');
- for(const source of ['composer','queue','automation_heartbeat_scheduled']){
+ for(const source of ['composer','composer_queue_run_now','remote_ios','remote_android','remote_unknown','queue','automation_heartbeat_scheduled']){
   writeFileSync(file,JSON.stringify({type:'event_msg',payload:{type:'task_started',turn_id:'t',turn_attribution:{turn_trigger:source}}})+'\n'+JSON.stringify({type:'turn_context',payload:{turn_id:'t',approval_policy:'on-request'}}));
-  assert.equal(permissionTurn(file,'t')?.source==='composer',source==='composer');
+  assert.equal(permissionTurn(file,'t')?.source==='composer',['composer','composer_queue_run_now','remote_ios','remote_android'].includes(source));
   assert.equal(permissionTurn(file,'another'),undefined);
+  if(source==='composer'){
+   const {appendFileSync}=await import('node:fs');
+   appendFileSync(file,'\n'+JSON.stringify({type:'response_item',payload:{type:'image',data:'x'.repeat(13*1024*1024)}}));
+   assert.equal(permissionTurn(file,'t')?.source,'composer');
+   appendFileSync(file,'\n'+JSON.stringify({type:'event_msg',payload:{type:'task_complete'}}));
+   assert.equal(permissionTurn(file,'t'),undefined);
+  }
  }
 });
 
@@ -372,7 +394,79 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
  assert.equal(sources(db,row,[host]).find(x=>x.route===key).watch,undefined);
  assert.equal(db.prepare('SELECT COUNT(*) n FROM desktop_approval_routes').get().n,1);
  await assert.rejects(configure());
- const {desktopReveals}=await import('./desktop-reveals.mjs');
+ const {desktopReveals,autoReviewOrigin}=await import('./desktop-reveals.mjs');
+ channel.setReviewOrigin('https://example.org');
+ for(const trigger of ['composer','composer_queue_run_now','remote_ios','remote_android']){
+  const record=(reviewer,text)=>writeFileSync(file,[
+   {timestamp:new Date().toISOString(),type:'event_msg',payload:{type:'task_started',turn_id:'mobile-test',turn_attribution:{turn_trigger:trigger}}},
+   {type:'turn_context',payload:{turn_id:'mobile-test',approval_policy:'on-request',approvals_reviewer:reviewer}},
+   {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text}]}}
+  ].map(x=>JSON.stringify(x)).join('\n'));
+  const action={session_id:key,turn_id:'mobile-test',cwd:dir,transcript_path:file,hook_event_name:'PermissionRequest',tool_name:'Bash',tool_input:{command:'git status'}};
+  record('auto_review','test');
+  assert.equal(await desktopDecision(action,dir),null);
+  if(trigger!=='composer'){
+  record('user','test\n【WXBR 123456abcdef】');
+  assert.equal(await desktopDecision(action,dir),null);
+  assert.equal(autoReviewOrigin(file,Date.now()),undefined);
+  }
+  record('user','test');
+  assert.equal(autoReviewOrigin(file,Date.now())?.source,'composer');
+  for(const yes of [true,false]){
+   const mark=sent.length;
+   const pending=desktopDecision(action,dir,AbortSignal.timeout(8000));
+   for(let i=0;i<100&&sent.length===mark;i++){await wait(10);await drain()}
+   assert.equal(sent.length,mark+1);
+   const token=sent.at(-1).match(/approval=([a-f0-9]{48})/)?.[1];
+   assert.ok(token,sent.at(-1));
+   assert.equal(channel.reviewDetail('b',row.epoch,token),undefined);
+   const list=channel.reviewDetail('a',row.epoch,'pending');
+   assert.equal(list.items.length,1);
+   assert.ok(list.items[0].path.endsWith(token));
+   assert.equal(channel.reviewDetail('b',row.epoch,'pending'),undefined);
+   const request=db.prepare("select request from operation_approvals where state='waiting' order by rowid desc limit 1").get().request;
+   const setState=state=>db.prepare('UPDATE deliveries SET state=? WHERE request_id=?').run(state,request);
+   setState('sending');
+   assert.equal(channel.reviewDetail('b',row.epoch,token,true),undefined);
+   const early=channel.reviewDetail('a',row.epoch,token,true);
+   assert.equal(typeof early.decide,'function');
+   assert.equal(channel.reviewDetail('a',row.epoch,'pending').items[0].retrying,true);
+   assert.equal(channel.reviewDetail('a',row.epoch,'pending').items[0].path.endsWith(token),true);
+   setState('accepted');
+   const page=channel.reviewDetail('a',row.epoch,token,true);
+   assert.equal(db.prepare('SELECT first_status FROM approval_views WHERE request=?').get(request).first_status,'workspace');
+   assert.equal(page.detail.body,'git status');
+   const render=(await import('../adapters/conversation/approval-page.mjs')).reviewPage;
+   const long={...page,reason:'核对测试',detail:{...page.detail,body:'x'.repeat(150)+'</details><script>'}};
+   assert.match(render(long),/<details style=.*核对操作详情/);
+   assert.match(render(long),/&lt;script&gt;/);
+   assert.match(render({...long,reason:''}),/<details open/);
+   assert.equal(page.decide(yes?'allow':'deny'),true);
+   assert.equal(page.decide(yes?'deny':'allow'),false);
+   assert.equal(await pending,yes);
+   await drain();
+  }
+ }
+ const archive=channel.reviewDetail('a',row.epoch,'pending');
+ assert.equal(archive.items.length,0);
+ assert.ok(archive.history.some(x=>x.state==='approved'));
+ assert.ok(archive.history.some(x=>x.state==='denied'));
+ assert.ok(archive.history.some(x=>x.label!=='操作审批'));
+ assert.doesNotMatch(JSON.stringify(archive),/git status|approval=/);
+ const past='history-'+archive.history[0].key;
+ const entry=channel.reviewDetail('a',row.epoch,past);
+ assert.equal(entry.body,undefined);
+ assert.equal(entry.cwd,undefined);
+ assert.equal(JSON.parse(db.prepare('SELECT content FROM approval_details WHERE request=?').get('permission-'+entry.key).content).body,'git status');
+ assert.equal(entry.decide,undefined);
+ assert.equal(channel.reviewDetail('b',row.epoch,past),undefined);
+ assert.equal(channel.reviewDetail('a','other',past),undefined);
+ const {historyPage}=await import('../adapters/conversation/approval-page.mjs');
+ assert.match(historyPage(entry),/来源对话/);
+ assert.doesNotMatch(historyPage({...entry,body:'<script>bad'}),/<script>|<form|<button/);
+ assert.doesNotMatch(historyPage({...entry,body:'git status',cwd:'private-folder'}),/操作原文|git status|private-folder|工具|执行范围|申请编号|投递记录/);
+ sent.length=0;
+ channel.setReviewOrigin(null);
  const now=Date.now(),d=new Date(now),day=join(dir,String(d.getFullYear()),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0'));
  mkdirSync(day,{recursive:true});
  const event=(ms,id,method='item/commandExecution/requestApproval')=>new Date(ms).toISOString()+' info [electron-message-handler] [windows-review-request] reveal requested conversationId='+key+' hostId=local method='+method+' requestId='+id+' wasMinimized=false\n';
@@ -382,7 +476,7 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
  const emit=(...a)=>channel.desktopReveal(host,...a);
  poll(emit,now);poll(emit,now);await drain();
  assert.equal(sent.length,1);assert.match(sent[0],/电脑审批提醒/);
- assert.equal(db.prepare('SELECT COUNT(*) n FROM operation_approvals').get().n,0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM operation_approvals').get().n,8);
  db.prepare('DELETE FROM desktop_approval_routes').run();
  emit(key,'commandExecution',now);await drain();assert.equal(sent.length,1);
  sent.length=0;
@@ -411,6 +505,12 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
  assert.equal(sent.length,2);assert.match(sent[0],/浏览器上传/);assert.match(sent[1],/浏览器下载/);
  db.prepare("UPDATE active_windows SET route_key=? WHERE epoch=?").run(key,row.epoch);
  sent.length=0;
+ channel.setReviewOrigin('https://example.org');
+ function lastPage(){
+  const token=sent.at(-1).match(/approval=([a-f0-9]{48})/)?.[1];
+  assert.ok(token,sent.at(-1));
+  return channel.reviewDetail('a',row.epoch,token);
+ }
  const hook={session_id:key,turn_id:'turn',cwd:dir,transcript_path:file,hook_event_name:'PermissionRequest',tool_name:'Bash',tool_input:{command:'git status'}};
  const base={rules:false,sandbox_approval:false,mcp_elicitations:true,request_permissions:true};
  const prompt={granular:{...base,sandbox_approval:true}};
@@ -426,7 +526,7 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
   if(answer!==null){
    for(let i=0;i<100&&sent.length===before;i++){await wait(10);await drain()}
    assert.equal(sent.length,before+1);
-   input(answer?'同意':'拒绝');
+   assert.ok(lastPage().decide(answer?'allow':'deny'));
   }
   assert.equal(await decision,answer);
  }
@@ -441,24 +541,142 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
   const pending=desktopDecision(hook,dir,AbortSignal.timeout(10000));
   for(let i=0;i<100&&sent.length===n;i++){await wait(10);await drain()}
   assert.equal(sent.length,n+1);
-  assert.ok(sent.at(-1).includes('│ '+command.replace('\n','\n│ ')));
+  assert.equal(lastPage().detail.body,command);
   assert.ok(sent.at(-1).includes('检查差异并运行回归测试'));
-  input(answer?'同意':'拒绝');
+  assert.ok(lastPage().decide(answer?'allow':'deny'));
   assert.equal(await pending,answer);
   await drain();
  }
  // Exercise the real hook -> HTTP -> channel -> hook response. No second turn.
  const {hookAnswer}=await import('./desktop-approval.mjs');
+ // Exercise the real native hook HTTP round trip, with only the Weixin transport simulated.
+ for(const scenario of ['offline-ok','offline-fail','refresh','refresh-auto','refresh-twice','refresh-expired','refresh-allow','refresh-deny','unknown','other']){
+  const calls=[],clock=Date.now;
+  let delta=0;
+  const transport={send:async packet=>{
+   calls.push(packet);
+   if(scenario==='unknown')throw Error('connection lost after write');
+   if(scenario==='other'){packet.onRejected('403');return 'failed'}
+   if(calls.length===1||scenario==='offline-fail'||scenario==='refresh-twice'){
+    if(scenario.startsWith('refresh'))packet.onRejected('0_-2');
+    else packet.onRejected('offline','ECONNREFUSED');
+    return 'failed';
+   }
+   return 'accepted';
+  }};
+  const pump=()=>channel.drain('a',transport,new Map([[host.id,host]]));
+  const pending=desktopDecision(hook,dir,AbortSignal.timeout(10000));
+  for(let i=0;i<150&&!calls.length;i++){await wait(10);await pump()}
+  assert.equal(calls.length,1,scenario);
+  const latest=()=>db.prepare('SELECT * FROM operation_approvals ORDER BY rowid DESC LIMIT 1').get();
+  const initial=latest();
+  try{
+   Date.now=()=>clock()+delta;
+   await pump();
+   assert.equal(calls.length,1);
+   if(scenario.startsWith('refresh')){
+    const inbox=()=>channel.reviewDetail('a',row.epoch,'pending');
+    const entry=inbox().items[0];
+    assert.equal(inbox().items.length,1);
+    assert.equal(entry.retrying,true);
+    const token=entry.path.split('=')[1];
+    assert.equal(channel.reviewDetail('b',row.epoch,token),undefined);
+    assert.equal(channel.reviewDetail('a','stale',token),undefined);
+    const page=channel.reviewDetail('a',row.epoch,token);
+    if(scenario==='refresh-allow'||scenario==='refresh-deny'){
+     const yes=scenario==='refresh-allow';
+     assert.equal(page.decide(yes?'allow':'deny'),true);
+     assert.equal(await pending,yes);
+     assert.equal(page.decide('allow'),false);
+     assert.equal(inbox().items.length,0);
+     assert.equal(inbox().history.find(x=>'permission-'+x.key===initial.request)?.deliveryError,'0_-2');
+     assert.equal(inbox().history.find(x=>'permission-'+x.key===initial.request)?.state,yes?'approved':'denied');
+     assert.equal(db.prepare('SELECT state FROM deliveries WHERE request_id=?').get(initial.request).state,'expired');
+     await pump();
+     assert.equal(calls.length,1);
+     continue;
+    }
+    if(scenario==='refresh-expired'){
+     delta=91000;
+     assert.equal(inbox().items.length,0);
+     assert.equal(page.decide('allow'),false);
+     assert.equal(channel.reviewDetail('a',row.epoch,token,true).status,'expired');
+    }
+   }
+   if(scenario==='refresh-auto'||scenario==='refresh-twice'){
+    delta=3100;
+    await pump();
+    assert.equal(calls.length,2);
+    assert.equal(calls[0].token,calls[1].token);
+    assert.equal(calls[0].id,calls[1].id);
+    if(scenario==='refresh-twice'){
+     delta=10000;
+     await pump();
+     assert.equal(calls.length,2);
+     assert.equal(channel.reviewDetail('a',row.epoch,'pending').items.length,1);
+     const k=calls[0].body.split('approval=')[1].slice(0,48);
+     assert.equal(channel.reviewDetail('a',row.epoch,k).decide('deny'),true);
+     assert.equal(await pending,false);
+     assert.equal(db.prepare('select count(*) n from approval_attempts where request=?').get(initial.request).n,2);
+     continue;
+    }
+   }else if(scenario.startsWith('offline')){
+    delta=3100;await pump();
+   }else if(scenario.startsWith('refresh')){
+    delta=scenario==='refresh'?1000:91000;
+    await pump();
+    assert.equal(calls.length,1);
+    if(scenario==='refresh'){
+     delta=4100;
+     db.prepare("INSERT INTO events(id,epoch,upstream_id,content,token) VALUES('newer',?,'newer','{}','fresh')").run(row.epoch);
+     await pump();
+     assert.equal(calls[1].token,'fresh');
+     assert.equal(latest().event,initial.event);
+    }
+   }
+   if(['offline-ok','refresh','offline-fail'].includes(scenario)){
+    assert.equal(calls.length,2);
+    assert.equal(calls[0].id,calls[1].id);
+    assert.equal(initial.expires,latest().expires);
+   }
+   if(['offline-ok','refresh','refresh-auto'].includes(scenario)){
+    const key=calls[1].body.match(/approval=([a-f0-9]{48})/)[1];
+    assert.match(calls[1].body,/电脑时间/);
+    const delivery=state=>db.prepare('UPDATE deliveries SET state=? WHERE request_id=?').run(state,initial.request);
+    delivery('sending');
+    assert.equal(channel.reviewDetail('b',row.epoch,key,true),undefined);
+    delivery('accepted');
+    const page=channel.reviewDetail('a',row.epoch,key,true);
+    const firstView=()=>db.prepare('SELECT first_get,first_status FROM approval_views WHERE request=?').get(initial.request);
+    assert.equal(firstView().first_status,'ready');
+    const firstTime=firstView().first_get;
+    assert.equal(page.decide('allow'),true);
+    assert.equal(channel.reviewDetail('a',row.epoch,key,true).status,'ended');
+    assert.equal(firstView().first_get,firstTime);
+    assert.equal(page.decide('allow'),false);
+    assert.equal(await pending,true);
+   }else{
+    const result=await pending;
+    assert.equal(result,null,scenario);
+    assert.deepEqual(hookAnswer(result),{});
+   }
+   const log=db.prepare('select code from approval_attempts where request=? order by attempt').all(initial.request);
+   assert.equal(log.length,calls.length);
+   assert.equal(log[0].code,scenario.startsWith('offline')?'ECONNREFUSED':scenario.startsWith('refresh')?'0_-2':scenario==='unknown'?'UNCONFIRMED':'403');
+   await pump();
+   assert.equal(calls.length,log.length);
+  }finally{Date.now=clock}
+ }
  const first=sent.length;
  const timeout=desktopDecision(hook,dir,AbortSignal.timeout(10000));
  for(let i=0;i<100&&sent.length===first;i++){await wait(10);await drain()}
  assert.equal(sent.length,first+1);
- assert.match(sent.at(-1),/超时转回电脑审批/);
- const late=code(sent.at(-1));
+ assert.match(sent.at(-1),/转回电脑审批/);
+ const late=lastPage();
  const clock=Date.now;
  try{
   Date.now=()=>clock()+91000;
-  input('同意 '+late);
+  assert.equal(late.decide('allow'),false);input('待授权');
   const result=await timeout;
   assert.equal(result,null);
   assert.deepEqual(hookAnswer(result),{});
@@ -478,18 +696,41 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
   const result=desktopDecision({...hook,cwd:other,tool_input:{command:inspect}},dir,AbortSignal.timeout(10000));
   for(let i=0;i<100&&sent.length===mark;i++){await wait(10);await drain()}
   assert.equal(sent.length,mark+1);
-  assert.ok(sent.at(-1).includes(realpathSync.native(other)));
-  assert.ok(sent.at(-1).includes(inspect));
-  input(answer?'同意':'拒绝');
+  assert.equal(lastPage().detail.cwd,realpathSync.native(other));
+  assert.equal(lastPage().detail.body,inspect);
+  assert.ok(lastPage().decide(answer?'allow':'deny'));
   assert.equal(await result,answer);
   await drain();
  }
- const {reviewPage}=await import('../adapters/conversation/approval-page.mjs');
+ const {reviewPage,reviewList}=await import('../adapters/conversation/approval-page.mjs');
+ const requests=[];
+ const inbox=()=>channel.reviewDetail('a',row.epoch,'pending');
+ for(const command of ['echo sample11','echo sample22']){
+  const n=sent.length;
+  requests.push(desktopDecision({...hook,tool_input:{command}},dir,AbortSignal.timeout(8000)));
+  for(let i=0;i<100&&sent.length===n;i++){await wait(10);await drain()}
+ }
+ const both=inbox();
+ assert.equal(both.items.length,2);
+ assert.doesNotMatch(reviewList(both),/sample11|sample22/);
+ for(const i of [1,0]){
+  const entry=both.items[i];
+  const page=channel.reviewDetail('a',row.epoch,entry.path.split('=')[1]);
+  assert.equal(page.detail.body,i?'echo sample22':'echo sample11');
+  assert.ok(page.decide(i?'deny':'allow'));
+  assert.equal(inbox().items.length,i);
+ }
+ assert.deepEqual(await Promise.all(requests),[true,false]);
+ await drain();
  channel.setReviewOrigin('https://example.org');
  for(const [name,tool,yes] of [
    ['Bash',{command:'python -c "print(123)"\n'+'# do not run\n'.repeat(160)},true],
    ['apply_patch',{command:'*** Begin Patch\n*** Add File: hello.md\n+<script>sample</script>\n*** End Patch'},false],
    ['mcp__example__preview',{id:42,description:'demo'},true],
+   ['apply_patch',{command:'*** Begin Patch\n*** Add File: wxbr-039.txt\n+<script>fixture</script>\n*** End Patch'},true],
+   ['mcp__example__preview',{id:43,description:'decline'},false],
+   // These exercise the argument relay only when a host emits a tool PermissionRequest.
+   ...['upload','download'].flatMap(action=>[true,false].map(yes=>['mcp__fixture__'+action,{origin:'http://127.0.0.1:57923',file:'wxbr-039.txt'},yes])),
    ['Bash',{command:'Set-Content -LiteralPath demo.txt -Value hi'},false]
  ]){
   const n=sent.length;
@@ -498,18 +739,25 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
   assert.equal(sent.length,n+1);
   const notice=sent.at(-1),token=notice.match(/approval=([a-f0-9]{48})/)?.[1];
   assert.ok(token,notice);assert.doesNotMatch(notice,/python|script>|Set-Content/);
-  const id=notice.match(/拒绝 (\d{6})/)[1];
-  assert.ok(id);
-  input('允许一次 '+id);await drain();
+  assert.doesNotMatch(notice,/回复|拒绝 [0-9]{6}/);
+  assert.match(notice,/点击下方链接/);assert.doesNotMatch(notice,/终端命令 · Bash|沙箱外执行/);
+  input('允许一次');await drain();
+
   assert.equal(channel.reviewDetail('b',row.epoch,token),undefined);
   assert.equal(channel.reviewDetail('a','other',token),undefined);
   const data=channel.reviewDetail('a',row.epoch,token);
+  const id=data.code;assert.ok(id);
   assert.equal(data.detail.name,name);
   const html=reviewPage(data);
   assert.ok(html.includes(id));assert.ok(html.includes('即页'));assert.ok(!html.includes('<script>'));
   if(name==='apply_patch')assert.ok(html.includes('&lt;script&gt;'));
   if(tool.command)assert.equal(data.detail.body,tool.command);
-  input((yes?'允许一次 ':'拒绝 ')+id);assert.equal(await decision,yes);
+  if(name==='apply_patch'||name.startsWith('mcp__fixture__')){
+   assert.equal(data.decide('invalid'),false);
+   assert.equal(data.decide(yes?'allow':'deny'),true);
+   assert.equal(data.decide(yes?'deny':'allow'),false);
+  }else input((yes?'允许一次 ':'拒绝 ')+id);
+  assert.equal(await decision,yes);
   assert.equal(channel.reviewDetail('a',row.epoch,token),undefined);await drain();
  }
  const n=sent.length;
@@ -616,4 +864,17 @@ test('MCP empty form decisions require a matching live turn and explicit user ac
  assert.equal((await elicitation(target,'t',unsafe,send,signal)).action,'decline');
  await drain();assert.match(sent.at(-1),/已拒绝本次操作/);
  assert.equal((await elicitation(target,'wrong',p,()=>true,signal)).action,'decline');
+});
+
+test('approval page preserves ordinary path references, restricts sensitive or unknown variables',async()=>{
+ const {inspectDetail}=await import('./approval-detail.mjs');
+ const inspect=command=>inspectDetail({name:'Bash',cwd:process.cwd(),input:{command}});
+ for(const command of ['Get-Item "$env:TEMP/file.log"','echo $Env:localappdata','echo ' + '$'+'{env:USERPROFILE}', '$env:WX_TEST_IPM_ENTRY="bin/mcp.mjs"; node --test > "$env:TEMP/test.log"']){
+  assert.equal(inspect(command).detail.body,command);
+ }
+ assert.equal(inspect('echo $env:TEMP_EXTRA').limit,'environment');
+ assert.equal(inspect('echo $env:UNKNOWN').limit,'environment');
+ assert.equal(inspect('echo $env:TEMP $env:API_KEY').limit,'sensitive');
+ assert.equal(inspect('echo $env:TEMP; echo password').limit,'sensitive');
+ assert.equal(inspect('a '.repeat(10001)).limit,'size');
 });
