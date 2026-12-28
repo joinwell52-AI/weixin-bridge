@@ -2,17 +2,38 @@
 
 <p align="center"><img src="./docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="144"></p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
-<p align="center"><strong>One computer, one AI workstation. Everyone works from their own WeChat account.</strong></p>
-
 ## Why use Weixin Bridge if you already have the ChatGPT app and Codex Remote?
 
-If you use ChatGPT for personal tasks, the official app may cover everything you need. **Weixin Bridge is for people and teams who already work in WeChat.** This open-source MCP tool connects your personal WeChat account to existing AI conversations on your computer so you can assign tasks, check progress and collect results.
+### 1. Teams already work in WeChat
 
-1. **Work where the conversation starts.** When a colleague sends you a spreadsheet in WeChat, forward it to Weixin Bridge, ask the AI on your computer to check the figures and share the result with your colleague.
-2. **Share one workstation across a team.** One person configures the assistants, projects, tools and permissions. Each teammate uses their own WeChat account to access the assistants and files they’re authorized to use.
-3. **Choose models beyond OpenAI.** [CodexMM](https://github.com/joinwell52-AI/CodexMM) lets you use models such as DeepSeek and Doubao in Codex. In a bridge-managed room, use `@所有` for separate answers or `@协作` to divide the work and have Xiaoqiao summarize the results.
-4. **Get the original files on your phone.** Download originals saved to **My Files** and view authorized reports and dashboards from your computer. Use Instant Page to fill in forms, confirm data and review supported Codex approval requests.
-5. **Build a workspace for your organization.** Bring links to existing web apps, PWAs and business systems into one place.
+WeChat is where teams talk to colleagues and customers, share files and coordinate in groups. Bringing AI into that workflow means less switching between apps.
+
+### 2. One workstation can serve a whole team
+
+Configure the AI assistants, projects, tools and permissions on one computer. Each teammate uses their own WeChat account to work within the permissions they’ve been granted.
+
+### 3. You can use models beyond OpenAI
+
+With [CodexMM](https://github.com/joinwell52-AI/CodexMM), models such as DeepSeek and Doubao can use Codex tools. In a Weixin Bridge room, use `@所有` to get individual answers or `@协作` to have multiple assistants work together on one task.
+
+### 4. Access the work on your computer from your phone
+
+Download original files from **My Files**, view local reports and business dashboards, and use Instant Page to fill in forms, confirm data and review supported approval requests.
+
+### 5. WeChat can become your company’s workspace
+
+Connect existing web apps, PWAs and business systems.
+
+---
+
+**Here’s what I think makes Weixin Bridge stand out.**
+
+> One computer, one AI workstation.  
+> Everyone participates through their own WeChat account.
+
+For individuals who only use ChatGPT, the official app may already be enough.
+
+**I built Weixin Bridge for people and teams who already work in WeChat.**
 
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo"><img src="https://joinwell52-ai.github.io/weixin-bridge/weixin-bridge-workbench-en.jpg" width="320" alt="Weixin Bridge, your AI workspace (1:00, English audio and captions)"></a><br>
