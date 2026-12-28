@@ -48,7 +48,7 @@ const listen = async (server, port) => {
 };
 const close = server => server?.listening && new Promise(resolve => server.close(resolve));
 
-export async function serveFormPublisher(config, secret, { signal, onReady, conversationEnv, readRoomArticle, onRelayFault } = {}) {
+export async function serveFormPublisher(config, secret, { signal, onReady, conversationEnv, reviewDetail, readRoomArticle, onRelayFault } = {}) {
   if (!validPort(config.publicPort) || !isAbsolute(config.directory) || !isAbsolute(config.instantPageRoot) ||
       !Array.isArray(config.bindings) || !config.bindings.length || config.bindings.length > 20) {
     throw new Error('invalid_form_configuration');
@@ -393,7 +393,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
       });
     }
     const relayProbe=createRelayProbe();
-    publisher = createFormPublisher({ readRoomArticle, ...relay, secret, store, bindings: data, language, filesRoot,
+    publisher = createFormPublisher({ reviewDetail, readRoomArticle, ...relay, secret, store, bindings: data, language, filesRoot,
       fileLimits, formLinkTtlSeconds, relayProbe,
       pdfDirectory: mediaRoot(config.directory), reportExportError: () => console.error(t('微信桥核对表副本写入失败。',
         'Weixin Bridge could not write a copy of the review form.')) });

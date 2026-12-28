@@ -122,6 +122,7 @@ const settingsTool = {
   inputSchema:{type:'object',properties:{},additionalProperties:false}
 };
 let settingsPage;
+const approvalPages=new Map();
 const tools = [...(useDefaultProfile ? [connectTool, initializeTool, settingsTool] : []),
   ...baseTools.filter(tool => !windowTools.length || !routerOnlyTools.has(tool.name)), ...windowTools,
   ...(forms?.tools ?? (autoWorkspace ? listFormTools(language) : []))];
@@ -199,7 +200,13 @@ function registerConnectedRoute(args, accountId, queueTarget) {
     if (args.route_type === 'personal') {
       const error = reservePersonalRoute(db, accountId, args.window_id, registry.status().host);
       if (error) throw new RequestError(error);
-      if (queueTarget) registerQueue(db, account, queueTarget);
+      if (queueTarget) {
+        registerQueue(db, account, queueTarget);
+        const pending=db.prepare('SELECT ticket FROM approval_setup WHERE route_key=? AND epoch=?').get(queueTarget.sessionId,account.epoch);
+        if(pending)return {route_type:'personal',listener_window_id:args.window_id,approvalTicket:pending.ticket};
+        if(db.prepare('SELECT 1 FROM personal_route_defaults_pending WHERE route_key=? AND epoch=?').get(queueTarget.sessionId,account.epoch))
+          return {route_type:'personal',listener_window_id:args.window_id,route_defaults:'pending'};
+      }
       return { route_type: 'personal', listener_window_id: args.window_id,
         ...(!queueTarget && args.mode !== 'cli_session' && { listener_profile_dir: profile.WX_MCP_DATA_DIR }) };
     }
@@ -445,7 +452,27 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
           message: localize(language, 'Codex 线路由微信桥通过 Queue 自动续聊，扫码后请在微信发「你好」。无需另挂静默等待。',
             'The bridge handles this Codex chat through Queue. Send Hello after pairing. Do not start a second listener.') };
       }
-      if (!args.reuse && ['pairing','online'].includes(output.state)) {
+      if(output.route_defaults==='pending'){
+        output.notification_setup=localize(language,
+         '新个人线路上线后按账号策略自动开启电脑审批、微信审批和自动通知，无需再确认。可在微信桥设置中分别关闭。审批仍需 Codex 信任钩子。',
+         'New personal routes automatically enable desktop approvals, WeChat approvals and task notifications under the account policy when online. Manage switches in settings. Codex hook trust is still required.');
+      }
+      if(output.approvalTicket){
+        const ticket=output.approvalTicket;
+        delete output.approvalTicket;
+        output.approval_setup=localize(language,
+          '请本人在电脑微信桥设置 → 主动通知中确认个人线路审批或选择仅聊天。确认前不会授权，请勿代选。',
+          'Confirm approval forwarding or choose chat only in desktop notification settings. Leave the decision to the user.');
+        if(registry?.status().managerAccess && process.env.WX_BRIDGE_NO_BROWSER!=='1' && !approvalPages.has(ticket)){
+          try{
+            const {openRelaySettings}=await import('./relay-settings.mjs');
+            const page=await openRelaySettings({registry,approvalTicket:ticket,windowId:args.window_id});
+            approvalPages.set(ticket,page);
+            setTimeout(()=>approvalPages.delete(ticket),30*60*1000).unref();
+          }catch{ /* Registration remains usable through notification settings. */ }
+        }
+      }
+      if (!output.notification_setup && !args.reuse && ['pairing','online'].includes(output.state)) {
         output.notification_setup = localize(language,
           '请提示用户可在电脑「微信桥设置 → 主动通知」选择此微信账号，打开主动通知，按需自定义。无需逐条线路配置。',
           'Manage notifications for this account in desktop Weixin Bridge settings. Confirm defaults or customize once for all routes.');
@@ -512,5 +539,5 @@ server.oninitialized = () => {
     }
   } catch { console.error('shared_profile_unavailable'); }
 };
-server.onclose=()=>{stopWatching?.(); settingsPage?.close(); registry?.close();};
+server.onclose=()=>{for(const page of approvalPages.values())page.close();stopWatching?.(); settingsPage?.close(); registry?.close();};
 await server.connect(new StdioServerTransport());

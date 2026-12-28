@@ -1,5 +1,15 @@
 import {taskScript} from './task-view.mjs';
-export const noticeStyle=`
+export const noticeStyle=`#taskPanel .task-group{margin:20px 0}#taskPanel h3,#taskPanel summary{font-size:14px;font-weight:650;margin:0 0 10px}#taskPanel summary{cursor:pointer;color:#366064}
+.task-table{border:1px solid #dce6e7;border-radius:12px;overflow:hidden}.task-row{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) repeat(3,88px) 54px;min-height:56px;padding:0 14px;border-top:1px solid #edf1f2;text-align:center}
+.task-row.plan{grid-template-columns:minmax(0,1fr) 88px 54px}.task-title,.task-head span:first-child{text-align:left;overflow-wrap:anywhere}.task-title{padding:11px 8px 11px 0}.task-title strong{font-size:14px;font-weight:550}.task-title small{display:block}
+.task-head{border:0;background:#f3f7f7;font-size:12px;color:#526974;min-height:36px;font-weight:600}
+.task-toggle{display:flex;align-items:center;justify-content:center;min-height:44px}.task-toggle span{display:none}
+#taskPanel .task-toggle input{cursor:pointer;transition:background .14s}#taskPanel input:checked{background:#008677}#taskPanel input:before{transition:transform .14s}
+#taskPanel .task-more{border:0;background:transparent;padding:7px;color:#00766a;font-weight:550;font-size:13px}
+#taskPanel .task-more:hover{background:#e8f5f2}.task-detail{background:#f7fafb;padding:12px 16px;text-align:left}.task-detail .switch{font-size:14px}.task-setup{background:#f4fbf9;border-color:#a7d9ce;padding:18px}
+#notice .task-setup .switch{display:inline-flex;margin-right:18px;font-size:14px}.task-setup button{margin:6px 8px 0 0}.task-status.bad{color:#aa331d}
+#taskResult,.task-status{color:#007064;font-size:14px}.task-help{margin-top:18px}.task-help summary{padding:6px 0}
+@media(max-width:700px){.task-head{display:none}.task-row:not(.task-head),.task-row.plan:not(.task-head){grid-template-columns:repeat(3,minmax(0,1fr));padding:10px;gap:6px}.task-title{grid-column:1/3;padding:0}.task-more{grid-row:1;grid-column:3;justify-self:end}.task-toggle{flex-direction:column;gap:5px;padding:6px 0}.task-toggle span{display:block;font-size:12px;color:#526974}.task-row:first-of-type{border-top:0}}
 .tabs{display:flex;flex-wrap:wrap;gap:0 clamp(10px,3vw,22px);border-bottom:1px solid #d2dfe0;margin-bottom:20px}
 .tabs button{padding:8px 3px 12px;border:0;border-radius:0;background:none;color:#53707a;font-weight:600}
 .tabs button[aria-pressed=true]{color:#006b60;box-shadow:inset 0 -3px #008374}
@@ -43,7 +53,7 @@ export const noticePanel=managed=>`<div class="tabs"><button id="relayTab" aria-
 <label class="switch"><input id="completion" type="checkbox">任务完成</label>
 <label class="switch"><input id="scheduled" type="checkbox">定时汇报</label>
 <label class="switch"><input id="alert" type="checkbox">异常提醒</label>
-<label class="switch"><input id="files" type="checkbox">允许附带图片和文件</label></div>
+<label class="switch"><input id="files" type="checkbox">通知附带图片和文件（本账号通用）</label></div>
 <label>未标注类型的任务按以下类别处理<select id="fallback"><option value="completion">任务完成</option><option value="scheduled">定时汇报</option><option value="alert">异常提醒</option><option value="approval">审批确认</option><option value="progress">任务进度</option></select></label>
 </section><section><h2>免打扰</h2>
 <label class="switch"><input type="checkbox" id="quiet">在指定时间内暂缓发送</label>
@@ -54,11 +64,10 @@ export const noticePanel=managed=>`<div class="tabs"><button id="relayTab" aria-
 <footer><button type="submit" class="primary" id="noticeSave" disabled>保存通知设置</button><button type="button" id="noticeTest" disabled>发送测试通知</button></footer>
 <p>定时任务由宿主安排。测试会向选中的微信发送一条真实消息。页面 30 分钟后失效。</p>
 </form>
-<section id="taskPanel" hidden><h2>任务结束自动通知</h2>
-<p>旧版专用授权仅允许指定来源。单独开启一条线路不会授权其他对话。桌面仅监听已绑定对话的电脑输入，附件仅取本轮明确交付的 outputs 文件。微信问答不重复通知。</p>
-<div id="taskSources"></div><h2>最近通知记录</h2>
-<p>通道受理后请在微信核收。回执不明时请先核对原会话，避免重复发送。</p>
-<button id="taskRefresh" type="button">刷新记录</button><div id="taskHistory"></div></section></div>`;
+<section id="taskPanel" hidden><h2>线路审批与自动通知</h2>
+<div id="taskResult" role="status"></div><div id="taskSources"></div>
+<details class="task-help"><summary>最近通知记录</summary>
+<button id="taskRefresh" type="button">刷新记录</button><div id="taskHistory"></div></details></section></div>`;
 export const noticeScript=`
 const fields=['enabled','completion','scheduled','alert','approval','progress','files','quiet','start','end','fallback'];
 const modes={pending:'待授权',legacy:'保留原授权',follow:'默认',custom:'自定义',off:'已关闭'};

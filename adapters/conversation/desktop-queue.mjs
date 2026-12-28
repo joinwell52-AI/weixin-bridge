@@ -1,3 +1,4 @@
+import {applyRouteDefaults} from '../../core/task-settings.mjs';
 import {queueScope,queueAuthorized,approvalSchema} from '../../core/operation-approval.mjs';
 import { observeGroup, observePersonal } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -26,6 +27,22 @@ export function queueRegistry(db) {
     BEGIN DELETE FROM codex_group_queues WHERE room_id=OLD.room_id; END;
     CREATE TABLE IF NOT EXISTS codex_queue_routes(
       route_key TEXT PRIMARY KEY, account_id TEXT NOT NULL, epoch TEXT NOT NULL, title TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS approval_setup(
+      route_key TEXT PRIMARY KEY, epoch TEXT NOT NULL, ticket TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS personal_route_defaults_pending(
+      route_key TEXT PRIMARY KEY,epoch TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS discard_route_defaults AFTER DELETE ON personal_routes
+    BEGIN DELETE FROM personal_route_defaults_pending WHERE route_key=OLD.route_key; END;
+    -- Older MCP processes still insert a first-connection ticket. Do not
+    -- consume pre-existing tickets or treat a reconnect as a new grant.
+    CREATE TRIGGER IF NOT EXISTS queue_new_route_defaults AFTER INSERT ON approval_setup
+    WHEN NOT EXISTS(SELECT 1 FROM codex_queue_routes WHERE route_key=NEW.route_key AND epoch=NEW.epoch)
+    BEGIN
+      INSERT OR IGNORE INTO personal_route_defaults_pending VALUES(NEW.route_key,NEW.epoch);
+      DELETE FROM approval_setup WHERE route_key=NEW.route_key AND epoch=NEW.epoch;
+    END;
+    CREATE TRIGGER IF NOT EXISTS discard_approval_setup AFTER DELETE ON personal_routes
+    BEGIN DELETE FROM approval_setup WHERE route_key=OLD.route_key; END;
     CREATE TRIGGER IF NOT EXISTS drop_codex_queue AFTER DELETE ON personal_routes
     BEGIN DELETE FROM codex_queue_routes WHERE route_key=OLD.route_key; END;`);
 }
@@ -50,6 +67,10 @@ export function registerQueue(db, account, target) {
   const error = reservePersonalRoute(db, account.id, target.sessionId);
   if (error) throw new Error(error);
   const title = cleanTitle(target.name) || 'Codex';
+  db.prepare(`INSERT OR IGNORE INTO personal_route_defaults_pending
+    SELECT ?,? WHERE NOT EXISTS
+    (SELECT 1 FROM codex_queue_routes WHERE route_key=? AND epoch=?)`)
+    .run(target.sessionId,account.epoch,target.sessionId,account.epoch);
   db.prepare('INSERT OR REPLACE INTO codex_queue_routes VALUES (?,?,?,?)')
     .run(target.sessionId, account.id, account.epoch, title);
 }
@@ -151,6 +172,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
           },
           ...formsActions(automaticWorkspace) });
         bridge.noteBindingWelcome(invoke('weixin_channel_status', {}).accounts.find(a => a.account_id === account)?.welcome_state);
+        let checkDefaults=true,nextAttempt=0;
         while (active()) {
           const updated=cleanTitle(await readTitle() || '');
           if(!active())return;
@@ -161,6 +183,11 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
           route.window_title='Codex · '+displayTitle;
           const { events, next_cursor } = await channel.waitForEvents(grant, { ...route, wait_ms: 850 }, signal);
           if (!active()) return;
+          if(checkDefaults&&Date.now()>=nextAttempt){
+            nextAttempt=Date.now()+5000;
+            try{checkDefaults=!applyRouteDefaults(db,grant,account,row.epoch,key)}
+            catch{console.error('personal_route_defaults_pending')}
+          }
           for (const event of events) {
             if (!event.room?.delegated) { bridge.receive(event); continue; }
             const name = event.room.mentions[0];

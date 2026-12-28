@@ -44,6 +44,31 @@ export function profileForThread(id, env = process.env) {
   return hits[0];
 }
 
+// Use the same profile as the child. Never copy sandbox, writable roots,
+// approvalPolicy or a full-access grant from the UI or from thread history.
+export function desktopReviewer(home){
+  if(!home||!isAbsolute(home))return {};
+  const file=join(home,'.codex-global-state.sqlite');
+  if(!existsSync(file))return {};
+  const db=new DatabaseSync(file,{readOnly:true});
+  try{
+    const rows=db.prepare("SELECT value FROM settings WHERE key='agent-mode-by-host-id' AND scope GLOB 'electron-owner-atoms:*' LIMIT 2").all();
+    if(!rows.length)return {};
+    if(rows.length!==1)throw Error('ambiguous_codex_reviewer');
+    const mode=JSON.parse(rows[0].value)?.local;
+    if(mode==='guardian-approvals')return {approvalsReviewer:'auto_review'};
+    if(mode==='auto'||mode==='user'||mode==='request-approval'||mode==='manual-approvals')return {approvalsReviewer:'user'};
+    return {};
+  }finally{db.close()}
+}
+
+function directReviewer(target){
+  if(!/(?:^|[\\/])codex(?:\.exe|\.cmd)?$/iu.test(target.command))return {};
+  const env=hostEnvironment(target);
+  const home=env.CODEX_HOME||join(env.USERPROFILE||env.HOME||homedir(),'.codex');
+  return desktopReviewer(home);
+}
+
 function hostEnvironment(target) {
   const env = { ...process.env };
   if (target?.[desktopProfile]) {
@@ -413,8 +438,12 @@ async function codex(target, input, onModel, approve) {
     if(method==='item/permissions/requestApproval')return {permissions:{},scope:'turn'};
     if(method==='item/fileChange/requestApproval')return {decision:'decline'};
     if(method==='item/commandExecution/requestApproval'){
-      const same=activeTurn&&p?.threadId===target.sessionId&&p.turnId===activeTurn&&p.itemId&&
-        (!p.kind||p.kind==='command')&&!p.networkApprovalContext&&!p.environmentId&&
+      // Only a correlated server request may prompt the user. Auto-review events
+      // are notifications, never an invitation to override a reviewer decision.
+      const same=activeTurn&&p?.threadId===target.sessionId&&p.turnId===activeTurn&&typeof p.itemId==='string'&&p.itemId&&
+        (p.kind===undefined||p.kind==='command'||p.kind==='humanCommand')&&
+        p.networkApprovalContext==null&&p.environmentId==null&&p.additionalPermissions==null&&
+        (!p.availableDecisions||(Array.isArray(p.availableDecisions)&&p.availableDecisions.includes('accept')))&&
         typeof p.cwd==='string'&&isAbsolute(p.cwd)&&relative(target.workspace,p.cwd)==='';
       return {decision:same&&await chooseOnce(target,approve,p.command,signal)?'accept':'decline'};
     }
@@ -422,8 +451,9 @@ async function codex(target, input, onModel, approve) {
   try {
     await peer.request('initialize', { clientInfo: identity });
     peer.notify('initialized');
+    const review=directReviewer(target);
     const resumed = await peer.request('thread/resume', {
-      threadId: target.sessionId, excludeTurns: true
+      threadId: target.sessionId, excludeTurns: true, ...review
     }, 60_000).catch(error => {
       if (typeof error.cause?.message === 'string' && error.cause.message.includes('already has an active writer')) {
         throw new Error('host_thread_in_use');
@@ -431,10 +461,13 @@ async function codex(target, input, onModel, approve) {
       throw error;
     });
     checkCodexThread(target, resumed);
+    if(review.approvalsReviewer!==undefined&&resumed.approvalsReviewer!==review.approvalsReviewer)
+      throw Error('host_reviewer_mismatch');
+    if(directReviewer(target).approvalsReviewer!==review.approvalsReviewer)throw Error('host_reviewer_changed');
     const events = peer.events();
     try {
       const started = await peer.request('turn/start', {
-        threadId: target.sessionId, cwd: target.workspace, input: [{ type: 'text', text: input }]
+        threadId: target.sessionId, cwd: target.workspace, ...review, input: [{ type: 'text', text: input }]
       });
       const turnId = started?.turn?.id;
       activeTurn=turnId;

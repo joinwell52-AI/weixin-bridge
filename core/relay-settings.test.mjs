@@ -19,6 +19,9 @@ test('settings are local only, test never saves, switching to free preserves pri
  assert.equal((await fetch(origin)).status,404);
  const res=await fetch(page.url),html=await res.text();
  assert.ok(res.headers.get('content-security-policy').includes("frame-ancestors 'none'"));
+ assert.ok(res.headers.get('content-security-policy').includes("img-src data:;"));
+ const logo=readFileSync(new URL('../examples/assets/weixin-bridge-workbench-logo.jpg',import.meta.url)).toString('base64');
+ assert.ok((await (await fetch(page.url)).text()).includes('data:image/jpeg;base64,'+logo));
  const nonce=html.match(/script nonce="([a-f0-9]+)"/u)[1];
  const post=(action,config,from=origin,id=nonce)=>fetch(page.url,{method:'POST',headers:{origin:from,'content-type':'application/json','x-wxbr':id},body:JSON.stringify({action,config})});
  const config={relayMode:1,origin:'https://site.example.org',tunnel:{host:'server.example.org',sshPort:22,user:'owner',remotePort:18790,identityFile:key,knownHostsFile:known}};

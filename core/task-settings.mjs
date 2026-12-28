@@ -5,7 +5,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {desktop} from './task-events.mjs';
 import {policyFor,begin,finish,atomic} from './task-ledger.mjs';
-import {accountSettings,defaults,notificationPolicy,quietNow} from './notifications.mjs';
+import {accountSettings,defaults,notificationPolicy,quietNow,personalContext,notificationSource} from './notifications.mjs';
 const fail=userMessage=>{throw Object.assign(Error(userMessage),{userMessage})};
 
 function plans(target,route){
@@ -21,9 +21,11 @@ export function sources(db,row,hosts){
  const routes=db.prepare('SELECT DISTINCT route_key FROM personal_routes WHERE account_id=? UNION SELECT route FROM task_watch WHERE epoch=? AND enabled=1').all(row.id,row.epoch);
  const desktopReady=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='desktop_approval_routes'").get();
  const queueReady=db.prepare("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name IN ('codex_queue_routes','queue_approval_routes')").get().n===2;
+ const setupReady=db.prepare("SELECT 1 FROM sqlite_master WHERE name='approval_setup'").get();
  const list=[];
  for(const {route_key:route} of routes){
-  const r=db.prepare('SELECT label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1').get(row.epoch,route,Date.now());
+  const r=db.prepare('SELECT label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1').get(row.epoch,route,Date.now()) ??
+   (queueReady && db.prepare('SELECT title AS label FROM codex_queue_routes WHERE route_key=? AND epoch=? AND account_id=?').get(route,row.epoch,row.id));
   const watches=db.prepare('SELECT * FROM task_watch WHERE epoch=? AND route=? AND enabled=1').all(row.epoch,route);
   if(!r&&!watches.length)continue;
   const target=r?desktop(route):undefined;
@@ -39,7 +41,11 @@ export function sources(db,row,hosts){
    const queue=queueReady&&!schedule&&db.prepare('SELECT 1 FROM codex_queue_routes WHERE route_key=? AND epoch=? AND account_id=?').get(route,row.epoch,row.id);
    const until=queue&&db.prepare('SELECT expires FROM queue_approval_routes WHERE route_key=? AND epoch=?').get(route,row.epoch)?.expires;
    const pc=desktopReady&&queue&&db.prepare('SELECT identity FROM desktop_approval_routes WHERE route_key=? AND epoch=?').get(route,row.epoch);
-   list.push({route,...(queue&&{queueApproval:until===0?'on':until>Date.now()?until:0}),
+   const setup=setupReady&&desktopReady&&queue&&!pc&&until===undefined&&db.prepare('SELECT ticket FROM approval_setup WHERE route_key=? AND epoch=?').get(route,row.epoch);
+   const policy=setup&&(accountSettings(db,row)?.policy??defaults(db));
+   const canStart=setup&&!w&&!db.prepare("SELECT 1 FROM task_watch WHERE epoch=? AND route=? AND schedule=''").get(row.epoch,route);
+   list.push({route,...(setup&&{approvalTicket:setup.ticket,initialApprovals:!!(policy.enabled&&policy.approval),
+    initialNotify:!!(canStart&&policy.enabled&&policy.completion)}),...(queue&&{queueApproval:until===0?'on':until>Date.now()?until:0}),
     ...(desktopReady&&queue&&{desktopApproval:pc?(pc.identity===target?.identity?'enabled':'invalid'):'off'}),label:w?.label||(plan?'定时 · '+plan.name:r?.label),supported,state,watch:w?.id,schedule,
     permission:p?.enabled?('允许'+(p.files?'文字及附件':'文字')+(quietNow(p)?' · 免打扰至 '+p.end:'')):'仅可回复',
     types:p?.enabled?['completion','scheduled','approval','alert'].filter(k=>p[k]):[]});
@@ -62,7 +68,64 @@ export function enable(db,row,h,route,label,t,files,schedule='',review=false){
  if(review)db.prepare('INSERT INTO task_review VALUES(?)').run(w.id);
  return w;
 }
+// Only a freshly registered personal Queue can consume this marker, once.
+// Registration and the listener may be in different processes.
+export function applyRouteDefaults(db,host,id,epoch,route){
+ const pending=db.prepare('SELECT 1 FROM personal_route_defaults_pending WHERE route_key=? AND epoch=?');
+ if(!pending.get(route,epoch))return true;
+ if(host?.id!=='local'||!host.accounts.includes(id))return false;
+ const target=desktop(route);
+ if(!target)return false;
+ return atomic(db,()=>{
+  if(!pending.get(route,epoch))return true;
+  const row=db.prepare(`SELECT a.id,a.epoch,a.conversation FROM accounts a
+    JOIN codex_queue_routes q ON q.epoch=a.epoch AND q.account_id=a.id
+    JOIN personal_routes p ON p.route_key=q.route_key AND p.account_id=a.id
+    WHERE a.active=1 AND a.id=? AND a.epoch=? AND q.route_key=?`).get(id,epoch,route);
+  if(!row)return false;
+  const label=notificationSource(db,row,route);
+  if(!label)return false;
+  const p=accountSettings(db,row)?.policy??defaults(db);
+  if(p.enabled&&p.approval){
+   db.prepare('INSERT OR IGNORE INTO desktop_approval_routes VALUES(?,?,?)').run(epoch,route,target.identity);
+   db.prepare('INSERT OR IGNORE INTO queue_approval_routes VALUES(?,?,0)').run(epoch,route);
+  }
+  if(p.enabled&&p.completion&&!db.prepare("SELECT 1 FROM task_watch WHERE epoch=? AND route=? AND schedule=''").get(epoch,route)){
+   enable(db,row,host,route,label,target,!!(p.files&&host.mediaDirectory));
+  }
+  db.prepare('DELETE FROM personal_route_defaults_pending WHERE route_key=? AND epoch=?').run(route,epoch);
+  return true;
+ });
+}
+function confirmApprovals(db,row,hosts,input){
+ return atomic(db,()=>{
+  const {route,ticket,reminders,computer,wechat,notify=false,files=false}=input;
+  if(![reminders,computer,wechat,notify,files].every(v=>typeof v==='boolean')||(!reminders&&(computer||wechat)))
+   fail('请核对审批选项。');
+  const s=sources(db,row,hosts).find(x=>x.route===route&&!x.schedule);
+  if(!ticket||s?.approvalTicket!==ticket||!hosts.some(h=>h.id==='local'&&h.accounts.includes(row.id))||
+     !db.prepare('SELECT 1 FROM accounts WHERE id=? AND epoch=? AND active=1').get(row.id,row.epoch))
+   fail('线路或授权已变化，请刷新。');
+  if(notify){
+   if(!s.supported||!s.initialNotify||!db.prepare(personalContext).get(row.epoch))fail('请检查账号通知设置，并先在个人微信发一条消息。');
+   if(!notificationSource(db,row,route))fail('线路尚未就绪，请稍后再确认。当前选择未保存。');
+   const h=hosts.find(h=>h.id==='local'&&h.accounts.includes(row.id));
+   enable(db,row,h,route,s.label,desktop(route),files);
+  }
+  if(computer||wechat){
+   const p=accountSettings(db,row)?.policy??defaults(db),target=desktop(route);
+   if(!s.supported||!target||!p.enabled||!p.approval)fail('请检查原对话、账号通知及审批确认提醒。');
+   if(!db.prepare(personalContext).get(row.epoch))fail('请先在微信个人线路发一条消息，再确认。');
+   if(computer)db.prepare('INSERT INTO desktop_approval_routes VALUES(?,?,?)').run(row.epoch,route,target.identity);
+   if(wechat)db.prepare('INSERT INTO queue_approval_routes VALUES(?,?,0)').run(row.epoch,route);
+  }
+  db.prepare('DELETE FROM approval_setup WHERE route_key=? AND epoch=? AND ticket=?').run(route,row.epoch,ticket);
+  return {message:[notify?'已从下一次电脑任务开始监听。':'',computer||wechat?'审批转发已保存。请在 Codex /hooks 启用并信任微信桥。':''].join('')||'已保留聊天，没有新增授权。'};
+ });
+}
+
 export async function taskAction(db,row,hosts,action,input,context){
+ if(action==='confirm-approvals')return confirmApprovals(db,row,hosts,input);
  const s=sources(db,row,hosts).find(x=>x.route===input.route&&x.watch===input.watch&&x.schedule===(input.schedule||''));
  if(!s)fail('线路已变化，请刷新。');
  if(action==='desktop-approval-on'||action==='desktop-approval-off'){

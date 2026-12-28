@@ -99,7 +99,7 @@ async function pickFile(){
   return stdout.trim();
 }
 
-export async function openRelaySettings({registry,windowId,showHosts=false,directory=registry?.directory||defaultProfileDirectory(),open=true,test=probe}={}){
+export async function openRelaySettings({registry,windowId,approvalTicket,showHosts=false,directory=registry?.directory||defaultProfileDirectory(),open=true,test=probe}={}){
   if(!registry || registry.directory)mkdirSync(directory,{recursive:true,mode:0o700});
   const path='/settings/'+token(),nonce=token(),controller=new AbortController();
   const file=join(directory,configName);
@@ -109,7 +109,7 @@ export async function openRelaySettings({registry,windowId,showHosts=false,direc
     res.setHeader('Cache-Control','no-store');
     res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader('Content-Security-Policy',"default-src 'none'; img-src data:; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     if('http://'+req.headers.host!==origin || req.url!==path)return reply(404,{});
     if(req.method==='GET'){
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(relayView(nonce,!!registry));return;
@@ -151,7 +151,7 @@ export async function openRelaySettings({registry,windowId,showHosts=false,direc
         return reply(200,result);
       }
       if(['links-list','links-save'].includes(action))return reply(200,linkSettings(directory,action,config));
-      if(['desktop-approval-on','desktop-approval-off','queue-approval-on','queue-approval-off','notify-start','notify-stop','notify-run','notify-list','notify-defaults','notify-save','notify-test'].includes(action))return reply(200,await notificationSettings(directory,action,config));
+      if(['confirm-approvals','desktop-approval-on','desktop-approval-off','queue-approval-on','queue-approval-off','notify-start','notify-stop','notify-run','notify-list','notify-defaults','notify-save','notify-test'].includes(action))return reply(200,await notificationSettings(directory,action,config));
       if(action==='pick')return reply(200,{path:await pickFile()});
       if(!['test','save'].includes(action))return reply(400,{});
       const old=read(file),next=normalize(config,old);
@@ -168,7 +168,7 @@ export async function openRelaySettings({registry,windowId,showHosts=false,direc
   origin='http://127.0.0.1:'+server.address().port;
   const close=()=>{clearTimeout(timer);controller.abort();server.close();server.closeAllConnections();};
   timer=setTimeout(close,30*60*1000);timer.unref();
-  const url=origin+path+(registry && showHosts?'#hosts':'');
+  const url=origin+path+(approvalTicket?'#setup-'+approvalTicket:registry && showHosts?'#hosts':'');
   if(open)showSetupQr(url);
   return {url,close};
 }

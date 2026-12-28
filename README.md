@@ -86,10 +86,15 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
-## 0.3.5 · 个人聊天和操作审批分开处理
+## 0.3.6 · 个人线路接通后自动开启审批转发与任务通知
+
+- **接通即生效**　新建 Codex 个人线路首次上线时，按账号设置自动开启「电脑审批」「微信审批」「自动通知」。无需再次确认。可在微信桥设置 → 主动通知分别关闭。重连保留手动选择，已有线路、群聊和定时任务不变。
+- **切换线路也能处理电脑任务**　电脑发起的请求仍发到原绑定微信，微信发起的任务需保持原个人线路选中。转发审批不等于批准操作。
+- **先核对再决定**　短命令可直接回复「允许一次」或「拒绝」。复杂脚本、跨目录修改、文件补丁和 MCP 参数可在同账号的即页详情核对，再按页尾编号回复。补丁和 MCP 需要额外匹配钩子。90 秒未处理交回电脑。
+- **帮我批准**　自动审核由 Codex 处理。Windows 上已弹出的请求仅在检测到对应桌面事件后提醒，不保证捕获全部弹窗。
 
 - **继续原对话**　微信个人消息直接进入 Codex 原生 Queue。即使桌面正打开这个对话，微信桥也无需另开写入会话。
-- **权限跟随原对话**　选择「完全访问」时，从微信发起的任务也具有完全访问权限。需要逐次审批时，请在 Codex 选择「请求批准」，信任并启用钩子，再为个人线路开启微信任务审批。普通聊天不触发审批。[审批设置](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/command-approvals.md)
+- **权限跟随原对话**　选择「完全访问」时，从微信发起的任务也具有完全访问权限。需要逐次审批时，请在 Codex 选择「请求批准」，信任并启用钩子，并核对个人线路的微信审批开关。普通聊天不触发审批。[审批设置](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/command-approvals.md)
 - **排查漏回**　在微信桥设置中打开「续聊诊断」，核对提交、执行和投递记录。提交结果不明时只核对原任务，避免重复执行。[恢复说明](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/personal-queue-diagnostics.md)
 
 ### 0.3.4 · 原生看板与即页升级
@@ -131,7 +136,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ## 在微信里批准或拒绝电脑操作
 
-电脑上的 Codex 等你批准一条命令时，微信桥可以把命令和来源私发到你选定的微信。先在电脑上打开 **微信桥设置 → 主动通知**，选择接收账号，允许主动通知和审批提醒，再为对应的个人线路选择开关。
+电脑上的 Codex 等你批准一条命令时，微信桥可以把命令和来源私发到你选定的微信。先在电脑上打开 **微信桥设置 → 主动通知**，选择接收账号，允许主动通知和审批提醒，按需调整个人线路开关。
 
 | 任务从哪里发起 | 打开哪个开关 | 条件 |
 | --- | --- | --- |
@@ -140,7 +145,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 个人聊天始终通过原生 Queue 续聊，沿用原对话权限。完全访问下，微信发来的任务也有同等权限。需要审批时，请先在 Codex 中选择「请求批准」。只有收到真实的命令审批请求、已启用并信任 PermissionRequest 钩子、已授权对应线路时，微信桥才会转发支持的审批。微信任务还需保持该个人线路选中。电脑任务和微信任务分别授权。关闭转发不会降低原对话权限。
 
-两个开关默认关闭，分别生效，开启后持续到关闭或解绑。Codex 需处于「请求批准」模式。只会转发支持的单次命令申请，群聊和委托任务不参与。安装 MCP 本身不会自动信任钩子。
+新接通的 Codex 个人线路按账号策略默认开启电脑审批、微信审批和自动通知，无需再次确认。可分别关闭。重连不会重新打开手动关闭的开关。自动通知只监听后续任务，附件按账号设置发送。Codex 需处于「请求批准」模式。只会转发支持的单次命令申请，群聊和委托任务不参与。安装 MCP 本身不会自动信任钩子。
 
 - **只有一项**　核对命令，90 秒内回复 `同意` 或 `拒绝`。
 - **同时有多项**　发 `待授权` 查看列表，回复例如 `拒绝 123456`，编号以微信里的实际申请为准。只发「同意」或「拒绝」会显示列表，不会批量处理。
@@ -186,7 +191,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.5 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.5/weixin-bridge-mcp-0.3.5.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.5)。
+- **离线安装包** — [下载 0.3.6 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.6/weixin-bridge-mcp-0.3.6.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.6)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -458,7 +463,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.5) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.6) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -466,7 +471,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.5'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.6'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

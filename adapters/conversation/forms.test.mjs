@@ -78,6 +78,8 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   });
   const a = binding('a', '111111111111'), b = binding('b', '222222222222');
   const publisher = createFormPublisher({ origin, secret, store, bindings: [a, b], filesRoot: root,
+    reviewDetail:(id,epoch,key)=>id==='a'&&epoch==='first-a'&&key==='a'.repeat(48)?
+      {detail:{kind:'文件修改',cwd:'/test',name:'apply_patch',scope:'test',body:'<script>demo</script>'},label:'test',code:'123456',expires:Date.now()+60000}:undefined,
     fileLimits: { maxFileMiB: 1, quotaMiB: 2 } });
   const api = createFormApi({ secret, openMyFiles: publisher.openMyFiles, openWorkbench: publisher.openWorkbench,
     saveMyFile: publisher.saveMyFile });
@@ -340,6 +342,14 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   const bSession = codeCookie(bPaired);
   assert.equal((await rename(personalLink, '跨账户改名.txt', { cookie: bSession })).status, 403);
   const bDevice = bPaired.headers['set-cookie'][1].split(';')[0];
+  const detailUrl='/workbench/profile?approval='+'a'.repeat(48);
+  assert.equal((await visit(detailUrl)).status,401);
+  assert.equal((await visit(detailUrl,{cookie:bDevice})).status,403);
+  const review=await visit(detailUrl,{cookie:aDevice});
+  assert.equal(review.status,200);
+  assert.match(review.headers['cache-control'],/no-store/);
+  assert.match(review.body,/&lt;script&gt;demo/);
+  assert.match(review.body,/允许一次 123456/);
   const other = JSON.parse((await visit('/workbench/profile', { cookie: bDevice })).body);
   const reportUrl='/workbench/profile?report=demo';
   const serveReport=(_,id)=>id==='demo'?{stamp:1,body:'<html><main>report data</main></html>'}:null;

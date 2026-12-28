@@ -98,7 +98,9 @@ export function ingest(db,w,t){
   });
  }finally{closeSync(fd)}
 }
+import {desktopReveals} from './desktop-reveals.mjs';
 export async function watchTasks(directory,channel,grants,signal){
+ const poll=process.platform==='win32'&&process.env.LOCALAPPDATA&&desktopReveals(join(process.env.LOCALAPPDATA,'Codex','logs'));
  const db=new DatabaseSync(join(directory,'channel.sqlite'));
  try{
   db.exec('PRAGMA busy_timeout=2000');
@@ -110,6 +112,8 @@ export async function watchTasks(directory,channel,grants,signal){
      if(w.issue||Date.now()-w.seen>10000)db.prepare("UPDATE task_watch SET seen=?,issue='' WHERE id=?").run(Date.now(),w.id);
     }catch{db.prepare("UPDATE task_watch SET issue='请检查绑定和桌面事件，必要时重新开启' WHERE id=?").run(w.id)}
    }
+   if(poll&&db.prepare('SELECT 1 FROM desktop_approval_routes UNION ALL SELECT 1 FROM queue_approval_routes LIMIT 1').get())
+    poll((key,kind,time)=>channel.desktopReveal(grants.get('local'),key,kind,time));
    pump(db,channel,grants);
    await delay(1500,null,{signal}).catch(()=>{});
   }

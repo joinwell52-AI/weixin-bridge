@@ -7,7 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {readDefaultProfile} from './setup.mjs';
 import {loadServiceConfig} from './config.mjs';
 import {createChannelClient} from './http.mjs';
-import {defaults,accountSummary,notificationPolicy,notificationKinds,validPolicy,personalContext,quietNow} from './notifications.mjs';
+import {accountSettings,defaults,accountSummary,notificationPolicy,notificationKinds,validPolicy,personalContext,quietNow} from './notifications.mjs';
 
 function fail(userMessage){throw Object.assign(Error(userMessage),{userMessage});}
 
@@ -43,12 +43,14 @@ export async function notificationSettings(directory,action,input){
         return h.id+' '+(p.enabled?(p.files?'文字及附件':'文字'):'仅回复');
       });
       if(action==='notify-list'){
+        const taskPolicy=accountSettings(db,row)?.policy??defaults(db);
+        entry.taskFiles=!!(taskPolicy.enabled&&taskPolicy.files&&hosts.some(h=>h.id==='local'&&h.mediaDirectory));
         entry.sources=sources(db,row,hosts);
         entry.history=db.prepare("SELECT 1 FROM sqlite_master WHERE name='task_watch'").get()?history(db,row):[];
       }
       options.push(entry);
       if(action==='notify-list'||input?.id!==row.id||input?.epoch!==row.epoch)continue;
-      if(['desktop-approval-on','desktop-approval-off','queue-approval-on','queue-approval-off','notify-start','notify-stop','notify-run'].includes(action))return await taskAction(db,row,hosts,action,input,context);
+      if(['confirm-approvals','desktop-approval-on','desktop-approval-off','queue-approval-on','queue-approval-off','notify-start','notify-stop','notify-run'].includes(action))return await taskAction(db,row,hosts,action,input,context);
       if(action==='notify-save'){
         if(typeof input.enabled!=='boolean'||typeof input.custom!=='boolean')fail('请检查通知开关。');
         const nextMode=input.enabled?(input.custom?'custom':'follow'):(input.custom?'muted':'off');

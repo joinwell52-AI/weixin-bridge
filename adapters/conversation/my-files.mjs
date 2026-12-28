@@ -291,7 +291,7 @@ async function readDownloadedAttachment(path, size) {
   } finally { await file?.close(); }
 }
 
-export function createMyFiles({ root, byAccount, getShare, putShare, active, grantedFolders, language, headers,
+export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShare, active, grantedFolders, language, headers,
   fileLimits, secret, getArchive, putArchive, getRename, putRename }) {
   const t = (chinese, english) => localize(language, chinese, english);
   const { maxFileMiB, quotaMiB } = resolveFileLimits(fileLimits);
@@ -373,6 +373,18 @@ export function createMyFiles({ root, byAccount, getShare, putShare, active, gra
       return redirect(res, base(share) + '/form', req.method==='GET' ? rememberCookies(auth[1],auth[2],share) : cookie(share,auth[1]+'.'+auth[2]));
     }
     if (req.method === 'GET') {
+      const key=/^\/workbench\/profile\?approval=([0-9a-f]{48})$/.exec(req.url)?.[1];
+      if(key){
+        const send=(status,body)=>res.writeHead(status,{...safeHeaders,'content-type':htmlType,'cache-control':'private, no-store',
+          'content-security-policy':"sandbox; default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+          'referrer-policy':'no-referrer'}).end(body);
+        if(!connected)return send(401,'请先在原微信中打开「工作台」完成验证，再打开此链接。');
+        try{
+          const {reviewPage}=await import('./approval-page.mjs');
+          const data=reviewDetail?.(share.account,share.epoch,key);
+          return data?send(200,reviewPage(data)):send(403,'审批已失效或当前账号无权查看。');
+        }catch{return send(503,'即页暂不可用，请在电脑查看原请求。')}
+      }
       if (!connected) return json(401, { connected: false });
       if(req.url.includes('?')){
         const id=/^\/workbench\/profile\?report=([a-zA-Z0-9_-]{1,64})$/.exec(req.url)?.[1];

@@ -227,7 +227,7 @@ function readSharedFile(directory, name) {
   return { bytes, extension, format };
 }
 
-export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = origin, secret, store, bindings, pdfDirectory, filesRoot, relayProbe, fileLimits,
+export function createFormPublisher({ reviewDetail, readRoomArticle, origin, legacyOrigin = origin, secret, store, bindings, pdfDirectory, filesRoot, relayProbe, fileLimits,
   language = defaultLanguage,
   ttlSeconds = 3600, formLinkTtlSeconds = ttlSeconds, reportExportError = () => {} }) {
   const publicUrl = new URL(origin);
@@ -247,7 +247,7 @@ export function createFormPublisher({ readRoomArticle, origin, legacyOrigin = or
     '; Max-Age=' + Math.ceil((share.expiresAt - Date.now()) / 1000) + '; Secure; HttpOnly; SameSite=Lax';
   const shareToken = (binding, event, name) => createHmac('sha256', secret)
     .update(JSON.stringify(name === undefined ? [binding.id, event.id] : [binding.id, event.id, 'file', name])).digest('hex');
-  const myFiles = createMyFiles({ root: filesRoot, byAccount, getShare, active, language, headers, fileLimits, secret,
+  const myFiles = createMyFiles({ reviewDetail, root: filesRoot, byAccount, getShare, active, language, headers, fileLimits, secret,
     putShare: (token, share) => store.put(scope, 'share', token, share),
     grantedFolders: key => fileFolderGrants(store, key),
     getArchive: id => store.get(scope, 'saved-attachment', id),

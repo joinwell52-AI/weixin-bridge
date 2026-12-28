@@ -1,3 +1,5 @@
+import {readFileSync} from 'node:fs';
+const brand=readFileSync(new URL('../examples/assets/weixin-bridge-workbench-logo.jpg',import.meta.url)).toString('base64');
 import {deskStyle,deskPanel,deskScript} from './desk-view.mjs';
 import {hostPanel,hostScript} from './host-view.mjs';
 import {noticeStyle,noticePanel,noticeScript} from './notification-view.mjs';
@@ -8,7 +10,7 @@ export function relayView(nonce,managed=false){
 *{box-sizing:border-box}body{margin:0;background:#f4f7f8;color:#162d36;font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}
 header{background:white;border-bottom:1px solid #e1e8ea}header div,main{max-width:900px;margin:auto;padding:0 24px}
 header div,.row,footer{display:flex;align-items:center;gap:12px}header div{height:66px;font-size:17px;font-weight:650}
-svg{width:34px;height:34px}small,.hint,p{color:#546c76;font-size:13px;font-weight:400;margin:4px 0}
+header img{width:136px;height:auto;display:block;margin-left:-8px}header span{border-left:1px solid #dbe6e3;padding-left:14px;white-space:nowrap}@media(max-width:430px){header small{display:none}}small,.hint,p{color:#546c76;font-size:13px;font-weight:400;margin:4px 0}
 header small,footer a{margin-left:auto}a{color:#006d62}main{padding-top:24px;padding-bottom:40px}h1{font-size:27px;margin:0}h2{font-size:17px;margin:0 0 12px}
 section{background:white;border:1px solid #dfe7ea;box-shadow:0 3px 10px #20394504;border-radius:16px;margin-top:18px;padding:22px}
 .live{margin-top:16px;padding:13px 16px;border-radius:10px;background:#e3f4ef;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -26,7 +28,7 @@ button:disabled{opacity:.55;cursor:wait}#feedback{color:#006659;min-height:24px;
 ${noticeStyle}
 ${deskStyle}
 </style>
-<header><div><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#00796a"/><path d="M6 24v-9m24 9v-9M6 19Q18 3 30 19M6 24Q18 8 30 24" stroke="white" stroke-width="2.4" stroke-linecap="round"/></svg>微信桥设置<small>WXBR　·　仅本机可访问</small></div></header>
+<header><div><img src="data:image/jpeg;base64,${brand}" width="624" height="230" alt="微信桥 · Weixin Bridge"><span>设置</span><small>仅本机可访问</small></div></header>
 <main>${noticePanel(managed)}${managed?deskPanel+hostPanel:""}<div id="relayPanel"><h1>转发服务</h1><p>用于在微信中打开工作台、表单、文章和文件。普通聊天无需公网转发。</p>
 <div class="live" role="status"><b id="live">正在读取运行状态…</b><span id="host"></span><span id="pending" hidden></span></div>
 <form id="form"><section><h2>选择转发方式</h2>
@@ -95,6 +97,15 @@ document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>act('pick',b.d
 ${managed?hostScript:""}
 ${noticeScript}
 ${managed?deskScript:""}
+if(location.hash.startsWith('#setup-')){
+ switchTab(true);
+ reloadNotices().then(()=>{
+  const entry=entries.find(e=>e.sources.some(s=>s.approvalTicket&&'#setup-'+s.approvalTicket===location.hash));
+  if(!entry)return message('请刷新个人线路或重新打开微信桥设置。');
+  $('noticeAccount').value=entry.id;loadAccount();refreshNotice();
+  $(location.hash.slice(1))?.scrollIntoView({block:'center'});
+ }).catch(e=>message(e.message,true));
+}
 act('status');const timer=setInterval(async()=>{if(!working&&loaded){try{show(await api('status'))}catch{clearInterval(timer);say('页面已失效，请重新打开微信桥设置。',true)}}},6000);
 </script></html>`;
 }

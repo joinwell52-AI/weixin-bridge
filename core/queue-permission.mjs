@@ -5,8 +5,20 @@ import {DatabaseSync} from 'node:sqlite';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 
+// Only a native PermissionRequest enters this path. MCP elicitation and
+// request_permissions do not authorize a shell prompt.
+function allowsCommandPrompt(policy,escalated,kind){
+ if(policy==='on-request')return true;
+ const g=policy?.granular;
+ if(!g || typeof g.rules!=='boolean' || typeof g.sandbox_approval!=='boolean' ||
+    typeof g.mcp_elicitations!=='boolean')return false;
+ if(kind==='MCP 工具')return g.mcp_elicitations;
+ if(kind==='文件修改')return g.sandbox_approval;
+ return escalated ? g.sandbox_approval : g.rules;
+}
+
 // Match the current turn only. Missing, truncated or ambiguous evidence leaves approval in Codex.
-export function permissionTurn(file,turn){
+export function permissionTurn(file,turn,escalated=false,kind){
  const fd=openSync(file,'r');
  try{
   const size=fstatSync(fd).size,buf=Buffer.alloc(Math.min(size,4*1024*1024));
@@ -21,7 +33,10 @@ export function permissionTurn(file,turn){
    if(type==='turn_context' && !context)context=p;
    if(type==='response_item' && p.type==='message' && p.role==='user')original=p;
    if(type!=='event_msg'||p.type!=='task_started')continue;
-   if(p.turn_id!==turn||context?.turn_id!==turn||context.approval_policy!=='on-request'||
+   // PermissionRequest runs BEFORE automatic review. Leave auto_review and
+   // guardian_subagent to Codex. Only an actual post-routing server request
+   // on a connection owned by the bridge can be answered in that mode.
+   if(p.turn_id!==turn||context?.turn_id!==turn||!allowsCommandPrompt(context.approval_policy,escalated,kind)||
       (context.approvals_reviewer && context.approvals_reviewer!=='user'))return;
    const source=p.turn_attribution?.turn_trigger;
    if(source==='composer')return {source};

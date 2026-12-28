@@ -1321,9 +1321,11 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
   return {
     setArticleRelay: articles.setRelay,
     readRoomArticle: articles.read,
+    reviewDetail: approvals.reviewDetail, setReviewOrigin: approvals.setReviewOrigin,
     close: () => { approvals.close();db.close(); },
     requestOperation: approvals.request,
     requestDesktopOperation: approvals.desktopRequest,
+    desktopReveal: approvals.desktopReveal,
     account,
     // Internal only. The supervisor checks the bound desktop thread and owner epoch.
     // Internal desktop queue only. Resolve the sender from the original group turn, never from prompt text.

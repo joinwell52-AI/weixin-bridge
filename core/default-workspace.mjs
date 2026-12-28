@@ -212,7 +212,7 @@ export async function runDefaultWorkspace({ registerOutput, channel, grant, dire
         bindings: boundAccounts.map(id => ({ account: id, channelEnv: join(directory, 'channel.env') }))
       };
       const ready = Promise.withResolvers();
-      publisher = startPublisher(config, secret, { signal: lifetime, onRelayFault:rebuild, onReady: (ttl, save, check, read) => { verify=check; registerOutput?.(save,read); ready.resolve(ttl); }, conversationEnv, readRoomArticle:channel.readRoomArticle })
+      publisher = startPublisher(config, secret, { signal: lifetime, onRelayFault:rebuild, onReady: (ttl, save, check, read) => { verify=check; registerOutput?.(save,read); ready.resolve(ttl); }, conversationEnv, reviewDetail:channel.reviewDetail, readRoomArticle:channel.readRoomArticle })
         .then(() => { stop.abort(); ready.reject(new Error('form_service_unavailable')); },
           error => { stop.abort(); ready.reject(error); });
       const ttl = await ready.promise;
@@ -224,6 +224,7 @@ export async function runDefaultWorkspace({ registerOutput, channel, grant, dire
         if(verify)void monitorRelay(verify,lifetime,rebuild,probeIntervalMs);
       }
       channel.setArticleRelay?.(origin,ttl);
+      channel.setReviewOrigin?.(origin);
       clearInterval(starting);
       retryMs = 10_000; recoveryMs=recoveryDelayMs;
       save(runtimeFile, { state: 'ready', apiPort, secret });
@@ -288,6 +289,7 @@ export async function runDefaultWorkspace({ registerOutput, channel, grant, dire
     } finally {
       registerOutput?.(undefined);
       channel.setArticleRelay?.(null);
+      channel.setReviewOrigin?.(null);
       clearInterval(starting);
       stop.abort();
       relay?.close();

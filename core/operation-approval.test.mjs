@@ -58,6 +58,44 @@ test('disabled, quiet, delegated or stale requests are denied and disconnect abo
  db.prepare("update events set content=? where id=?").run(JSON.stringify({room_id:'group'}),args.event);
  assert.equal(ask(),false);
 });
+test('Codex auto_review: only an explicit human RPC prompts, and only once',async t=>{
+ const {remote,dir,input,sent,drain}=await fixture(t);
+ const script=join(dir,'direct.mjs');
+ writeFileSync(script,`
+ import {createInterface} from 'node:readline';
+ const send=x=>console.log(JSON.stringify(x)),threadId='session',turnId='turn';
+ const finish=text=>{
+  send({method:'item/completed',params:{threadId,turnId,item:{type:'agentMessage',text}}});
+  send({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
+ };
+ for await(const l of createInterface({input:process.stdin})){
+  const {id,method,params,result}=JSON.parse(l);
+  if(method==='initialize')send({id,result:{}});
+  if(method==='thread/resume')send({id,result:{thread:{id:threadId,cwd:process.cwd()},approvalsReviewer:'auto_review'}});
+  if(method==='turn/start'){
+   if('approvalsReviewer' in params||'approvalPolicy' in params)throw Error('unexpected override');
+   send({id,result:{turn:{id:turnId}}});
+   setTimeout(()=>{
+    const kind=process.argv[2];
+    for(const status of ['approved','denied'])send({method:'item/autoApprovalReview/completed',params:{threadId,turnId,review:{status}}});
+    if(kind==='silent')return finish('silent');
+    send({id:42,method:'item/commandExecution/requestApproval',params:{threadId,turnId,itemId:'cmd',kind,command:'git status',cwd:process.cwd()}});
+   },40);
+  }
+  if(id===42)finish(result.decision);
+ }
+ `);
+ const run=kind=>askHost({kind:'codex',workspace:dir,sessionId:'session',args:[script,kind],command:process.execPath,wechatApprovals:true},'status',{approve:remote});
+ assert.equal(await run('silent'),'silent');
+ assert.equal(await run('writeStdin'),'decline');
+ await drain();assert.equal(sent.length,0);
+ for(const [reply,expected] of [['允许一次','accept'],['拒绝','decline']]){
+  const n=sent.length,job=run('humanCommand');
+  for(let i=0;i<80&&sent.length===n;i++){await wait(25);await drain()}
+  assert.equal(sent.length,n+1);assert.match(sent.at(-1),/git status/);
+  input(reply);assert.equal(await job,expected);await drain();
+ }
+});
 for(const kind of ['acp','codex'])test(kind+' JSON-RPC waits for human and resumes exact request via private channel',async t=>{
  const {remote,dir,input,sent,drain}=await fixture(t);
  const script=join(dir,'fixture.mjs');
@@ -165,7 +203,18 @@ test('native queue approval requires the current on-request user turn and exact 
   return permissionTurn(file,'one');
  }
  assert.equal(log('never'),undefined);
+ const granular={rules:false,sandbox_approval:false,request_permissions:true,mcp_elicitations:true,skill_approval:false};
+ assert.equal(log({granular}),undefined);
+ assert.equal(permissionTurn(file,'one',true),undefined);
+ assert.equal(log({granular:{...granular,rules:true}}).source,'queue');
+ assert.equal(permissionTurn(file,'one',true),undefined);
+ assert.equal(log({granular:{...granular,sandbox_approval:true}}),undefined);
+ assert.equal(permissionTurn(file,'one',true).source,'queue');
+ assert.equal(log({granular:{...granular,rules:'true'}}),undefined);
+ assert.equal(log({granular:{...granular,rules:true}},'queue','guardian_subagent'),undefined);
  assert.equal(log('on-request','queue','guardian_subagent'),undefined);
+ assert.equal(log('on-request','queue','auto_review'),undefined);
+ assert.equal(log('on-request','composer','auto_review'),undefined);
  assert.equal(log('on-request','automation_heartbeat_scheduled'),undefined);
  assert.equal(log('on-request','composer').source,'composer');
  assert.equal(log(undefined,undefined,undefined,'no-receipt'),undefined);
@@ -269,6 +318,10 @@ test('short decisions only apply to one delivered request for this account',asyn
  input('拒绝 '+code(sent.filter(x=>x.includes('仅本次执行')).at(-1)));assert.equal(await c,false);
  input('拒绝');assert.equal(await b,false);
  const d=ask();await drain();input('/approve');assert.equal(await d,true);
+ const e=ask();await drain();input('允许一次');assert.equal(await e,true);
+ const f=ask(),g=ask();await drain();input('允许一次');assert.equal(waiting(),2);
+ input('允许一次 '+code(sent.filter(x=>x.includes('仅本次执行')).at(-1)));assert.equal(await g,true);
+ input('拒绝');assert.equal(await f,false);
 });
 
 test('Queue PermissionRequest hook uses the private event, never the desktop grant',async t=>{
@@ -292,15 +345,68 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
   'WX_MCP_PORT='+server.address().port,'WX_MCP_TOKEN='+host.secret].join('\n')+'\n');
  registerQueue(db,row,{sessionId:key,name:'Test'});
  db.prepare("UPDATE events SET content=json_set(content,'$.route_key',?) WHERE id=?").run(key,args.event);
- db.prepare('INSERT INTO queue_approval_routes VALUES (?,?,0)').run(row.epoch,key);
+ writeFileSync(file,'');
+ const {sources,taskAction,applyRouteDefaults}=await import('./task-settings.mjs');
+ // Exercise a pre-upgrade ticket separately.
+ db.prepare('DELETE FROM personal_route_defaults_pending WHERE route_key=?').run(key);
+ db.prepare('INSERT INTO approval_setup VALUES(?,?,?)').run(key,row.epoch,'old-ticket');
+ const setup=sources(db,row,[host]).find(x=>x.route===key);
+ assert.ok(setup.approvalTicket);
+ assert.equal(setup.queueApproval,0);
+ assert.equal(setup.desktopApproval,'off');
+ assert.equal(setup.initialApprovals,true);
+ assert.equal(setup.initialNotify,true);
+ const configure=opts=>taskAction(db,row,[host],'confirm-approvals',{route:key,ticket:setup.approvalTicket,computer:true,wechat:true,reminders:true,...opts},true);
+ await assert.rejects(configure({ticket:'wrong'}));
+ await assert.rejects(configure({reminders:false}));
+ assert.equal(db.prepare('SELECT count(*) n FROM desktop_approval_routes').get().n,0);
+ await assert.rejects(configure({notify:true}),/线路尚未就绪/);
+ db.prepare('insert into chat_routes values(?,?,?,?,?,?)').run('local',row.epoch,key,'Test',Date.now(),Date.now()+60000);
+ await assert.rejects(configure({notify:true,files:true}));
+ assert.equal(sources(db,row,[host]).find(x=>x.route===key).watch,undefined);
+ await configure({notify:true});
+ const firstWatch=sources(db,row,[host]).find(x=>x.route===key).watch;
+ assert.ok(firstWatch);
+ await taskAction(db,row,[host],'notify-stop',{route:key,watch:firstWatch},true);
+ registerQueue(db,row,{sessionId:key,name:'Test'});
+ assert.equal(sources(db,row,[host]).find(x=>x.route===key).watch,undefined);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM desktop_approval_routes').get().n,1);
+ await assert.rejects(configure());
+ const {desktopReveals}=await import('./desktop-reveals.mjs');
+ const now=Date.now(),d=new Date(now),day=join(dir,String(d.getFullYear()),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0'));
+ mkdirSync(day,{recursive:true});
+ const event=(ms,id,method='item/commandExecution/requestApproval')=>new Date(ms).toISOString()+' info [electron-message-handler] [windows-review-request] reveal requested conversationId='+key+' hostId=local method='+method+' requestId='+id+' wasMinimized=false\n';
+ writeFileSync(file,[{timestamp:new Date(now-2000).toISOString(),type:'event_msg',payload:{type:'task_started',turn_id:'test',turn_attribution:{turn_trigger:'composer'}}},{type:'turn_context',payload:{turn_id:'test',approvals_reviewer:'auto_review'}}].map(x=>JSON.stringify(x)).join('\n'));
+ writeFileSync(join(day,'codex-desktop-test.log'),event(now-10000,1)+event(now,2)+event(now,2)+event(now,3,'item/autoApprovalReview/completed'));
+ const poll=desktopReveals(dir,now-1000);
+ const emit=(...a)=>channel.desktopReveal(host,...a);
+ poll(emit,now);poll(emit,now);await drain();
+ assert.equal(sent.length,1);assert.match(sent[0],/电脑审批提醒/);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM operation_approvals').get().n,0);
+ db.prepare('DELETE FROM desktop_approval_routes').run();
+ emit(key,'commandExecution',now);await drain();assert.equal(sent.length,1);
+ sent.length=0;
+ registerQueue(db,row,{sessionId:key,name:'Test'});
+ assert.equal(sources(db,row,[host]).find(x=>x.route===key).approvalTicket,undefined);
  db.prepare('INSERT OR REPLACE INTO active_windows VALUES (?,?,?,?)').run(row.epoch,key,'Test',Date.now());
  const text='测试\n【WXBR '+hash(args.event).slice(0,12)+'】';
  const q=new DatabaseSync(join(dir,'queue-'+hash(JSON.stringify([row.epoch,key]))+'.sqlite'));
  q.exec('CREATE TABLE records(id TEXT, category TEXT,data TEXT)');
  q.prepare("INSERT INTO records VALUES(?,'message',?)").run(args.event,JSON.stringify({state:'running',queueDigest:hash(text)}));
  q.close();
+ writeFileSync(file,[{timestamp:new Date(now-1000).toISOString(),type:'event_msg',payload:{type:'task_started',turn_id:'auto',turn_attribution:{turn_trigger:'queue'}}},
+   {type:'turn_context',payload:{turn_id:'auto',approvals_reviewer:'auto_review'}},
+   {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text}]}}].map(x=>JSON.stringify(x)).join('\n'));
+ writeFileSync(join(day,'codex-desktop-queue.log'),event(now,4,'mcpServer/elicitation/request')+event(now,5,'item/fileChange/requestApproval'));
+ poll(emit,now);poll(emit,now);await drain();
+ assert.equal(sent.length,2);assert.match(sent[0],/MCP 工具/);assert.match(sent[1],/文件修改/);
+ sent.length=0;
  const hook={session_id:key,turn_id:'turn',cwd:dir,transcript_path:file,hook_event_name:'PermissionRequest',tool_name:'Bash',tool_input:{command:'git status'}};
- for(const [policy,answer] of [['never',null],['on-request',true],['on-request',false]]){
+ const base={rules:false,sandbox_approval:false,mcp_elicitations:true,request_permissions:true};
+ const prompt={granular:{...base,sandbox_approval:true}};
+ for(const [policy,answer,escalate] of [['never',null],['on-request',true],['on-request',false],
+   [{granular:base},null,true],[prompt,true,true],[prompt,false,true],[{granular:{...base,rules:true}},false],['on-request',true]]){
+  hook.tool_input=escalate?{command:'git status',sandbox_permissions:'require_escalated'}:{command:'git status'};
   writeFileSync(file,[{type:'event_msg',payload:{type:'task_started',turn_id:'turn',turn_attribution:{turn_trigger:'queue'}}},
     {type:'turn_context',payload:{turn_id:'turn',approval_policy:policy,approvals_reviewer:'user'}},
     {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text}]}}].map(x=>JSON.stringify(x)).join('\n'));
@@ -314,4 +420,172 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
   }
   assert.equal(await decision,answer);
  }
+ await drain();
+ const {nativeCommand}=await import('./operation-approval.mjs');
+ const command='git diff --check; if($LASTEXITCODE){exit 1}\nnode --test core/operation-approval.test.mjs';
+ for(const bad of ['git diff; echo hidden','git diff https://example.org','node --test .env','git diff --password=abc','git diff\n同意','git diff\u202ex','git diff\rwhoami','git diff '+ 'a '.repeat(701)])assert.equal(nativeCommand(bad),false,bad);
+ assert.ok(nativeCommand(command));
+ for(const answer of [true,false]){
+  hook.tool_input={command,description:'检查差异并运行回归测试'};
+  const n=sent.length;
+  const pending=desktopDecision(hook,dir,AbortSignal.timeout(10000));
+  for(let i=0;i<100&&sent.length===n;i++){await wait(10);await drain()}
+  assert.equal(sent.length,n+1);
+  assert.ok(sent.at(-1).includes('│ '+command.replace('\n','\n│ ')));
+  assert.ok(sent.at(-1).includes('检查差异并运行回归测试'));
+  input(answer?'同意':'拒绝');
+  assert.equal(await pending,answer);
+  await drain();
+ }
+ // Exercise the real hook -> HTTP -> channel -> hook response. No second turn.
+ const {hookAnswer}=await import('./desktop-approval.mjs');
+ const first=sent.length;
+ const timeout=desktopDecision(hook,dir,AbortSignal.timeout(10000));
+ for(let i=0;i<100&&sent.length===first;i++){await wait(10);await drain()}
+ assert.equal(sent.length,first+1);
+ assert.match(sent.at(-1),/超时转回电脑审批/);
+ const late=code(sent.at(-1));
+ const clock=Date.now;
+ try{
+  Date.now=()=>clock()+91000;
+  input('同意 '+late);
+  const result=await timeout;
+  assert.equal(result,null);
+  assert.deepEqual(hookAnswer(result),{});
+  assert.equal(db.prepare('select state from operation_approvals order by rowid desc limit 1').get().state,'expired');
+ }finally{Date.now=clock}
+ await drain();
+ const {reviewableInspection}=await import('./operation-approval.mjs');
+ const {realpathSync}=await import('node:fs');
+ const other=join(dir,'work');
+ mkdirSync(other);
+ const inspect='Get-FileHash -LiteralPath "core/example.mjs"';
+ assert.ok(reviewableInspection('E:\\project',inspect));
+ for(const bad of ['git status',inspect+'; git status',inspect+'\nnode --test',inspect.replace('example','.env'),inspect.replace('core','..')])
+   assert.equal(reviewableInspection(other,bad),false);
+ for(const answer of [true,false]){
+  const mark=sent.length;
+  const result=desktopDecision({...hook,cwd:other,tool_input:{command:inspect}},dir,AbortSignal.timeout(10000));
+  for(let i=0;i<100&&sent.length===mark;i++){await wait(10);await drain()}
+  assert.equal(sent.length,mark+1);
+  assert.ok(sent.at(-1).includes(realpathSync.native(other)));
+  assert.ok(sent.at(-1).includes(inspect));
+  input(answer?'同意':'拒绝');
+  assert.equal(await result,answer);
+  await drain();
+ }
+ const {reviewPage}=await import('../adapters/conversation/approval-page.mjs');
+ channel.setReviewOrigin('https://example.org');
+ for(const [name,tool,yes] of [
+   ['Bash',{command:'python -c "print(123)"\n'+'# do not run\n'.repeat(160)},true],
+   ['apply_patch',{command:'*** Begin Patch\n*** Add File: hello.md\n+<script>sample</script>\n*** End Patch'},false],
+   ['mcp__example__preview',{id:42,description:'demo'},true],
+   ['Bash',{command:'Set-Content -LiteralPath demo.txt -Value hi'},false]
+ ]){
+  const n=sent.length;
+  const decision=desktopDecision({...hook,tool_input:tool,tool_name:name,cwd:other},dir,AbortSignal.timeout(8000));
+  for(let i=0;i<100&&sent.length===n;i++){await wait(10);await drain()}
+  assert.equal(sent.length,n+1);
+  const notice=sent.at(-1),token=notice.match(/approval=([a-f0-9]{48})/)?.[1];
+  assert.ok(token,notice);assert.doesNotMatch(notice,/python|script>|Set-Content/);
+  const id=notice.match(/拒绝 (\d{6})/)[1];
+  assert.ok(id);
+  input('允许一次 '+id);await drain();
+  assert.equal(channel.reviewDetail('b',row.epoch,token),undefined);
+  assert.equal(channel.reviewDetail('a','other',token),undefined);
+  const data=channel.reviewDetail('a',row.epoch,token);
+  assert.equal(data.detail.name,name);
+  const html=reviewPage(data);
+  assert.ok(html.includes(id));assert.ok(html.includes('即页'));assert.ok(!html.includes('<script>'));
+  if(name==='apply_patch')assert.ok(html.includes('&lt;script&gt;'));
+  if(tool.command)assert.equal(data.detail.body,tool.command);
+  input((yes?'允许一次 ':'拒绝 ')+id);assert.equal(await decision,yes);
+  assert.equal(channel.reviewDetail('a',row.epoch,token),undefined);await drain();
+ }
+ const n=sent.length;
+ assert.equal(await desktopDecision({...hook,tool_name:'mcp__example__write',tool_input:{token:'DO-NOT-SHARE'}},dir),null);
+ await drain();assert.equal(sent.length,n+1);assert.match(sent.at(-1),/请在电脑审批/);assert.doesNotMatch(sent.at(-1),/DO-NOT-SHARE/);
+ channel.setReviewOrigin(null);
+ const before=db.prepare('select count(*) n from operation_approvals').get().n;
+ hook.tool_input={command:'git status; echo DO-NOT-SHARE',description:'是否允许修改微信桥源码并运行测试？'};
+ assert.equal(await desktopDecision(hook,dir),null);
+ await drain();
+ assert.match(sent.at(-1),/请在电脑审批/);
+ assert.doesNotMatch(sent.at(-1),/DO-NOT-SHARE|git status/);
+ assert.match(sent.at(-1),/申请说明：是否允许修改微信桥源码并运行测试？/);
+ hook.tool_input.description='token ABCDEF';
+ assert.equal(await desktopDecision(hook,dir),null);
+ await drain();
+ assert.doesNotMatch(sent.at(-1),/ABCDEF|DO-NOT-SHARE/);
+ assert.match(sent.at(-1),/敏感信息/);
+ const previous=sent.length;
+ hook.tool_input={command:'git status'};
+ assert.equal(await desktopDecision({...hook,cwd:home},dir),null);
+ await drain();
+ assert.equal(sent.length,previous+1);
+ assert.match(sent.at(-1),/请在电脑审批/);
+ assert.match(sent.at(-1),/即页未就绪/);
+ assert.doesNotMatch(sent.at(-1),/git status/);
+ assert.equal(db.prepare('select count(*) n from operation_approvals').get().n,before);
+});
+
+test('new personal route starts both approvals and watch once without settings confirmation',async t=>{
+ const {dir,input,args,drain,sent,db,channel,server,host}=await fixture(t);
+ const {mkdirSync}=await import('node:fs');
+ const {createHash,randomUUID}=await import('node:crypto');
+ const {registerQueue}=await import('../adapters/conversation/desktop-queue.mjs');
+ const {desktopDecision}=await import('./desktop-approval.mjs');
+ const hash=x=>createHash('sha256').update(x).digest('hex');
+ const saved={USERPROFILE:process.env.USERPROFILE,LOCALAPPDATA:process.env.LOCALAPPDATA};
+ t.after(()=>{for(const [k,v] of Object.entries(saved))if(v===undefined)delete process.env[k];else process.env[k]=v});
+ process.env.USERPROFILE=process.env.LOCALAPPDATA=dir;
+ const key=randomUUID(),row=channel.account('a'),home=join(dir,'.codex');
+ mkdirSync(join(home,'sessions'),{recursive:true});
+ const file=join(home,'sessions',key+'.jsonl');
+ const state=new DatabaseSync(join(home,'state_5.sqlite'));
+ state.exec('CREATE TABLE threads(id TEXT, archived INTEGER, rollout_path TEXT,cwd TEXT)');
+ state.prepare('INSERT INTO threads VALUES(?,0,?,?)').run(key,file,dir);
+ state.close();
+ writeFileSync(join(dir,'channel.env'),['WX_MCP_CONFIG='+join(dir,'channel.json'),'WX_MCP_DATA_DIR='+dir,
+  'WX_MCP_PORT='+server.address().port,'WX_MCP_TOKEN='+host.secret].join('\n')+'\n');
+ registerQueue(db,row,{sessionId:key,name:'Test'});
+ db.prepare("UPDATE events SET content=json_set(content,'$.route_key',?) WHERE id=?").run(key,args.event);
+ writeFileSync(file,'');
+ const {sources,taskAction,applyRouteDefaults}=await import('./task-settings.mjs');
+
+ const apply=()=>applyRouteDefaults(db,host,row.id,row.epoch,key);
+ const current=()=>sources(db,row,[host]).find(x=>x.route===key);
+ assert.equal(current().approvalTicket,undefined);
+ assert.equal(apply(),false);
+ db.prepare('insert into chat_routes values(?,?,?,?,?,?)').run('local',row.epoch,key,'Test',Date.now(),Date.now()+60000);
+ assert.equal(applyRouteDefaults(db,host,'b',row.epoch,key),false);
+ const {watchDesktopQueues}=await import('../adapters/conversation/desktop-queue.mjs');
+ const stop=new AbortController();
+ const run=async()=>{
+  const running=watchDesktopQueues({channel,directory:dir,grant:host,signal:stop.signal,
+   resolveTarget:async()=>({kind:'codex-queue',sessionId:key,name:'Test',workspace:dir}),
+   titleReader:()=>async()=>'',ask:async()=>''});
+  try{
+   for(let n=0;n<60&&!current().watch;n++)await wait(80);
+   assert.ok(current().watch);
+  }finally{stop.abort();await running}
+ };
+ await run();
+ assert.equal(apply(),true);
+ const s=current();
+ assert.equal(s.desktopApproval,'enabled');assert.equal(s.queueApproval,'on');assert.ok(s.watch);
+ await taskAction(db,row,[host],'notify-stop',{route:key,watch:s.watch},true);
+ await taskAction(db,row,[host],'desktop-approval-off',{route:key},true);
+ await taskAction(db,row,[host],'queue-approval-off',{route:key},true);
+ registerQueue(db,row,{sessionId:key,name:'Renamed'});
+ assert.equal(apply(),true);
+ assert.equal(current().watch,undefined);assert.equal(current().desktopApproval,'off');assert.equal(current().queueApproval,0);
+ db.prepare('DELETE FROM personal_routes WHERE route_key=?').run(key);
+ db.prepare("UPDATE notification_accounts SET mode='muted' WHERE epoch=?").run(row.epoch);
+ db.prepare('INSERT INTO approval_setup VALUES(?,?,?)').run(key,row.epoch,'old-mcp');
+ assert.equal(db.prepare('SELECT count(*) n FROM approval_setup WHERE route_key=?').get(key).n,0);
+ registerQueue(db,row,{sessionId:key,name:'Muted'});
+ db.prepare('insert or replace into chat_routes values(?,?,?,?,?,?)').run('local',row.epoch,key,'Muted',Date.now(),Date.now()+60000);
+ assert.equal(apply(),true);
+ assert.equal(current().watch,undefined);assert.equal(current().desktopApproval,'off');assert.equal(current().queueApproval,0);
 });
