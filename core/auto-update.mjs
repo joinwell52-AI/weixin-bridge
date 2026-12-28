@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync, copyFileSync, mkdtempSync, rmSync, realpathSync, lstatSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { idle } from './update-idle.mjs';
 import info from '../package.json' with { type: 'json' };
 
@@ -25,7 +26,9 @@ export function managed(base = root) {
     const manifest = read(join(base, 'package.json'));
     return (
       basename(resolve(base)) === 'Weixin-Bridge-App' &&
-      Object.keys(manifest).every((k) => k === 'dependencies') &&
+      Object.keys(manifest).every((k) => k === 'dependencies' || k === 'overrides') &&
+      (!manifest.overrides || (Object.keys(manifest.overrides).join() === ipm &&
+        newer(manifest.overrides[ipm], '0.0.0'))) &&
       Object.keys(manifest.dependencies).join() === pkg &&
       !lstatSync(join(base, 'node_modules')).isSymbolicLink() &&
       realpathSync(join(base, 'node_modules', pkg)) ===
@@ -37,22 +40,29 @@ export function managed(base = root) {
 }
 const ipm = 'instant-page-mcp';
 const installedPage = () => read(fileURLToPath(import.meta.resolve('instant-page-mcp/package.json'))).version;
-export function compatiblePatch(next, current, range) {
-  if (!newer(next, current) || typeof range !== 'string' || !range.startsWith('~')) return false;
-  const floor = range.slice(1);
-  return newer(floor, '0.0.0') && !newer(floor, next) &&
-    [floor,current].every(v => v.split('.').slice(0,2).join('.') === next.split('.').slice(0,2).join('.'));
+export const pageCandidate = newer;
+export async function validatePage(folder, opts) {
+  const entry = join(dirname(createRequire(join(folder, 'package.json')).resolve(ipm + '/package.json')), 'bin', 'mcp.mjs');
+  const probe = join(folder, 'adapters', 'conversation', 'forms-compat.mjs');
+  const {stdout} = await run(process.execPath, ['--test', '--test-reporter=tap', probe], {
+    ...opts, cwd:folder, timeout:120000, env:{...opts.env, WX_TEST_IPM_ENTRY:entry}
+  });
+  if (!(Number(stdout.match(/^# pass (\d+)/m)?.[1]) >= 2) || !/^# skipped 0\s*$/m.test(stdout)) throw Error('page_tests');
 }
 export async function prepare(base, version, integrity, patch) {
   if (!newer(version, '0.0.0') || !/^sha512-[a-zA-Z0-9+/]+=*$/u.test(integrity)) throw Error('invalid_release');
+  if (patch && (!newer(patch.version,'0.0.0') || !/^sha512-[a-zA-Z0-9+/]+=*$/u.test(patch.integrity))) throw Error('invalid_page');
   const npm = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
   const stage = mkdtempSync(join(base, '.wxbr-stage-'));
   try {
-    writeFileSync(join(stage, 'package.json'), JSON.stringify({ dependencies: { [pkg]: version } }));
+    writeFileSync(join(stage, 'package.json'), JSON.stringify({
+      dependencies: { [pkg]: version },
+      ...(patch && { overrides: { [ipm]: patch.version } }),
+    }));
     const opts = {
       cwd: stage,
       windowsHide: true,
-      timeout: 180000,
+      timeout: 600000,
       env: Object.fromEntries(
         Object.entries(process.env).filter(([k]) =>
           /^(path|systemroot|home|userprofile|temp|tmp|localappdata|appdata|https_proxy|http_proxy|no_proxy)$/iu.test(
@@ -73,6 +83,7 @@ export async function prepare(base, version, integrity, patch) {
         '--no-fund',
         '--registry=' + registry,
         '--fetch-retries=1',
+        '--prefer-offline',
       ],
       opts,
     );
@@ -84,18 +95,22 @@ export async function prepare(base, version, integrity, patch) {
     if (manifest.name !== pkg || manifest.version !== version) throw Error('wrong_package');
     await run(process.execPath, [join(folder, 'core', 'service.mjs'), '--help'], { ...opts, timeout: 15000 });
     await run(process.execPath, ['--check', join(folder, 'core', 'server.mjs')], opts);
-    if (manifest.dependencies?.[ipm]) {
+    if (!manifest.dependencies?.[ipm]) throw Error('page_missing');
+    {
       const page = read(join(stage, 'package-lock.json')).packages['node_modules/' + ipm];
       if (patch && (page.version !== patch.version || page.integrity !== patch.integrity ||
           !page.resolved.startsWith(registry + '/'))) throw Error('page_integrity');
+      if (realpathSync(createRequire(join(folder,'package.json')).resolve(ipm + '/package.json')) !==
+          realpathSync(join(stage,'node_modules',ipm,'package.json'))) throw Error('page_shadowed');
       // Exercise the staged bridge against the actual installed schema before stopping the live service.
-      if (manifest.dependencies[ipm].startsWith('~')) {
+      {
         await run(process.execPath, ['--input-type=module', '-e', `
           import {dashboardSpec} from './node_modules/weixin-bridge-mcp/adapters/conversation/dashboard.mjs';
           const page = dashboardSpec({title:'Check', dashboard:{purpose:'Compatibility',theme:'glass',
             blocks:[{kind:'rows',title:'Data',columns:['Label'],rows:[['Value']]}]}});
           if (!page || page.actions.length) throw Error('dashboard_contract');
         `], { ...opts, timeout: 15000 });
+        await validatePage(folder, opts);
       }
     }
     copyFileSync(new URL('./update-worker.mjs', import.meta.url), join(stage, 'worker.mjs'));
@@ -115,8 +130,8 @@ export function updater(dir, account, signal, stop, online) {
     nextCheck = Date.now() + 15000,
     requested = false;
   const enabled = process.platform === 'win32' && process.env.WX_BRIDGE_AUTO_UPDATE !== '0' && managed();
-  function report(state, version) {
-    writeFileSync(stateFile, JSON.stringify({ state, version, time: Date.now() }));
+  function report(state, version, pageVersion) {
+    writeFileSync(stateFile, JSON.stringify({ state, version, pageVersion, time: Date.now() }));
   }
   function previous() {
     try {
@@ -148,27 +163,33 @@ export function updater(dir, account, signal, stop, online) {
         redirect: 'error',
       });
       if (!res.ok) throw Error('registry');
-      const { name, version, dist } = await res.json();
+      const { name, version, dist, dependencies } = await res.json();
       if (name !== pkg || !newer(version, '0.0.0')) throw Error('version');
       let patch;
-      if (version === info.version) {
+      if (version === info.version || (newer(version,info.version) && newer(installedPage(),dependencies?.[ipm]))) {
         const response = await fetch(registry + '/' + ipm + '/latest', {
           signal: AbortSignal.timeout(12000), redirect: 'error',
         });
         if (!response.ok) throw Error('page_registry');
         const page = await response.json();
         if (page.name !== ipm) throw Error('page_package');
-        if (compatiblePatch(page.version, installedPage(), info.dependencies[ipm]))
+        if (version === info.version && pageCandidate(page.version, installedPage()))
           patch = {version: page.version, integrity: page.dist?.integrity};
+        else if (version !== info.version) {
+          const current = installedPage();
+          const stored = read(join(root,'package-lock.json')).packages['node_modules/'+ipm];
+          if (stored.version !== current) throw Error('page_lock');
+          patch = {version:current, integrity:stored.integrity};
+        }
       }
       if (!patch && !newer(version, info.version)) {
         report('current', version);
         return;
       }
       const last = previous();
-      if (!manual && last.version === version && ['rollback', 'inspect'].includes(last.state)) return;
+      if (!manual && last.version === version && last.pageVersion === patch?.version && ['rollback', 'inspect'].includes(last.state)) return;
       const postpone = () => {
-        report('waiting', version);
+        report('waiting', version, patch?.version);
         nextCheck = Date.now() + 120000;
       };
       if (!ready()) {
@@ -178,15 +199,15 @@ export function updater(dir, account, signal, stop, online) {
       if (!managed()) return;
       writeFileSync(lock, String(process.pid), { flag: 'wx' });
       locked = true;
-      report('preparing', version);
+      report('preparing', version, patch?.version);
       stage = await prepare(root, version, dist?.integrity, patch);
       if (!ready() || !managed()) {
         postpone();
         return;
       }
-      report('restarting', version);
+      report('restarting', version, patch?.version);
       handoff = () =>
-        spawn(process.execPath, [join(stage, 'worker.mjs'), root, stage, dir, account, version], {
+        spawn(process.execPath, [join(stage, 'worker.mjs'), root, stage, dir, account, version, patch?.version ?? ''], {
           cwd: root,
           detached: true,
           windowsHide: true,

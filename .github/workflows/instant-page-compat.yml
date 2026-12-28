@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'package*.json'
+      - 'core/auto-update*.mjs'
+      - 'core/update-worker.mjs'
       - 'adapters/conversation/**'
       - '.github/workflows/instant-page-compat.yml'
 permissions:
@@ -25,4 +27,4 @@ jobs:
           node -e "require('node:assert/strict').equal(require('./package-lock.json').packages['node_modules/instant-page-mcp'].version,require('./node_modules/instant-page-mcp/package.json').version)"
           if ($LASTEXITCODE) { exit 1 }
           $env:WX_TEST_IPM_ENTRY=(Resolve-Path -ErrorAction Stop node_modules/instant-page-mcp/bin/mcp.mjs).Path
-          node --test --test-concurrency=1 adapters/conversation/forms*.test.mjs adapters/codeflowmu/*.test.mjs
+          node --test --test-concurrency=1 core/auto-update.test.mjs adapters/conversation/forms*.test.mjs adapters/codeflowmu/*.test.mjs

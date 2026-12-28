@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
@@ -49,7 +50,20 @@ export function idle(dir, now = Date.now()) {
       )
     )
       return false;
+    // Retired personal queues retain history, including unfinished turns.
+    // Only the registered epoch/route pair can resume a personal queue.
+    const registry = new DatabaseSync(join(dir,'channel.sqlite'), {readOnly:true});
+    let registered;
+    try {
+      if (registry.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_queue_routes'").get()) {
+        registered = new Set(registry.prepare('SELECT epoch, route_key FROM codex_queue_routes').all()
+          .map(({epoch,route_key}) => 'queue-' + createHash('sha256').update(JSON.stringify([epoch,route_key])).digest('hex') + '.sqlite'));
+      }
+    } finally {
+      registry.close();
+    }
     for (const name of readdirSync(dir).filter((n) => /^(group-)?queue-.*\.sqlite$/u.test(n))) {
+      if (registered && /^queue-[a-f0-9]{64}\.sqlite$/u.test(name) && !registered.has(name)) continue;
       if (
         check(join(dir, name), (has) =>
           has(

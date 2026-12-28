@@ -53,10 +53,10 @@ export async function activate(root, stage, start, healthy) {
 }
 
 async function run() {
-  const [root, stage, dir, account, version] = process.argv.slice(2);
+  const [root, stage, dir, account, version, pageVersion] = process.argv.slice(2);
   const file = join(dir, 'update-state.json');
   const entry = join(root, 'node_modules', 'weixin-bridge-mcp', 'core', 'service.mjs');
-  const report = (state) => writeFileSync(file, JSON.stringify({ state, version, time: Date.now() }));
+  const report = (state) => writeFileSync(file, JSON.stringify({ state, version, pageVersion: pageVersion || undefined, time: Date.now() }));
   async function start() {
     const fd = openSync(join(dir, 'service.log'), 'a', 0o600);
     try {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openChannel } from './channel.mjs';
-import { newer, managed, compatiblePatch } from './auto-update.mjs';
+import { newer, managed, pageCandidate } from './auto-update.mjs';
 import { activate } from './update-worker.mjs';
 import { idle } from './update-idle.mjs';
 import info from '../package.json' with { type: 'json' };
@@ -21,12 +22,11 @@ test('only newer stable versions, never modify a source checkout', () => {
     assert.ok(!newer(v, '0.2.15'));
   assert.ok(!managed());
 });
-test('Instant Page updates accept only stable patches inside the declared range', () => {
-  assert.ok(compatiblePatch('0.10.2','0.10.1','~0.10.0'));
-  for (const v of ['0.10.1','0.10.0','0.10.2-rc','0.11.0','1.0.0','latest'])
-    assert.ok(!compatiblePatch(v,'0.10.1','~0.10.0'));
-  assert.ok(!compatiblePatch('0.10.2','0.10.1','0.10.1'));
-  assert.ok(!compatiblePatch('0.10.2','0.10.1','~0.10.3'));
+test('every newer stable Instant Page release is eligible for validation', () => {
+  for (const v of ['0.10.1','0.11.0','1.0.0','2.3.4'])
+    assert.ok(pageCandidate(v,'0.10.0'));
+  for (const v of ['0.10.0','0.9.9','0.11.0-rc','latest'])
+    assert.ok(!pageCandidate(v,'0.10.0'));
 });
 for (const success of [true, false])
   test('health check ' + (success ? 'keeps new tree' : 'restores old tree'), async (t) => {
@@ -122,4 +122,20 @@ test('passive listeners and parked room replies allow updates, active deliveries
   assert.ok(!idle(root));
   db.exec("UPDATE deliveries SET state='sending'");
   assert.ok(!idle(root));
+});
+
+test('retired queue history cannot block upgrades, registered tasks still block', t => {
+  let queue,registry,channel;
+  t.after(()=>{queue?.close();registry?.close();channel?.close();});
+  const root = temp(t);
+  channel = openChannel(join(root,'channel.sqlite'),{currentChat:true});
+  registry = new DatabaseSync(join(root,'channel.sqlite'));
+  const key = createHash('sha256').update(JSON.stringify(['epoch','route'])).digest('hex');
+  queue = new DatabaseSync(join(root,'queue-'+key+'.sqlite'));
+  queue.exec(`CREATE TABLE records(category,data); INSERT INTO records VALUES ('message','{"state":"running"}')`);
+  registry.exec("CREATE TABLE IF NOT EXISTS codex_queue_routes(epoch,route_key); INSERT INTO codex_queue_routes(epoch,route_key) VALUES ('epoch','route')");
+  assert.equal(idle(root),false);
+  registry.exec('DELETE FROM codex_queue_routes');
+  assert.equal(idle(root),true);
+  assert.equal(queue.prepare('SELECT count(*) n FROM records').get().n,1);
 });

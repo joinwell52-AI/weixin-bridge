@@ -86,6 +86,10 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
+## 0.3.7 · 即页独立自动升级
+
+安装自带即页 0.11.0。Windows 托管版自动测试 npm latest 的更新正式版，跨次版本和主版本均适用。即页升级无需等待微信桥发版。
+
 ## 0.3.6 · 个人线路接通后自动开启审批转发与任务通知
 
 - **接通即生效**　新建 Codex 个人线路首次上线时，按账号设置自动开启「电脑审批」「微信审批」「自动通知」。无需再次确认。可在微信桥设置 → 主动通知分别关闭。重连保留手动选择，已有线路、群聊和定时任务不变。
@@ -99,9 +103,9 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 ### 0.3.4 · 原生看板与即页升级
 
-微信桥安装时自动带上即页 0.10.0 或同系列正式补丁。直接在微信要一份只读看板，手机上就能查看指标、图表和明细表，可选七种主题。无需另装即页。
+微信桥安装时自动带上即页 0.11.0。直接在微信要一份只读看板，手机上就能查看指标、图表和明细表，可选七种主题。无需另装即页。
 
-**自动升级**　Windows 专用安装目录 Weixin-Bridge-App 默认每 6 小时检查一次。微信桥版本不变时，也会检查即页 latest 是否为更新的 0.10.x 正式版。空闲时在临时目录安装并检查完整性和看板接口，重启健康检查失败会回退。发「微信桥版本」查看，发「更新微信桥」立即请求检查。关闭自动更新、全局 npm 或自行部署的用户需自行更新。跨系列版本先做兼容测试，再随微信桥发布。
+**自动升级**　Windows 专用安装目录 Weixin-Bridge-App 默认每 6 小时检查一次。微信桥版本不变时，也会检查即页 latest 是否有新版。空闲时在临时目录校验包完整性，测试看板、表单回读、商品核价和账号隔离。测试失败保留当前版本，通过后自动切换，重启健康检查失败会回退。发「微信桥版本」查看，发「更新微信桥」立即请求检查。关闭自动更新、全局 npm 或自行部署的用户需自行更新。
 
 Native dashboards, seven themes and automatic Instant Page patch updates on managed Windows installs. [English guide](https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md).
 
@@ -191,7 +195,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.6 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.6/weixin-bridge-mcp-0.3.6.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.6)。
+- **离线安装包** — [下载 0.3.7 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.7/weixin-bridge-mcp-0.3.7.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.7)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
@@ -209,7 +213,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 原生微信看板（0.3.4）
 
-内置即页 0.10.0。收到微信消息后，用 `weixin_create_form` 传入原消息的 `event`、标题和 `dashboard`，链接发回原会话。看板只读，沿用表单链接的有效期。切勿转发含业务数据的链接。
+内置即页 0.11.0。收到微信消息后，用 `weixin_create_form` 传入原消息的 `event`、标题和 `dashboard`，链接发回原会话。看板只读，沿用表单链接的有效期。切勿转发含业务数据的链接。
 
 支持 `hero`、`metrics`、`chart`、`section`、`cards`、`link`、`narrative`。明细用 `rows`，每行按列顺序传字符串。主题可选 `default`、`blue`、`mono`、`glass`、`dark`、`neo`、`editorial`。看板与登记、预填、商品参数互斥。
 
@@ -463,7 +467,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.6) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.7) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -471,7 +475,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.6'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.7'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'
