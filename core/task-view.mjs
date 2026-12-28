@@ -1,5 +1,5 @@
 export const taskScript=`
-const states={completion:'完成',scheduled:'定时',approval:'审阅',alert:'异常',running:'执行中，尚未触发',checking:'等待核对计划',cancelled:'已取消',quiet:'免打扰延后',pending:'待提交',queued:'排队中',sending:'投递中',accepted:'通道已受理',failed:'失败，请检查微信授权',unknown:'回执不明，需人工核对',expired:'授权失效',retry:'等待重试',revoked:'授权已关闭或绑定失效',notification_disabled:'此类通知已关闭',notification_media_disabled:'未授权文件',unsafe:'请检查文件来源和大小',no_reply_context:'请先在微信发消息',not_created:'请求未创建，请检查配置',summary_failed:'摘要未发，已暂停附件'};
+const states={snapshot_quota:'附件队列配额不足，请清理积压',snapshot_failed:'暂存失败，请检查磁盘和目录权限',snapshot_missing:'附件快照丢失，请核对原件',snapshot_invalid:'附件快照校验失败，已停止发送',attachment_unavailable:'附件不可用',completion:'完成',scheduled:'定时',approval:'审阅',alert:'异常',running:'执行中，尚未触发',checking:'等待核对计划',cancelled:'已取消',quiet:'免打扰延后',pending:'待提交',queued:'排队中',sending:'投递中',accepted:'通道已受理',failed:'失败，请检查微信授权',unknown:'回执不明，需人工核对',expired:'授权失效',retry:'等待重试',revoked:'授权已关闭或绑定失效',notification_disabled:'此类通知已关闭',notification_media_disabled:'未授权文件',unsafe:'请检查文件来源和大小',no_reply_context:'请先在微信发消息',not_created:'请求未创建，请检查配置',summary_failed:'摘要未发，已暂停附件'};
 function renderTasks(){
  $('taskPanel').hidden=!selected;
  if(!selected)return;

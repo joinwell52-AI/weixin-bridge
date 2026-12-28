@@ -38,10 +38,17 @@ test('全新 MCP 安装通过本机页面配对，多窗口复用同一个后台
     import { appendFileSync, existsSync } from 'node:fs';
     // The service strips host NODE_OPTIONS. Install the mock only in this test's setup child.
     import cp from 'node:child_process';
+    import {DatabaseSync} from 'node:sqlite';
     import { syncBuiltinESMExports } from 'node:module';
     const spawn = cp.spawn;
     cp.spawn = (cmd, args, options) => {
       if (cmd === process.execPath && args?.[1] === 'setup' && args[0].endsWith('service.mjs')) {
+        // Model the old worker's owner lock outliving its HTTP listener during account handoff.
+        if (args.includes('weixin2')) {
+          const owner = new DatabaseSync(${JSON.stringify(join(profile,'owner.sqlite'))});
+          owner.exec('PRAGMA busy_timeout=1500; BEGIN EXCLUSIVE');
+          globalThis.setTimeout(() => owner.close(), 1500);
+        }
         args = ['--import', import.meta.url, ...args];
       }
       return spawn(cmd, args, options);

@@ -422,7 +422,13 @@ async function main() {
     console.log(t('微信桥已监听本机端口 ', 'Weixin Bridge is listening on local port ') + port);
   }
   try {
-    try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new RequestError('data_directory_in_use'); }
+    // On Windows the previous pairing worker can still own SQLite after its HTTP listener closes.
+    // Keep single ownership, but give a retiring desktop worker time to release its handle.
+    if (desktopPairing) lock.exec('PRAGMA busy_timeout=2000');
+    try { lock.exec('BEGIN EXCLUSIVE'); } catch (error) {
+      if (error.errcode !== 5 && error.errcode !== 6) throw error;
+      throw new RequestError('data_directory_in_use');
+    }
     const workspace = setup && configuration.autoWorkspace ? await import('./default-workspace.mjs') : undefined;
     const workspaceEnabled = workspace?.defaultWorkspaceEnabled(process.env.WX_MCP_CONFIG) ?? false;
     if (desktopPairing && !adapter) {

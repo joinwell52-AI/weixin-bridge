@@ -1,3 +1,4 @@
+import {usesSnapshot,stage,attach} from './queue-objects.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { snapshotMedia } from './media.mjs';
 import {
@@ -33,14 +34,14 @@ export function deliveryHistory({
   readOutput,
 }) {
   const info = (id) => get('SELECT * FROM delivery_history WHERE id=?', id);
-  function record(id, source, data) {
+  function record(id, source, data, snapshotDigest) {
     run(
       'INSERT INTO delivery_history VALUES(?,?,NULL,NULL,?,?,?,NULL)',
       id,
       id,
       Date.now(),
       source,
-      data ? hash(data) : null,
+      data ? hash(data) : snapshotDigest || null,
     );
   }
   function describe(d) {
@@ -142,8 +143,10 @@ export function deliveryHistory({
     if (!m?.parent) return;
     const original = get('SELECT * FROM deliveries WHERE delivery_id=?', m.root);
     const { content, job } = check(row, host, original);
+    const retry = job && get('SELECT tries,due FROM snapshot_retries WHERE delivery=?', item.delivery_id);
+    if (retry && retry.due > Date.now()) return { job, retry: { ...retry, waiting: true } };
     bytes(row, host, info(m.root), content);
-    return job;
+    return { job, retry };
   }
   function resend(row, host, args, source = 'mcp') {
     if (
@@ -179,6 +182,11 @@ export function deliveryHistory({
         if (get('SELECT 1 FROM delivery_history WHERE parent=?', parent.delivery_id))
           fail('check_latest_delivery');
         const data = bytes(row, host, info(m.root), content);
+        let snapshot;
+        if(data && info(m.root).source==='task' && usesSnapshot(data.length)){
+          try{snapshot=stage(db,{account:row.id,epoch:row.epoch,host:host.id},content.name,data)}
+          catch{fail('attachment_unavailable')}
+        }
         const id = randomUUID(),
           request = randomUUID();
         run('DELETE FROM delivery_lookup WHERE id=?', parent.delivery_id);
@@ -202,7 +210,9 @@ export function deliveryHistory({
           Date.now(),
           source,
         );
-        if (data) run('INSERT INTO delivery_files VALUES (?,?)', id, data);
+        if(snapshot){
+          try{attach(db,snapshot,null,id)}catch{fail('attachment_unavailable')}
+        }else if (data) run('INSERT INTO delivery_files VALUES (?,?)', id, data);
         if (!original.reply) {
           run(
             'INSERT INTO notification_kinds SELECT ?,kind FROM notification_kinds WHERE delivery_id=?',
@@ -305,6 +315,9 @@ export function deliveryHistory({
           (d.parent ? ' ← ' + short(d.parent) : '') +
           ' · ' +
           t(labels[d.state] || d.state, d.state) +
+          (d.reconciliation?.startsWith('task_wait_-2:') ? t('（微信拒收 -2，等待新的个人消息）',' (WeChat -2, waiting for a new personal message)') : '') +
+          (['snapshot_invalid','snapshot_missing'].includes(d.reconciliation)
+            ? t('（附件快照缺失或校验失败，请在电脑核对原件）',' (Snapshot missing or invalid. Check original.)') : '') +
           '\n' +
           summary +
           (d.archive ? '\n' + t('我的文件 · ', 'My files · ') + d.archive : '')

@@ -1,3 +1,4 @@
+import {queueSchema,transfer,deliveryBytes,sweep} from './queue-objects.mjs';
 import {dirname} from 'node:path';
 import {historySchema,deliveryHistory} from './delivery-history.mjs';
 import {linkSchema,linkPolicy,filterLinks,linkError} from './links.mjs';
@@ -196,6 +197,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       JOIN room_messages m ON m.message_id=substr(d.request_id,18,36)
       JOIN room_reply_deliveries r ON r.delivery_id=d.delivery_id AND r.room_id=m.room_id
       WHERE d.request_id LIKE 'room-ai-personal-%';
+    ${queueSchema}
     UPDATE deliveries SET state='unknown' WHERE state='sending';
     DELETE FROM delivery_files WHERE delivery_id IN (SELECT delivery_id FROM deliveries WHERE state<>'queued');
     `);
@@ -622,12 +624,13 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     if (room.owner_account_id !== row.id &&
         get('SELECT 1 FROM room_route_chat_ids WHERE room_id=?', room.room_id)) fail('not_found');
   }
+  sweep(db,true);
   const history=deliveryHistory({db,get,run,list,fail,checkContent,wakeDelivery,identifier,event,t,readOutput,
     isExpired:id=>['expired','disabled'].includes(status.get(id))});
   function publicDelivery(delivery) {
     const {delivery_id,account_id,conversation_id,request_id,state,reconciliation}=delivery;
     const links = get('SELECT report FROM link_report WHERE delivery_id=?',delivery_id);
-    return {delivery_id,account_id,conversation_id,request_id,state,...history.describe(delivery),...(reconciliation && {reconciliation}),
+    return {delivery_id,account_id,conversation_id,request_id,state,...history.describe(delivery),...(reconciliation && !reconciliation.startsWith('task_wait_-2:') && {reconciliation}),
       ...(links && {links:JSON.parse(links.report)})};
   }
   function recordLinks(id, result, host, digest=null) {
@@ -1856,7 +1859,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       if ((reply!==null && !reply) || (reply && (args.notification_type!==undefined || args.notification_route!==undefined))) fail('invalid_arguments');
       const scoped=task&&taskPolicy(db,host,row,args.request_id);
       if(task&&(!scoped||reply||scoped.route!==args.notification_route||scoped.kind!==args.notification_type||
-        (args.content?.name&&(!Buffer.isBuffer(task.bytes)||!task.bytes.length||task.bytes.length>mediaLimit))))fail('invalid_arguments');
+        (args.content?.name&&!task.snapshot&&(!Buffer.isBuffer(task.bytes)||!task.bytes.length||task.bytes.length>mediaLimit))))fail('invalid_arguments');
       const policy=!reply && (scoped||notificationPolicy(db,host,row));
       const kind=args.notification_type ?? policy?.fallback;
       const target = reply ? event(reply, row.epoch) : get(personalContext,row.epoch);
@@ -1905,7 +1908,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       if (!target?.token) fail('no_reply_context');
       const delivery_id = randomUUID();
       let data;
-      if (content.name) {
+      if (content.name && !task?.snapshot) {
         try { data = task?.bytes ?? generated?.data ?? snapshotMedia(host.mediaDirectory, content.name); }
         catch { fail('attachment_unavailable'); }
       }
@@ -1913,7 +1916,8 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       try {
         run('INSERT INTO deliveries VALUES (?,?,?,?,?,?,?,?,?,NULL)', delivery_id, row.id, row.conversation,
           row.epoch, host.id, args.request_id, body, reply, 'queued');
-        if (!room) history.record(delivery_id,task?'task':generated?'desktop':'mcp',data);
+        const snapshotDigest=task?.snapshot && transfer(db,args.request_id,delivery_id,row,host,content.name);
+        if (!room) history.record(delivery_id,task?'task':generated?'desktop':'mcp',data,snapshotDigest);
         recordLinks(delivery_id,filtered,host,digest);
         if (data) run('INSERT INTO delivery_files VALUES (?,?)', delivery_id, data);
         if (!reply) {
@@ -2025,14 +2029,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         }
         const host = grants.get(item.host);
         if (!isBindingWelcome && !host?.accounts.includes(id)) { save('failed'); continue; }
-        let resendJob;
-        try { resendJob=history.validateQueued(row,host,item); }
+        let resendJob,retry;
+        try { ({job:resendJob,retry}=history.validateQueued(row,host,item)??{}); }
         catch { save('failed'); continue; }
         if (!isBindingWelcome && !item.reply) {
           const job=resendJob||taskPolicy(db,host,row,item.request_id);
           const policy=job||notificationPolicy(db,host,row);
           if(job&&!job.enabled){save('failed','task_revoked');continue;}
-          if(job?.due>Date.now())continue;
+          if(job?.due>Date.now()||retry?.waiting)continue;
           const kind=get('SELECT kind FROM notification_kinds WHERE delivery_id=?',item.delivery_id)?.kind ?? policy.fallback;
           if(notificationError(policy,kind,JSON.parse(item.body).type)){save('failed');continue;}
           const route=get('SELECT route FROM notification_sources WHERE delivery_id=?',item.delivery_id)?.route;
@@ -2058,6 +2062,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           : item.reply ? event(item.reply, row.epoch) : isBindingWelcome ? undefined : get(personalContext,row.epoch);
         if (waitsForFirstMessage && !target) continue;
         if ((!isBindingWelcome || item.reply) && !target?.token) { save('expired'); continue; }
+        // Keep a rejected task on its original binding until a newer personal event arrives.
+        if(item.reconciliation?.startsWith('task_wait_-2:') &&
+           !(target?.seq>Number(item.reconciliation.split(':')[1])))continue;
         let content = JSON.parse(item.body);
         const online = content.type==='room_article' && ((roomReply && isBindingWelcome) ||
           (!roomReply && target && !JSON.parse(target.content).room_id &&
@@ -2085,9 +2092,15 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         }
         let attachment;
         if (content.name) {
-          const file = get('SELECT data FROM delivery_files WHERE delivery_id=?', item.delivery_id);
-          if (!file) { save('failed'); continue; }
-          attachment = { type: content.type, name: content.name, data: Buffer.from(file.data) };
+          try {
+            const data=deliveryBytes(db,item,content.name);
+            const file=data?null:get('SELECT data FROM delivery_files WHERE delivery_id=?',item.delivery_id);
+            if(!data&&!file){save('failed','attachment_unavailable');continue}
+            attachment={type:content.type,name:content.name,data:data??Buffer.from(file.data)};
+          } catch(e) {
+            if(String(e.code).startsWith('ERR_SQLITE'))throw e;
+            save('failed',e.code==='ENOENT'?'snapshot_missing':'snapshot_invalid');continue;
+          }
         }
         async function offerFile(){
           if(!attachment || roomReply || !host || !saveOutput || !workspaceEnabled || isBindingWelcome)return;
@@ -2128,8 +2141,21 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
             if(state==='expired')break;
             continue;
           }
+          if(state==='failed'&&!item.reply&&target?.seq&&String(rejected).split('_').includes('-2')&&
+             (resendJob||get('SELECT 1 FROM task_parts WHERE request=?',item.request_id))){
+            save('queued','task_wait_-2:'+target.seq);
+            continue;
+          }
           if(state==='failed' && ['offline','upload'].includes(rejected) && !item.reply){
             const job=get('SELECT tries FROM task_parts WHERE request=?',item.request_id);
+            if(!job&&resendJob&&get('SELECT 1 FROM delivery_objects WHERE delivery=?',item.delivery_id)){
+              const tries=retry?.tries??0;
+              if(rejected==='offline'||tries<4){
+                run('INSERT OR REPLACE INTO snapshot_retries VALUES(?,?,?)',item.delivery_id,tries+1,Date.now()+Math.min(300000,5000*2**Math.min(tries,6)));
+                save('queued','task_retry');
+                continue;
+              }
+            }
             if(job && (rejected==='offline'||job.tries<4)){
               run('UPDATE task_parts SET tries=tries+1,due=? WHERE request=?',Date.now()+Math.min(300000,5000*2**Math.min(job.tries,6)),item.request_id);
               save('queued','task_retry');

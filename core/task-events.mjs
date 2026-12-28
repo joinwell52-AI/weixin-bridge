@@ -1,3 +1,4 @@
+import {stage,usesSnapshot} from './queue-objects.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {openSync,closeSync,statSync,fstatSync,readSync,realpathSync} from 'node:fs';
 import {basename,resolve,join,relative,isAbsolute,sep} from 'node:path';
@@ -48,7 +49,35 @@ export function artifacts(cwd,links,start,end){
  }
  return result;
 }
-export function event(db,w,cwd,e){
+function declarations(db,r){
+ return db.prepare('SELECT path FROM task_manifest WHERE run=? ORDER BY rowid').all(r.id).map(f=>f.path);
+}
+function outputLinks(p,paths){
+ const links=paths.length?paths:Array.from(String(p.last_agent_message||'').matchAll(/\[[^\]\n]*\]\(<?([^)\n>]+)>?\)/g),m=>m[1]);
+ return links;
+}
+function prepare(db,w,cwd,e){
+ const p=e.payload,time=Date.parse(e.timestamp);
+ if(!w.files||!Number.isFinite(time)||p.error)return;
+ const r=db.prepare("SELECT * FROM task_runs WHERE id=? AND status='running'").get(hash(w.id,p.turn_id));
+ if(!r)return;
+ const paths=declarations(db,r);
+ let reserved=0;
+ const files=artifacts(cwd,outputLinks(p,paths),r.started,time).map(f=>{
+  if(!f.data||!usesSnapshot(f.data.length))return f;
+  try{
+   const snapshot=stage(db,w,f.name,f.data,reserved);
+   reserved+=snapshot.size;
+   return {name:f.name,snapshot};
+  }
+  catch(err){
+   if(String(err.code).startsWith('ERR_SQLITE'))throw err;
+   return {name:f.name,error:err.message==='snapshot_quota'?'snapshot_quota':'snapshot_failed'};
+  }
+ });
+ return {paths,files};
+}
+export function event(db,w,cwd,e,prepared){
  const p=e.payload||{},time=Date.parse(e.timestamp);
  if(!Number.isFinite(time))return;
  if(e.type==='response_item'&&w.schedule&&p.type==='function_call_output'&&p.namespace==='agent'&&
@@ -73,10 +102,10 @@ export function event(db,w,cwd,e){
  }
  if(r.status!=='running')return;
  const status=p.type==='turn_aborted'?'cancelled':p.type==='task_failed'||p.error?'failed':w.schedule&&(w.host==='growth'||db.prepare('SELECT 1 FROM task_review WHERE watch=?').get(w.id))?'approval':'done';
- const links=Array.from(String(p.last_agent_message||'').matchAll(/\[[^\]\n]*\]\(<?([^)\n>]+)>?\)/g),m=>m[1]);
- const declared=db.prepare('SELECT path FROM task_manifest WHERE run=?').all(r.id);
- if(declared.length)links.splice(0,links.length,...declared.map(f=>f.path));
- const files=['done','approval'].includes(status)?(w.files?artifacts(cwd,links,r.started,time):
+ const paths=declarations(db,r);
+ if(prepared&&JSON.stringify(prepared.paths)!==JSON.stringify(paths))throw Error('manifest_changed');
+ const links=outputLinks(p,paths);
+ const files=['done','approval'].includes(status)?(w.files?prepared?.files??artifacts(cwd,links,r.started,time):
   links.filter(path=>/(?:^|[\\/])outputs[\\/]/i.test(path)).slice(0,10).map(()=>({name:'未授权附件',disabled:true}))):[];
  finish(db,w,turn,time,status,files);
  db.prepare('DELETE FROM task_manifest WHERE run=?').run(r.id);
@@ -91,11 +120,34 @@ export function ingest(db,w,t){
   const boundary=buf.lastIndexOf(10,len-1)+1;
   if(!boundary&&len<8*1024*1024)return;
   if(!boundary)throw Error('event_size');
-  const lines=buf.toString('utf8',0,boundary).trim().split('\n');
-  atomic(db,()=>{
-   if(!db.prepare("UPDATE task_watch SET pos=?,issue='' WHERE enabled=1 AND id=? AND pos=?").run(w.pos+boundary,w.id,w.pos).changes)return;
-   for(const line of lines)if(line.includes('"event_msg"')||line.includes('<heartbeat>'))event(db,w,t.cwd,JSON.parse(line));
-  });
+  // Commit preceding events before staging a completion. Never advance past
+  // a completion until its manifest, files and cursor can be committed together.
+  let pos=w.pos,events=[];
+  function commit(end,prepared){
+   if(end===pos)return true;
+   const ok=atomic(db,()=>{
+    const updated=db.prepare("UPDATE task_watch SET pos=?,issue='' WHERE enabled=1 AND id=? AND pos=? AND identity=? AND epoch=? AND host=? AND account=? AND files=?")
+     .run(end,w.id,pos,w.identity,w.epoch,w.host,w.account,+w.files);
+    if(!updated.changes)return false;
+    for(const e of events)event(db,w,t.cwd,e,prepared);
+    return true;
+   });
+   pos=end;events=[];return ok;
+  }
+  for(let at=0;at<boundary;){
+   const next=buf.indexOf(10,at)+1,line=buf.toString('utf8',at,next);
+   if(line.includes('"event_msg"')||line.includes('<heartbeat>')){
+    const e=JSON.parse(line);
+    if(process.env.WX_QUEUE_SNAPSHOTS!=='0'&&e.type==='event_msg'&&e.payload?.type==='task_complete'&&e.payload.turn_id){
+     if(!commit(w.pos+at))return;
+     const prepared=prepare(db,w,t.cwd,e);
+     events.push(e);
+     if(!commit(w.pos+next,prepared))return;
+    }else events.push(e);
+   }
+   at=next;
+  }
+  commit(w.pos+boundary);
  }finally{closeSync(fd)}
 }
 import {desktopReveals} from './desktop-reveals.mjs';

@@ -12,11 +12,11 @@ import {enable} from './task-settings.mjs';
 import {pump,begin,finish} from './task-ledger.mjs';
 import {event,ingest} from './task-events.mjs';
 
-async function fixture(t){
+async function fixture(t,options={}){
  const dir=mkdtempSync(join(tmpdir(),'wxbr-event-')),env={WX_MCP_DATA_DIR:dir};
  await configureDefaultProfile(env,{accountId:'weixin'});
  const {grants}=loadServiceConfig(readDefaultProfile(env));
- const h=grants.get('local'),file=join(dir,'channel.sqlite'),ch=openChannel(file);
+ const h=grants.get('local'),file=join(dir,'channel.sqlite'),ch=openChannel(file,options);
  const db=new DatabaseSync(file);
  t.after(()=>{db.close();ch.close();rmSync(dir,{recursive:true,force:true})});
  const a=h.accounts[0];
@@ -114,4 +114,200 @@ test('unsupported source, late revocation and cancelled events do not bypass per
  run('off');tick();db.prepare('update task_watch set enabled=0 where id=?').run(w.id);
  await drain(async()=>{throw Error('unexpected send')});
  assert.deepEqual(status(),['revoked','revoked']);
+});
+
+import {readdirSync,unlinkSync,symlinkSync,utimesSync,existsSync} from 'node:fs';
+import {sweep,stage,deliveryBytes} from './queue-objects.mjs';
+function flag(t,k,v){
+ const old=process.env[k];
+ process.env[k]=String(v);
+ t.after(()=>{if(old==null)delete process.env[k];else process.env[k]=old});
+}
+async function queue(t){
+ flag(t,'WX_QUEUE_SNAPSHOTS',1);
+ flag(t,'WX_QUEUE_THRESHOLD_BYTES',1048576);
+ let archive;
+ const f=await fixture(t,{workspaceEnabled:true,saveOutput:async({source})=>{
+  await source.copyTo({writeFile:b=>{archive=Buffer.from(b)}});return {name:source.name};
+ },readOutput:()=>archive});
+ const {db,w,target}=f;
+ const root=join(target.cwd,'queue-objects'),out=join(target.cwd,'outputs');
+ mkdirSync(out);
+ function record(id,bytes=Buffer.alloc(1048576,42)){
+  const timestamp=new Date().toISOString();
+  writeFileSync(join(out,'same.zip'),bytes);
+  writeFileSync(target.file,['task_started','task_complete'].map(type=>JSON.stringify({type:'event_msg',timestamp,
+   payload:{type,turn_id:id,turn_attribution:{turn_trigger:'composer'},last_agent_message:'[same](outputs/same.zip)'}})+'\n').join(''),{flag:'a'});
+  target.size=statSync(target.file).size;
+  ingest(db,db.prepare('select * from task_watch where id=?').get(w.id),target);
+ }
+ const one=s=>db.prepare(s).get();
+ return {...f,record,root,out,one,corrupt:()=>archive.fill(0)};
+}
+test('threshold, mixed legacy BLOB, same names, disable new writes and drain references',async t=>{
+ const {record,db,one,root,drain,status}=await queue(t);
+ for(const i of [-1,0,1])record('size'+i,Buffer.alloc(1048576+i,i+2));
+ assert.equal(one('select sum(length(bytes)) n from task_parts').n,1048575);
+ assert.equal(readdirSync(root).length,2);
+ process.env.WX_QUEUE_SNAPSHOTS='0';
+ record('legacy');
+ await drain();
+ assert.equal(one('select count(*) n from delivery_objects').n,2);
+ assert.equal(one('select count(*) n from delivery_files').n,2);
+ assert.equal(one('select count(*) n from task_objects').n,0);
+ const sent=[];
+ await drain(async x=>{sent.push([x.attachment.data.length,x.attachment.data[0]]);return 'accepted'});
+ assert.deepEqual(sent,[[1048575,1],[1048576,2],[1048577,3],[1048576,42]]);
+ assert.equal(status().filter(s=>s==='accepted').length,8);
+ assert.deepEqual(readdirSync(root),[]);
+});
+test('offline and upload failures keep one object, unknown not retried, task resend uses verified archive',async t=>{
+ const {record,db,root,drain,ch,h,row,one,corrupt}=await queue(t);
+ record('retry');await drain();
+ const files=readdirSync(root);
+ for(const error of ['offline','upload']){
+  await drain(async x=>{x.onRejected(error);return 'failed'});
+  assert.deepEqual(readdirSync(root),files);
+  db.exec('update task_parts set due=0');
+ }
+ let filesSent=0;
+ const send=async x=>{if(x.attachment){filesSent++;return 'unknown'}return 'accepted'};
+ await drain(send);await drain(send);
+ assert.equal(filesSent,1);
+ assert.deepEqual(readdirSync(root),[]);
+ const original=one("select * from deliveries where state='unknown'");
+ const resend=()=>ch.invoke(h,'weixin_resend_message',{account_id:row.id,conversation_id:row.conversation,resend_of:original.delivery_id,confirmation_id:'once'});
+ const copy=resend();assert.equal(resend().delivery_id,copy.delivery_id);
+ assert.equal(copy.original_delivery_id,original.delivery_id);
+ assert.equal(copy.resend_of,original.delivery_id);
+ assert.equal(one('select count(*) n from delivery_files').n,0);
+ assert.equal(readdirSync(root).length,1);
+ await drain(async x=>{if(!x.attachment)return 'accepted';x.onRejected('upload');return 'failed'});
+ assert.equal(one('select tries from snapshot_retries').tries,1);
+ assert.equal(one('select delivery from snapshot_retries').delivery,copy.delivery_id);
+ db.exec('update snapshot_retries set due=0');
+ await drain(async x=>{if(x.attachment)filesSent++;return 'accepted'});
+ assert.equal(one('select count(*) n from snapshot_retries').n,0);
+ assert.equal(filesSent,2);assert.equal(one('select count(*) n from task_runs').n,1);
+ corrupt();
+ assert.throws(()=>ch.invoke(h,'weixin_resend_message',{account_id:row.id,conversation_id:row.conversation,resend_of:copy.delivery_id,confirmation_id:'again'}),/attachment_unavailable/);
+});
+test('snapshot missing or modified never falls back, independent files still sent',async t=>{
+ const {record,db,root,drain,status,one}=await queue(t);
+ for(const id of ['missing','changed','ok'])record(id);
+ await drain();
+ const ids=db.prepare('select id from attachment_objects order by rowid').all();
+ const item=one("select * from deliveries where state='queued'");
+ for(const key of ['account_id','epoch','host'])assert.throws(()=>deliveryBytes(db,{...item,[key]:'other'},'same.zip'));
+ unlinkSync(join(root,ids[0].id));writeFileSync(join(root,ids[1].id),Buffer.alloc(1048576,2));
+ let n=0;await drain(async()=>{n++;return 'accepted'});
+ assert.equal(n,1);
+ assert.deepEqual(status().filter((_,i)=>i%2),['snapshot_missing','snapshot_invalid','accepted']);
+});
+test('snapshot quota, stale orphan and interrupted handoff cleanup',async t=>{
+ const {record,root,db,w,drain,one,status}=await queue(t);
+ const loose=stage(db,w,'aborted.zip',Buffer.alloc(64));
+ sweep(db,true);assert.ok(existsSync(join(root,loose.id)));
+ utimesSync(join(root,loose.id),1,1);sweep(db,true);
+ assert.deepEqual(readdirSync(root),[]);
+ flag(t,'WX_QUEUE_ACCOUNT_BYTES',1048576);
+ record('ok');record('full');
+ assert.ok(status().includes('snapshot_quota'));
+ const ref=one('select * from task_objects');
+ await drain();
+ db.prepare('insert into task_objects values(?,?)').run(ref.request,ref.object);
+ db.prepare("update task_parts set status='pending' where request=?").run(ref.request);
+ let duplicates=0; pump(db,{invoke(){duplicates++}},new Map());assert.equal(duplicates,0);
+ assert.equal(one('select count(*) n from task_objects').n,0);
+ assert.equal(readdirSync(root).length,1);
+ db.exec("update deliveries set state='failed' where state='queued';update attachment_objects set state='deleting'");
+ sweep(db,true);assert.deepEqual(readdirSync(root),[]);
+});
+test('queue directory junction is rejected without redirecting bytes or cleanup',async t=>{
+ const {root,out,record,status,db}=await queue(t);
+ symlinkSync(out,root,'junction');record('unsafe');sweep(db,true);
+ assert.deepEqual(readdirSync(out),['same.zip']);
+ assert.deepEqual(status(),['pending','snapshot_failed']);
+});
+test('revocation and epoch changes retire pending delivery references',async t=>{
+ const {record,root,db,drain,ch,row,tick}=await queue(t);
+ record('before');await drain();db.exec('update task_watch set enabled=0');
+ let n=0;await drain(async()=>{n++;return 'accepted'});assert.equal(n,0);
+ db.exec('update task_watch set enabled=1');record('after');await drain();
+ ch.bind(row.id,'bot','peer',undefined,{resume:true});tick();
+ assert.deepEqual(readdirSync(root),[]);
+});
+test('task summary and snapshot wait on -2 without losing the queued file or polling the wire',async t=>{
+ const {record,drain,root,ch,row,one}=await queue(t);
+ record('blocked');
+ let calls=0;
+ const reject=async x=>{calls++;x.onRejected('0_-2');return 'failed'};
+ await drain(reject);await drain(reject);
+ assert.equal(calls,1);assert.equal(readdirSync(root).length,1);
+ const refresh=i=>ch.commitBatch(row.id,String(i-1),String(i),[{id:'event'+i,peer:'peer',token:'ctx'+i,text:'hi',time:i}]);
+ refresh(2);await drain();await drain(reject);await drain(reject);
+ assert.equal(calls,2);assert.equal(readdirSync(root).length,1);
+ refresh(3);
+ await drain(async x=>{calls++;assert.equal(x.attachment.data.length,1048576);return 'accepted'});
+ assert.equal(calls,3);assert.deepEqual(readdirSync(root),[]);
+ assert.equal(one("select count(*) n from deliveries where state='accepted'").n,2);
+});
+import {spawnSync} from 'node:child_process';
+test('process exits after rename, after delivery commit and during GC recover on restart',async t=>{
+ const {record,db,target,root,out,one,ch,row,grants,tick,drain}=await queue(t);
+ function crash(code,exit){
+  const src=['queue-objects','channel','task-ledger','setup','config'].map(name=>
+   'import * as '+name.replace('-','_')+' from '+JSON.stringify(new URL('./'+name+'.mjs',import.meta.url).href)+';').join('\n');
+  const child=spawnSync(process.execPath,['--input-type=module','-e',src+`
+   import {DatabaseSync} from 'node:sqlite';
+   const dir=process.argv[1],file=dir+'/channel.sqlite',db=new DatabaseSync(file);
+   const w=db.prepare('select * from task_watch').get();
+   `+code,target.cwd],{encoding:'utf8',timeout:20000});
+  assert.equal(child.status,exit,child.stderr);
+ }
+ record('crash');
+ crash("queue_objects.stage(db,w,'orphan.zip',Buffer.alloc(512));process.exit(73)",73);
+ assert.equal(readdirSync(root).length,2);
+ for(const id of readdirSync(root))utimesSync(join(root,id),1,1);
+ tick();await ch.drain(row.id,{send:async()=> 'accepted'},grants);
+ crash(`const ch=channel.openChannel(file);
+ const {grants}=config.loadServiceConfig(setup.readDefaultProfile({WX_MCP_DATA_DIR:dir}));
+ task_ledger.pump(db,{invoke(...args){ch.invoke(...args);process.exit(74)}},grants)`,74);
+ assert.equal(readdirSync(root).length,1);
+ assert.ok(one('select 1 from task_objects join delivery_objects using(object)'));
+ tick();
+ assert.equal(one('select count(*) n from task_objects').n,0);
+ let sent=0;
+ await ch.drain(row.id,{send:async x=>{sent++;assert.equal(x.attachment.data[0],42);return 'accepted'}},grants);
+ assert.equal(sent,1);
+ crash(`const exec=db.exec.bind(db);db.exec=sql=>{exec(sql);if(sql.includes("SET state='deleting'"))process.exit(75)};
+ queue_objects.sweep(db,true)`,75);
+ assert.equal(one('select state from attachment_objects').state,'deleting');
+ const restart=openChannel(join(target.cwd,'channel.sqlite'));restart.close();
+ await drain(async()=>{sent++;return 'accepted'});
+ assert.equal(sent,1);assert.deepEqual(readdirSync(root),[]);
+ assert.equal(statSync(join(out,'same.zip')).size,1048576);
+});
+test('two active accounts have distinct quotas and receive only their own same-name snapshot',async t=>{
+ const {db,ch,grants,record,h,row,target,tick,root,one}=await queue(t);
+ flag(t,'WX_QUEUE_ACCOUNT_BYTES',1048576);
+ record('first',Buffer.alloc(1048576,11));
+ const id='other';
+ const host={...h,accounts:[...h.accounts,id]};
+ grants.set(h.id,host);
+ ch.bind(id,'bot2','peer2');
+ ch.commitBatch(id,'','1',[{id:'m2',peer:'peer2',token:'ctx2',text:'hi',time:1}]);
+ const other=one("select * from accounts where id='other'");
+ db.prepare('insert into chat_routes values(?,?,?,?,?,?)').run(h.id,other.epoch,'second','second',1,Date.now()+60000);
+ db.prepare('insert into personal_routes values(?,?)').run('second',id);
+ const watch=enable(db,other,host,'second','second',target,true);
+ begin(db,watch,'second',1);
+ finish(db,watch,'second',2,'done',[{name:'same.zip',snapshot:stage(db,watch,'same.zip',Buffer.alloc(1048576,22))}]);
+ assert.equal(readdirSync(root).length,2);
+ const seen=[];
+ for(let i=0;i<2;i++)for(const a of [id,row.id]){
+  tick();await ch.drain(a,{send:async x=>{if(x.attachment)seen.push([a,x.attachment.data[0]]);return 'accepted'}},grants);
+ }
+ tick();assert.deepEqual(seen,[[id,22],[row.id,11]]);
+ assert.deepEqual(readdirSync(root),[]);
 });

@@ -95,9 +95,12 @@ async function stopExistingSetup(dir, settings) {
   }
   const until = Date.now() + 4000;
   while (Date.now() < until) {
-    if (!(await accountStatus(settings))) return;
+    const exited = !state?.pid || missing(state.pid);
+    if (exited && !(await accountStatus(settings))) return;
     await delay(100);
   }
+  record(dir, 'pairing_stop_timeout', { pid: state?.pid });
+  throw new RequestError('setup_in_progress');
 }
 
 async function launch({ accountId: requestedAccountId = defaultAccount, repair = false, reuse = false, resumeOnly = false, noOpen = false, hostName = process.env.WX_BRIDGE_HOST_NAME, queueThread, mode, lostPid } = {}) {
@@ -170,7 +173,10 @@ async function launch({ accountId: requestedAccountId = defaultAccount, repair =
         if (next.state === 'starting' || next.state === 'online') return { state: next.state, account_id: accountId };
         throw new RequestError(next.state);
       }
-      if (child.exitCode !== null) throw new RequestError('setup_start_failed');
+      if (child.exitCode !== null || child.signalCode) {
+        record(dir, 'pairing_start_failed', { pid:child.pid, accountId, code:child.exitCode, signal:child.signalCode });
+        throw new RequestError('setup_start_failed');
+      }
       await delay(75);
     } while (Date.now() < until);
     return { state: 'starting', account_id: accountId };

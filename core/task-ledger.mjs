@@ -1,3 +1,4 @@
+import {attach,taskObject,sweep} from './queue-objects.mjs';
 import {createHash} from 'node:crypto';
 import {accountSettings,defaults,notificationPolicy,notificationSource,notificationError,quietNow,personalContext} from './notifications.mjs';
 
@@ -48,7 +49,18 @@ export function finish(db,w,turn,time,status,files=[]){
  if(!db.prepare("UPDATE task_runs SET ended=?,status=?,kind=? WHERE id=? AND status='running'").run(time,status,kind||null,id).changes||!kind)return;
  const put=db.prepare('INSERT INTO task_parts(request,run,n,name,bytes,status) VALUES(?,?,?,?,?,?)');
  put.run(hash(id,0),id,0,'',null,'pending');
- for(const [i,f] of files.entries())put.run(hash(id,i+1),id,i+1,f.name,f.data||null,f.data?'pending':f.disabled?'notification_media_disabled':'unsafe');
+ for(const [i,f] of files.entries()){
+  const request=hash(id,i+1);
+  let state=f.error||(f.data||f.snapshot?'pending':f.disabled?'notification_media_disabled':'unsafe');
+  if(f.snapshot){
+   try{attach(db,f.snapshot,request)}
+   catch(e){
+    if(String(e.code).startsWith('ERR_SQLITE'))throw e;
+    state=e.message==='snapshot_quota'?'snapshot_quota':'snapshot_failed';
+   }
+  }
+  put.run(request,id,i+1,f.name,f.data||null,state);
+ }
 }
 export function pump(db,channel,grants){
  const parts=db.prepare(`SELECT p.request,p.run,p.n,p.name,p.status,p.due,r.kind,w.id AS source FROM task_parts p
@@ -63,6 +75,7 @@ export function pump(db,channel,grants){
   };
   const sent=db.prepare('SELECT state,reconciliation FROM deliveries WHERE epoch=? AND host=? AND request_id=?').get(w.epoch,w.host,request);
   if(sent){
+   if(['snapshot_invalid','snapshot_missing','attachment_unavailable'].includes(sent.reconciliation)){set(sent.reconciliation);continue}
    set(sent.state==='queued'?(part.due>Date.now()?'retry':'queued'):sent.state==='failed'&&sent.reconciliation==='task_revoked'?'revoked':sent.state);
    continue;
   }
@@ -87,13 +100,19 @@ export function pump(db,channel,grants){
   const files=db.prepare('SELECT name,status FROM task_parts WHERE run=? AND n>0 ORDER BY n').all(run);
   let text=({completion:'电脑任务已完成。',approval:'审阅稿已准备好，请确认后再发布。',alert:'任务执行失败，请在电脑上查看详情。',scheduled:'定时任务已完成。'})[kind];
   text+=files.length?(policy.files?'\n交付文件 '+files.length+' 份。'+files.filter(f=>f.status!=='unsafe').map(f=>f.name).join('、').slice(0,220):'\n附件权限已关闭，文件请在电脑端查看。'):'\n请在原对话查看结果。';
+  if(policy.files&&files.some(f=>f.status.startsWith('snapshot_'))){
+   const count=files.filter(f=>f.status.startsWith('snapshot_')).length;
+   text+=' 其中 '+count+' 份附件暂存失败，请检查磁盘空间及队列配额，在电脑上取回原件。';
+  }
   if(files.some(f=>f.status==='unsafe'))text+=' 部分文件未通过安全检查，请在电脑上查看。';
   try{
-   const bytes=n?Buffer.from(db.prepare('SELECT bytes FROM task_parts WHERE request=?').get(request).bytes):null;
+   const snapshot=!!n&&!!taskObject(db,request);
+   const bytes=n&&!snapshot?Buffer.from(db.prepare('SELECT bytes FROM task_parts WHERE request=?').get(request).bytes):null;
    db.prepare("UPDATE task_parts SET status='pending',due=0 WHERE request=?").run(request);
    channel.invoke(host,'weixin_send_message',{account_id:w.account,conversation_id:w.conversation,notification_route:w.route,
-    notification_type:kind,request_id:request,content:n?{type:'file',name}:{type:'text',text}},undefined,{bytes});
+    notification_type:kind,request_id:request,content:n?{type:'file',name}:{type:'text',text}},undefined,{bytes,snapshot});
    set('queued');
   }catch(e){if(!String(e.code).startsWith('ERR_SQLITE'))set('not_created')}
  }
+ sweep(db);
 }
