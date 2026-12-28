@@ -430,10 +430,10 @@ export function createConversationBridge({ store, channel, ask, account, convers
         const file=autoReturn &&
           roomFileRequest({event:{event_id:id,content:{text:question}},target,targetKey:target.sessionId,
             name:'personal',personal:'private-'+scope,store,send:enqueue,resumeOnly:recover});
-        const approve=async(command,signal)=>{
-          if(!requestApproval||target.wechatApprovals!==true||current()!==item.name||signal.aborted)return false;
+        const approve=async(command,signal,mcp)=>{
+          if(!requestApproval||target.wechatApprovals!==true||(!mcp&&current()!==item.name)||signal.aborted)return false;
           cancelNotice(id);
-          const accepted=await requestApproval({account,conversation,event:id,label:item.name,command},signal);
+          const accepted=await requestApproval({account,conversation,event:id,label:item.name,command,...(mcp&&{mcp})},signal,mcp);
           return accepted===true&&!signal.aborted&&current()===item.name;
         };
         const output = file?.reply ? file.reply() : await ask(target, input, { eventId: id, approve, recover, ...(desktop && recover && {checkOnce:true}), onDispatch, onQueued, onTurnState,

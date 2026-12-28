@@ -1,5 +1,5 @@
 import {applyRouteDefaults} from '../../core/task-settings.mjs';
-import {queueScope,queueAuthorized,approvalSchema} from '../../core/operation-approval.mjs';
+import {mcpScope,queueScope,queueAuthorized,approvalSchema} from '../../core/operation-approval.mjs';
 import { observeGroup, observePersonal } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
@@ -159,7 +159,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
       let bridge;
       try {
         bridge = createConversationBridge({ store, channel: invoke, ask, account, conversation, language,
-          requestApproval:(args,abort)=>active()&&channel.requestOperation(grant,{...args,[queueScope]:key},abort),
+          requestApproval:(args,abort,mcp)=>active()&&channel.requestOperation(grant,{...args,[queueScope]:key,[mcpScope]:mcp},abort),
           routeActive:active,onPersonalEvidence:observePersonal(db,row,resolved,active),
           sendGenerated:(args,data)=>{
             if (!active()) throw Error('route_disconnected');

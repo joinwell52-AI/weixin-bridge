@@ -401,6 +401,16 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
  poll(emit,now);poll(emit,now);await drain();
  assert.equal(sent.length,2);assert.match(sent[0],/MCP 工具/);assert.match(sent[1],/文件修改/);
  sent.length=0;
+ db.prepare("UPDATE active_windows SET route_key='other' WHERE epoch=?").run(row.epoch);
+ writeFileSync(join(day,'codex-desktop-browser.log'),event(now,'req-upload','item/browserUpload/requestApproval')+
+  event(now,'req-download','item/browserDownload/requestApproval')+
+  event(now,'no','item/autoApprovalReview/completed')+
+  new Date(now).toISOString()+' info [host-app-server-manager] Sending server response id=161 method=mcpServer/elicitation/request\\n');
+ poll(emit,now);poll(emit,now);
+ await drain();
+ assert.equal(sent.length,2);assert.match(sent[0],/浏览器上传/);assert.match(sent[1],/浏览器下载/);
+ db.prepare("UPDATE active_windows SET route_key=? WHERE epoch=?").run(key,row.epoch);
+ sent.length=0;
  const hook={session_id:key,turn_id:'turn',cwd:dir,transcript_path:file,hook_event_name:'PermissionRequest',tool_name:'Bash',tool_input:{command:'git status'}};
  const base={rules:false,sandbox_approval:false,mcp_elicitations:true,request_permissions:true};
  const prompt={granular:{...base,sandbox_approval:true}};
@@ -588,4 +598,22 @@ test('new personal route starts both approvals and watch once without settings c
  db.prepare('insert or replace into chat_routes values(?,?,?,?,?,?)').run('local',row.epoch,key,'Muted',Date.now(),Date.now()+60000);
  assert.equal(apply(),true);
  assert.equal(current().watch,undefined);assert.equal(current().desktopApproval,'off');assert.equal(current().queueApproval,0);
+});
+
+test('MCP empty form decisions require a matching live turn and explicit user action',async t=>{
+ const {elicitation}=await import('../adapters/conversation/provider.mjs');
+ const {ask,input,sent,drain}=await fixture(t);
+ const target={sessionId:'s',wechatApprovals:true},signal=new AbortController().signal;
+ const p={threadId:'s',turnId:'t',serverName:'browser',mode:'form',requestedSchema:{type:'object',properties:{}}};
+ const send=(command,signal,mcp)=>ask({command,mcp},signal);
+ for(const [action,message] of [['accept','Allow upload to https://example.org?'],['decline','Allow download from https://example.org?']]){
+  const job=elicitation(target,'t',{...p,message},send,signal);
+  await drain();assert.ok(sent.at(-1)?.includes(message));
+  input(action==='accept'?'允许一次':'拒绝');
+  assert.equal((await job).action,action);
+ }
+ const unsafe={...p,message:'credential',requestedSchema:{type:'object',properties:{key:{type:'string'}}}};
+ assert.equal((await elicitation(target,'t',unsafe,send,signal)).action,'decline');
+ await drain();assert.match(sent.at(-1),/已拒绝本次操作/);
+ assert.equal((await elicitation(target,'wrong',p,()=>true,signal)).action,'decline');
 });

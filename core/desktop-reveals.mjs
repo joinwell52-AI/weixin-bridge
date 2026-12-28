@@ -27,12 +27,12 @@ export function desktopReveals(root,started=Date.now()){
     const end=buf.lastIndexOf(10,n-1)+1;
     offsets.set(file,{at:now,size,mtime:st.mtimeMs,pos:pos+end});
     for(const line of buf.toString('utf8',0,end).split(/\r?\n/)){
-     const m=/^(\d{4}-\d\d-\d\dT\S+Z) info \[electron-message-handler\] \[windows-review-request\] reveal requested conversationId=([a-f0-9-]{36}) hostId=local method=item\/(commandExecution|fileChange|permissions|mcp)\/requestApproval requestId=(\d+) wasMinimized=(?:true|false)$/.exec(line.replace(' method=mcpServer/elicitation/request ', ' method=item/mcp/requestApproval '));
+     const m=/^(\d{4}-\d\d-\d\dT\S+Z) info \[electron-message-handler\] \[windows-review-request\] reveal requested conversationId=([a-f0-9-]{36}) hostId=local method=item\/([a-zA-Z][a-zA-Z0-9_]{0,63})\/requestApproval requestId=([\w.-]{1,100})(?: wasMinimized=(?:true|false))?$/.exec(line.replace(' method=mcpServer/elicitation/request ', ' method=item/mcp/requestApproval '));
      if(!m)continue;
      const time=Date.parse(m[1]),key=e.name+':'+m[2]+':'+m[4];
      if(!Number.isFinite(time)||time<started||time>now||time<now-20000||seen.has(key))continue;
      seen.set(key,now);
-     notify(m[2],m[3],time);
+     notify(m[2],['commandExecution','fileChange','permissions','mcp','browserUpload','browserDownload'].includes(m[3])?m[3]:'other',time);
     }
    }catch{/* Desktop logs are optional and can rotate. */}finally{if(fd!==undefined)closeSync(fd)}
   }
@@ -42,10 +42,27 @@ export function desktopReveals(root,started=Date.now()){
 export function autoReviewOrigin(file,time){
  const fd=openSync(file,'r');
  try{
-  const size=fstatSync(fd).size,b=Buffer.alloc(Math.min(size,4194304));
-  readSync(fd,b,0,b.length,size-b.length);
+  const size=fstatSync(fd).size;
+  // Scan backwards in bounded chunks. Active browser turns can include large screenshots.
+  function* recent(){
+   let end=size, tail=Buffer.alloc(0);
+   while(end>0 && size-end<64*1024*1024){
+    const length=Math.min(end,512*1024),block=Buffer.alloc(length);
+    end-=length;
+    if(readSync(fd,block,0,length,end)!==length)return;
+    const data=Buffer.concat([block,tail]);
+    let stop=data.length;
+    for(let i=data.lastIndexOf(10);i>=0;i=i?data.lastIndexOf(10,i-1):-1){
+     if(stop>i+1)yield data.toString('utf8',i+1,stop);
+     stop=i;
+    }
+    if(stop>12*1024*1024)return;
+    tail=data.subarray(0,stop);
+   }
+   if(!end&&tail.length)yield tail.toString('utf8');
+  }
   let ctx,original;
-  for(const l of b.toString().trimEnd().split('\n').reverse()){
+  for(const l of recent()){
    if(!l.trim())continue;
    const {type,payload:p,timestamp}=JSON.parse(l);
    if(type==='response_item'&&p.type==='message'&&p.role==='user')original=p;

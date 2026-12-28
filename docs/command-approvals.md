@@ -56,3 +56,15 @@ Desktop tasks use the original authorized account even when another personal cha
   }
 }
 ```
+
+## 0.3.8 · 跨线路审批提醒
+
+- 在电脑上打开「微信桥设置 → 主动通知」，为接收账号启用审批提醒和对应个人线路的电脑任务审批。切换微信线路后，已授权的提醒仍私发给原账号，不发到群里。
+- Windows 上，微信桥只在识别到 Codex 弹窗事件并核对原对话后发送弹窗提醒。已在 Chrome 本机上传测试中验证，切换线路后 PC 微信收到一条提醒。浏览器上传、下载和 MCP 工具可能共用同一类事件。没有明确事件时不会根据等待时间猜测。
+- 收到「电脑审批提醒」请在电脑决定。微信桥直连 Codex 时，已授权且无需填写字段的简单 MCP 确认可在微信按提示逐次处理。需要额外输入或无法安全展示的直连请求会被拒绝。微信发起的任务要在原个人线路上批准。
+
+## 0.3.8 · Approval alerts across chats
+
+- In Bridge Settings → Proactive notifications, enable approval alerts for the recipient and desktop approvals for the personal route. Alerts stay private to that account when you switch chats.
+- On Windows, the bridge checks the Codex prompt event against the original conversation. A local Chrome upload test delivered one alert to WeChat for Windows while another route was selected. Uploads, downloads and MCP tools may share an event type. Elapsed time alone never triggers an alert.
+- Decide on the computer when a message says “电脑审批提醒”. Direct Codex connections can relay supported MCP confirmations with no form fields for a one-time decision. Requests requiring more input or unsafe to display are declined. For tasks started in WeChat, approve on the original personal route.

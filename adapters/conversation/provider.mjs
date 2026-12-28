@@ -1,4 +1,4 @@
-import {displayableCommand} from '../../core/operation-approval.mjs';
+import {displayableCommand,safePrompt} from '../../core/operation-approval.mjs';
 import { turnEvidence } from '../../core/group-capabilities.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { execFile, spawn } from 'node:child_process';
@@ -432,9 +432,29 @@ async function chooseOnce(target,approve,command,signal){
   if(target.wechatApprovals!==true||!approve||signal.aborted||!displayableCommand(command))return false;
   try{return await approve(command,signal)===true&&!signal.aborted}catch{return false}
 }
+// Never grant persistent scopes, URL flows, form input or decisions on another connection.
+export async function elicitation(target,turn,p,approve,signal){
+  const decline={action:'decline',content:null,_meta:null};
+  if(!turn||p?.threadId!==target.sessionId||p.turnId!==turn||signal.aborted||
+     !approve||target.wechatApprovals!==true)return decline;
+  const schema=p.requestedSchema;
+  const empty=schema?.type==='object'&&schema.properties&&typeof schema.properties==='object'&&
+    !Array.isArray(schema.properties)&&!Object.keys(schema.properties).length&&
+    Object.keys(schema).every(k=>['type','properties','required','additionalProperties'].includes(k))&&
+    (schema.required===undefined||Array.isArray(schema.required)&&schema.required.length===0)&&
+    (schema.additionalProperties===undefined||schema.additionalProperties===false);
+  const safe=empty&&p.environmentId==null&&p._meta==null&&['form','openai/form','openaiForm'].includes(p.mode)&&
+    safePrompt({server:p.serverName,message:p.message});
+  try {
+    const ok=await approve('MCP',signal,safe?{server:p.serverName,message:p.message}:{});
+    if(ok===true&&safe&&!signal.aborted)return {action:'accept',content:{},_meta:null};
+  }catch{}
+  return decline;
+}
 async function codex(target, input, onModel, approve) {
   let activeTurn;
   const peer = connect(target, async ({ method,params:p },signal) => {
+    if(method==='mcpServer/elicitation/request')return elicitation(target,activeTurn,p,approve,signal);
     if(method==='item/permissions/requestApproval')return {permissions:{},scope:'turn'};
     if(method==='item/fileChange/requestApproval')return {decision:'decline'};
     if(method==='item/commandExecution/requestApproval'){

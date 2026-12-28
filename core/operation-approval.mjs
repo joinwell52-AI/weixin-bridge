@@ -54,6 +54,11 @@ export function queueAuthorized(db,epoch,key,time=Date.now()){
  JOIN accounts a ON a.id=q.account_id AND a.active=1 AND a.epoch=q.epoch
  WHERE s.epoch=? AND s.route_key=? AND (s.expires=0 OR s.expires>?)`).get(epoch,key,time);
 }
+export const safePrompt=p=>p&&typeof p.server==='string'&&/^[\w.-]{1,64}$/.test(p.server)&&
+    typeof p.message==='string'&&p.message.length<=180&&/^[\p{L}\p{N} .,:/_?！？，。()-]+$/u.test(p.message)&&
+    !/password|passwd|token|credential|secret|cookie|bearer|authorization|api.?key|密码|密钥|口令|验证码|令牌|always|permanent|永远|始终|[\w-]{40,}/i.test(p.message)&&
+    (!p.message.includes('://')||/^Allow (upload to|download from) https:\/\/[a-z0-9.-]+\??$/i.test(p.message));
+export const mcpScope=Symbol('correlated MCP request');
 const detailScope=Symbol('checked detail');
 const reasonScope=Symbol('approval description');
 const desktopScope=Symbol('desktop approval');
@@ -68,12 +73,12 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
  let reviewOrigin;
  const pending=new Map(),used=new Set(),localNotices=new Map();
  db.prepare("UPDATE operation_approvals SET state='interrupted',ended=? WHERE state='waiting'").run(now());
- const allowed=(host,row,key,identity)=>{
+ const allowed=(host,row,key,identity,notice=false)=>{
   if(key){
    const p=accountSettings(db,row)?.policy??defaults(db);
    return row.active&&host.id==='local'&&host.accounts.includes(row.id)&&p.enabled&&p.approval&&!quietNow(p)&&
     (identity ? desktopGrant(db,key)?.identity===identity :
-      queueAuthorized(db,row.epoch,key,now())&&!!db.prepare('SELECT 1 FROM active_windows WHERE epoch=? AND route_key=?').get(row.epoch,key));
+      queueAuthorized(db,row.epoch,key,now())&&(notice||!!db.prepare('SELECT 1 FROM active_windows WHERE epoch=? AND route_key=?').get(row.epoch,key)));
   }
   const p=notificationPolicy(db,host,row);
   return row.active&&host.id==='local'&&host.accounts.includes(row.id)&&p.enabled&&p.approval&&!quietNow(p);
@@ -118,17 +123,17 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   if(detail&&(!url||linkError(url,linkPolicy(db,row.epoch))))args={...args,desktopOnly:true,limit:'page'};
   if(args.desktopOnly===true){
    // Inform without creating an approvable item or disclosing the original script.
-   if(!identity&&inRoom(row))return null;
+   if(!identity&&!args.privateNotice&&inRoom(row))return null;
    const e=event(eventId,row.epoch);
    if(!e?.token)return null;
    const meta=JSON.parse(e.content);
-   if(meta.room_id||meta.delegated_room||(!identity&&(meta.bridge_command||meta.route_key!==key)))return null;
+   if(meta.room_id||meta.delegated_room||(!identity&&!args.privateNotice&&(meta.bridge_command||meta.route_key!==key)))return null;
    for(const [id,n] of localNotices)if(n.expires<=now())localNotices.delete(id);
    if(localNotices.size>=32)return null;
    const id='permission-local-'+randomUUID();
-   localNotices.set(id,{fromHook:!args.reveal,expires:now()+ttl,host,row,key,identity});
+   localNotices.set(id,{privateNotice:args.privateNotice,fromHook:!args.reveal,expires:now()+ttl,host,row,key,identity});
    const why=args.limit==='page'?'即页未就绪或链接被禁用':args.limit==='directory'?'执行目录与本对话不同':args.limit==='scope'?'请求包含额外权限或参数':'命令无法完整安全展示';
-   const text=args.reveal?'【电脑审批提醒 · '+label+'】\nCodex 已弹出'+args.reveal+'审批，请在电脑查看并决定。此提醒不能用于授权。':['【请在电脑审批 · '+label+'】',reason?'申请说明：'+reason:'申请说明未提供或含敏感信息。',
+   const text=args.reveal==='declined'?'【电脑审批提醒 · '+label+'】\n浏览器或 MCP 请求无法在当前线路安全确认，直连任务已拒绝本次操作。':args.reveal?'【电脑审批提醒 · '+label+'】\nCodex 已弹出'+args.reveal+'审批，请在电脑查看并决定。此提醒不能用于授权。':['【请在电脑审批 · '+label+'】',reason?'申请说明：'+reason:'申请说明未提供或含敏感信息。',
      args.escalated?'操作：在沙箱外执行命令':'操作：'+(detail?.kind||(['MCP 工具','文件修改'].includes(args.kind)?args.kind:'执行命令')),
      why+'，已隐藏命令。','请在电脑核对原文，选择允许一次或拒绝。微信回复无效。'].join('\n');
    if(!enqueue(row,id,text,eventId))localNotices.delete(id);
@@ -138,7 +143,7 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
     escalated:args.escalated===true,command:args.command,[nativeScope]:true,[detailScope]:detail&&{...detail,url},[locationScope]:args.inspection?.cwd,[queueScope]:key,[desktopScope]:identity,[reasonScope]:reason},signal);
  }
  function desktopRequest(host,args,signal){
-  if(args?.reveal!==undefined)return null;
+  if(args?.reveal!==undefined||args?.privateNotice!==undefined)return null;
   if(args?.detail!==undefined){
    if(!args.turn||args.command!==undefined||args.desktopOnly||args.inspection!==undefined)return null;
    const detail=describe(args.detail);
@@ -176,6 +181,34 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   return forward(host,args,row,grant.title,source.id,grant.identity,signal);
  }
  function request(host,args,signal){
+  if(args?.mcp!==undefined&&!args[queueScope]){
+   const p=args.mcp;
+   const row=account(args.account);
+   if(!row||args.conversation!==row.conversation||!allowed(host,row)||signal.aborted||inRoom(row))return false;
+   if(!p?.message){
+    const e=event(args.event,row.epoch);
+    if(e?.token&&JSON.parse(e.content).route_key==null)forward(host,{desktopOnly:true,reveal:'declined'},row,'MCP',args.event);
+    return false;
+   }
+   if(!safePrompt(p))return false;
+   args={...args,command:'MCP',[reasonScope]:p.server+' · '+p.message};
+  }
+  if(args?.[mcpScope]&&args[queueScope]){
+   const key=args[queueScope],row=account(args.account),p=args[mcpScope];
+   if(!row||row.conversation!==args.conversation||!allowed(host,row,key,undefined,true)||signal.aborted)return false;
+   const source=event(args.event,row.epoch);
+   if(!source?.token)return false;
+   const meta=JSON.parse(source.content);
+   if(meta.room_id||meta.delegated_room||meta.bridge_command||meta.route_key!==key)return false;
+   const label=db.prepare('SELECT title FROM codex_queue_routes WHERE epoch=? AND route_key=?').get(row.epoch,key)?.title;
+   if(!label)return false;
+   if(!safePrompt(p)||!allowed(host,row,key)||inRoom(row)){
+    const latest=db.prepare(personalContext).get(row.epoch);
+    if(latest)forward(host,{desktopOnly:true,privateNotice:true,route:key,reveal:'declined'},row,label,latest.id);
+    return false;
+   }
+   args={...args,label,command:'MCP', [reasonScope]:p.server+' · '+p.message};
+  }
   if(!args||typeof args.label!=='string'||signal.aborted||!(args[nativeScope]?nativeCommand:displayableCommand)(args.command)||
      !/^[\p{L}\p{N} _·.-]{1,60}$/u.test(args.label)||typeof args.event!=='string'||typeof args.account!=='string')return false;
   const key=args[queueScope],identity=args[desktopScope];
@@ -252,7 +285,7 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   if(n){
    const row=account(n.row.id);
    return n.expires>now()&&row?.epoch===n.row.epoch&&row.conversation===n.row.conversation&&
-    !!(n.identity||!inRoom(row))&&allowed(n.host,row,n.key,n.identity);
+    !!(n.privateNotice||n.identity||!inRoom(row))&&allowed(n.host,row,n.key,n.identity,n.privateNotice);
   }
   const a=[...pending.values()].find(x=>x.id===id);
   if(!a)return false;
@@ -260,7 +293,7 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   return pending.has(a.code);
  }
  function desktopReveal(host,key,kind,time){
-  const label=new Map([['commandExecution','命令执行'],['fileChange','文件修改'],['permissions','权限申请'],['mcp','MCP 工具']]).get(kind);
+  const label=new Map([['commandExecution','命令执行'],['fileChange','文件修改'],['permissions','权限申请'],['mcp','MCP 工具或浏览器'],['browserUpload','浏览器上传'],['browserDownload','浏览器下载'],['other','操作']]).get(kind);
   if(!label||host?.id!=='local'||!Number.isFinite(time)||time>now()||now()-time>20000)return;
   const target=desktop(key);
   if(!target)return;
@@ -271,9 +304,12 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
    const q=db.prepare('SELECT epoch,account_id,title FROM codex_queue_routes WHERE route_key=?').get(key);
    if(!q||!directory)return;
    const row=account(q.account_id);
-   if(!row||row.epoch!==q.epoch||!allowed(host,row,key))return;
+   if(!row||row.epoch!==q.epoch||!allowed(host,row,key,undefined,true))return;
    const id=queueSource(directory,q.epoch,key,proof);
-   if(id)forward(host,{desktopOnly:true,route:key,reveal:label},row,q.title,id);
+   if(id){
+    const source=db.prepare(personalContext).get(row.epoch);
+    if(source)forward(host,{desktopOnly:true,privateNotice:true,route:key,reveal:label},row,q.title,source.id);
+   }
    return;
   }
   const grant=desktopGrant(db,key);
