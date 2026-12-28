@@ -2,13 +2,17 @@
 
 <p align="center"><img src="./docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="144"></p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
-<p align="center"><strong>One computer, one AI workstation. Keep working in WeChat.</strong></p>
+<p align="center"><strong>One computer, one AI workstation. Everyone works from their own WeChat account.</strong></p>
 
-Weixin Bridge is an open-source MCP tool that connects your personal WeChat account to the AI assistants already configured on your computer.
+## Why use Weixin Bridge if you already have the ChatGPT app and Codex Remote?
 
-- **For individuals:** Continue an existing Codex or Cursor conversation away from your desk. With a supported Codex desktop queue, receive completed reports, spreadsheets and other files in WeChat.
-- **For teams:** One person installs and maintains the bridge. Authorized teammates use shared assistants from their own WeChat accounts while project files stay on the workstation under access controls. Mention multiple assistants in a bridge-managed room to divide up work.
-- **Mobile workspace:** Browse connected chats, exchange files and open authorized reports, websites and forms from your phone.
+If you use ChatGPT for personal tasks, the official app may cover everything you need. **Weixin Bridge is for people and teams who already work in WeChat.** This open-source MCP tool connects your personal WeChat account to existing AI conversations on your computer so you can assign tasks, check progress and collect results.
+
+1. **Work where the conversation starts.** When a colleague sends you a spreadsheet in WeChat, forward it to Weixin Bridge, ask the AI on your computer to check the figures and share the result with your colleague.
+2. **Share one workstation across a team.** One person configures the assistants, projects, tools and permissions. Each teammate uses their own WeChat account to access the assistants and files they’re authorized to use.
+3. **Choose models beyond OpenAI.** [CodexMM](https://github.com/joinwell52-AI/CodexMM) lets you use models such as DeepSeek and Doubao in Codex. In a bridge-managed room, use `@所有` for separate answers or `@协作` to divide the work and have Xiaoqiao summarize the results.
+4. **Get the original files on your phone.** Download originals saved to **My Files** and view authorized reports and dashboards from your computer. Use Instant Page to fill in forms, confirm data and review supported Codex approval requests.
+5. **Build a workspace for your organization.** Bring links to existing web apps, PWAs and business systems into one place.
 
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo"><img src="https://joinwell52-ai.github.io/weixin-bridge/weixin-bridge-workbench-en.jpg" width="320" alt="Weixin Bridge, your AI workspace (1:00, English audio and captions)"></a><br>

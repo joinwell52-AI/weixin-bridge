@@ -2,13 +2,17 @@
 
 <p align="center"><img src="./docs/assets/weixin-bridge-logo-final.png" alt="微信桥 · Weixin Bridge" width="144"></p>
 <h1 align="center">微信桥 · Weixin Bridge MCP</h1>
-<p align="center"><strong>一台电脑，一个 AI 工作站。用微信继续工作。</strong></p>
+<p align="center"><strong>一台电脑，一个 AI 工作站。每个人通过自己的微信参与工作。</strong></p>
 
-微信桥是开源 MCP 工具，把个人微信连接到电脑上已经配置好的 AI 助手。
+## 既然已经有 ChatGPT App 和 Codex Remote，为什么还需要微信桥？
 
-- **个人使用：** 出门后选回原来的 Codex 或 Cursor 对话，继续工作；通过受支持的 Codex 桌面队列接收报告、表格等成品。
-- **团队使用：** 一人安装维护，多位获授权的成员用自己的微信使用共享助手；项目和工作资料集中在工作站，按授权访问。需要时可在微信桥协作房间中点名多个 AI 分工。
-- **手机工作台：** 查看对话、收发文件、打开获授权的报告、网页和表单。
+如果你只用 ChatGPT 处理个人任务，官方 App 可能已经足够。**微信桥服务于已经在微信里工作的个人和团队。** 这款开源 MCP 工具把个人微信接到电脑上已有的 AI 对话，让你在微信里安排任务、查看进度、拿到成果。
+
+1. **微信是团队日常工作的入口。** 同事在微信里发来一份表格，你可以把它转给微信桥，让电脑上的 AI 核对数据，再把结果发给同事。
+2. **一台工作站，多人共享 AI 能力。** 一个人在电脑上配置 AI、项目、工具和权限。团队成员各用自己的微信，按授权使用共享助手、访问工作资料。
+3. **模型选择不限于 OpenAI。** 配合 [CodexMM](https://github.com/joinwell52-AI/CodexMM)，可以在 Codex 中使用 DeepSeek、豆包等国产模型。在微信桥协作房间里，发 `@所有` 听各个助手的意见，发 `@协作` 让助手分工、小桥汇总。
+4. **手机随时取用电脑上的工作成果。** 打开「我的文件」下载已存入的原件，查看获授权的本地报告和经营看板。通过即页填写表单、确认数据，审批受支持的 Codex 操作。
+5. **企业可以定制自己的微信工作台。** 把已有的网页应用、PWA 和业务系统入口放到一起。
 
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="320" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
