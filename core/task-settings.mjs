@@ -85,7 +85,7 @@ export async function taskAction(db,row,hosts,action,input,context){
   const p=accountSettings(db,row)?.policy??defaults(db);
   if(!context||!s.supported||!p.enabled||!p.approval||quietNow(p))fail('请检查个人线路、待确认通知和免打扰时段。');
   db.prepare('INSERT OR REPLACE INTO queue_approval_routes VALUES (?,?,?)').run(row.epoch,s.route,0);
-  return {message:'已开启，手动关闭或解绑时停止。请在微信选中该线路，每次申请单独确认。'};
+  return {message:'已开启审批转发。请在 Codex /hooks 信任微信桥，并在微信选中该线路。聊天权限由桌面设置，完全访问不会触发审批。'};
  }
  if(action==='notify-stop'&&s.watch){
   atomic(db,()=>{

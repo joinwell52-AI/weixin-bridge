@@ -164,7 +164,7 @@ test('两种宿主协议恢复指定会话，只回传本轮的最终答复', as
     personalChat:true, eventId: 'original-event', recover: true, sourceName: '枫', checkQueueConsumer: closedDesktop
   }), '原会话回复');
   let model;
-  assert.equal(await askHost(activeCodex, '带称呼的消息', { personalChat:true, eventId: 'named-event', sourceName: '枫', onModel: value => { model = value; } }), '原会话回复');
+  assert.equal(await askHost({...activeCodex,wechatApprovals:true}, '带称呼的消息', { personalChat:true, approve:()=>assert.fail('普通聊天不应请求审批'), onDispatch:digest=>assert.match(digest,/^[a-f0-9]{64}$/u), eventId: 'named-event', sourceName: '枫', onModel: value => { model = value; } }), '原会话回复');
   assert.equal(model, 'test-sol');
   assert.equal(await askHost(activeCodex, '继续读回执',
     { personalChat:true, eventId: 'named-event', recover: true, sourceName: '新称呼', language: 'en' }), '原会话回复');

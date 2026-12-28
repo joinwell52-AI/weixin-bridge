@@ -1,3 +1,4 @@
+import {dirname} from 'node:path';
 import {historySchema,deliveryHistory} from './delivery-history.mjs';
 import {linkSchema,linkPolicy,filterLinks,linkError} from './links.mjs';
 import bridgePackage from '../package.json' with {type:'json'};
@@ -1314,7 +1315,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     outgoing.add(id);
     changes.emit('outgoing:'+id);
   }
-  const approvals=createApprovals(db,{account,event,enqueue:queueSystemText,
+  const approvals=createApprovals(db,{directory:typeof file==='string'&&file!==':memory:'?dirname(file):undefined,account,event,enqueue:queueSystemText,
     inRoom:row=>!!roomByRouteKey(get('SELECT route_key FROM active_windows WHERE epoch=?',row.epoch)?.route_key)});
   const articles = roomArticles(db);
   return {

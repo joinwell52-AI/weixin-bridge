@@ -34,7 +34,7 @@ async function fixture(t){
  const sent=[];
  const drain=async()=>channel.drain('a',{send:async x=>{sent.push(x.body);return 'accepted'}},grants);
  const remote=(command,signal)=>requestOperation({port:String(server.address().port),secret:host.secret},{...args,command},signal);
- return {dir,input,args,policy,ask,drain,sent,db,remote,channel};
+ return {dir,input,args,policy,ask,drain,sent,db,remote,channel,server,host};
 }
 const code=text=>text.match(/(?:编号|同意) ([0-9]{6})/)[1];
 test('ten concurrent permissions, out-of-order decisions, wrong sender, duplicate and list',async t=>{
@@ -149,36 +149,39 @@ test('Queue approvals are local, personal, scoped to the selected route and revo
  const third=ask(data);await drain();db.prepare('DELETE FROM active_windows').run();
  input('同意 '+code(sent.at(-1)));assert.equal(await third,false);
 });
-test('Queue RPC only resolves the matching client item and never grants session scope',async t=>{
- const {queuedApprovalPeer}=await import('../adapters/conversation/provider.mjs');
+test('native queue approval requires the current on-request user turn and exact in-flight message',async t=>{
+ const {permissionTurn,queueSource}=await import('./queue-permission.mjs');
+ const {createHash}=await import('node:crypto');
+ const hash=s=>createHash('sha256').update(s).digest('hex');
  const {dir}=await fixture(t);
- const script=join(dir,'fake-queue.mjs');
- writeFileSync(script,`
- import {createInterface} from 'node:readline';
- const send=x=>console.log(JSON.stringify(x));
- const threadId='test',turnId='turn';
- const request=(id,extra={})=>send({method:'item/commandExecution/requestApproval',id,params:{
-   threadId,turnId,kind:'command',environmentId:'local',itemId:'item'+id,cwd:process.cwd(),command:'git status',...extra}});
- const result=[];
- for await(const line of createInterface({input:process.stdin})){
-   const m=JSON.parse(line);
-   if(m.method==='thread/queue/add'){
-     const item={type:'userMessage',clientId:m.params.clientUserMessageId,content:m.params.input};
-     const start=row=>send({method:'item/started',params:{threadId,turnId,item:row}});
-     start({...item,clientId:'other'});request(20);
-     start(item);request(21,{turnId:'other'});request(22,{threadId:'other'});
-     request(23,{command:'echo hello; extra'});request(24);request(25,{command:'git diff'});
-     send({id:m.id,result:{queuedSubmission:m.params}});
-   }else if(m.id>=20){
-     result.push([m.id,m.result.decision]);
-     if(result.length===6)send({method:'done',params:result.sort()});
-   }
- }`);
- const peer=queuedApprovalPeer({command:process.execPath,args:[script],workspace:process.cwd(),sessionId:'test',kind:'codex-queue',wechatApprovals:true},async c=>c==='git status','mine');
- t.after(()=>peer.close());
- const done=new Promise(resolve=>peer.observe(m=>{if(m.method==='done')resolve(m.params)}));
- await peer.submit('check');
- assert.deepEqual(await done,[20,21,22,23,24,25].map(n=>[n,n===24?'accept':'decline']));
+ const file=join(dir,'queue-turn.jsonl'),id='personal-event',route='route',epoch='account';
+ const text='hello\n【WXBR '+hash(id).slice(0,12)+'】';
+ function log(mode='on-request',source='queue',reviewer='user',message=text,end=false){
+  const items=[{type:'event_msg',payload:{type:'task_started',turn_id:'one',turn_attribution:{turn_trigger:source}}},
+    {type:'turn_context',payload:{turn_id:'one',approval_policy:mode,approvals_reviewer:reviewer}},
+    {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:message}]}}];
+  if(end)items.push({type:'event_msg',payload:{type:'task_complete',turn_id:'one'}});
+  writeFileSync(file,items.map(o=>JSON.stringify(o)).join('\n'));
+  return permissionTurn(file,'one');
+ }
+ assert.equal(log('never'),undefined);
+ assert.equal(log('on-request','queue','guardian_subagent'),undefined);
+ assert.equal(log('on-request','automation_heartbeat_scheduled'),undefined);
+ assert.equal(log('on-request','composer').source,'composer');
+ assert.equal(log(undefined,undefined,undefined,'no-receipt'),undefined);
+ assert.equal(log(undefined,undefined,undefined,text,true),undefined);
+ const q=new DatabaseSync(join(dir,'queue-'+hash(JSON.stringify([epoch,route]))+'.sqlite'));
+ try{
+  q.exec('create table records(id,category,data)');
+  q.prepare("insert into records values(?,'message',?)").run(id,JSON.stringify({state:'running',queueDigest:hash(text)}));
+  const proof=log();
+  assert.equal(permissionTurn(file,'two'),undefined);
+  assert.equal(queueSource(dir,epoch,route,proof),id);
+  assert.equal(queueSource(dir,'revoked',route,proof),undefined);
+  assert.equal(queueSource(dir,epoch,route,log(undefined,undefined,undefined,'other'+text)),undefined);
+  q.exec("update records set data=json_set(data,'$.state','sent')");
+  assert.equal(queueSource(dir,epoch,route,proof),undefined);
+ }finally{q.close()}
 });
 test('desktop worker routes both numbered replies to their own pending operations', {timeout:20000}, async t=>{
  const {registerQueue,watchDesktopQueues}=await import('../adapters/conversation/desktop-queue.mjs');
@@ -220,7 +223,8 @@ test('desktop approval stays private on another route, revokes and persists beyo
  const {channel,db,input,sent,dir,drain}=await fixture(t);
  const {queueAuthorized}=await import('./operation-approval.mjs');
  const {registerQueue}=await import('../adapters/conversation/desktop-queue.mjs');
- const {hookAnswer,composerTurn}=await import('./desktop-approval.mjs');
+ const {permissionTurn}=await import('./queue-permission.mjs');
+ const {hookAnswer}=await import('./desktop-approval.mjs');
  const row=channel.account('a'),route='desktop-test',host={id:'local',accounts:['a']};
  registerQueue(db,row,{sessionId:route,name:'Desktop'});
  db.prepare('INSERT INTO queue_approval_routes VALUES(?,?,?)').run(row.epoch,route,0);
@@ -240,9 +244,9 @@ test('desktop approval stays private on another route, revokes and persists beyo
  assert.deepEqual(hookAnswer(null),{});
  const file=join(dir,'log');
  for(const source of ['composer','queue','automation_heartbeat_scheduled']){
-  writeFileSync(file,JSON.stringify({type:'event_msg',payload:{type:'task_started',turn_id:'t',turn_attribution:{turn_trigger:source}}}));
-  assert.equal(composerTurn(file,'t'),source==='composer');
-  assert.equal(composerTurn(file,'another'),false);
+  writeFileSync(file,JSON.stringify({type:'event_msg',payload:{type:'task_started',turn_id:'t',turn_attribution:{turn_trigger:source}}})+'\n'+JSON.stringify({type:'turn_context',payload:{turn_id:'t',approval_policy:'on-request'}}));
+  assert.equal(permissionTurn(file,'t')?.source==='composer',source==='composer');
+  assert.equal(permissionTurn(file,'another'),undefined);
  }
 });
 
@@ -265,4 +269,49 @@ test('short decisions only apply to one delivered request for this account',asyn
  input('拒绝 '+code(sent.filter(x=>x.includes('仅本次执行')).at(-1)));assert.equal(await c,false);
  input('拒绝');assert.equal(await b,false);
  const d=ask();await drain();input('/approve');assert.equal(await d,true);
+});
+
+test('Queue PermissionRequest hook uses the private event, never the desktop grant',async t=>{
+ const {dir,input,args,drain,sent,db,channel,server,host}=await fixture(t);
+ const {mkdirSync}=await import('node:fs');
+ const {createHash,randomUUID}=await import('node:crypto');
+ const {registerQueue}=await import('../adapters/conversation/desktop-queue.mjs');
+ const {desktopDecision}=await import('./desktop-approval.mjs');
+ const hash=x=>createHash('sha256').update(x).digest('hex');
+ const saved={USERPROFILE:process.env.USERPROFILE,LOCALAPPDATA:process.env.LOCALAPPDATA};
+ t.after(()=>{for(const [k,v] of Object.entries(saved))if(v===undefined)delete process.env[k];else process.env[k]=v});
+ process.env.USERPROFILE=process.env.LOCALAPPDATA=dir;
+ const key=randomUUID(),row=channel.account('a'),home=join(dir,'.codex');
+ mkdirSync(join(home,'sessions'),{recursive:true});
+ const file=join(home,'sessions',key+'.jsonl');
+ const state=new DatabaseSync(join(home,'state_5.sqlite'));
+ state.exec('CREATE TABLE threads(id TEXT, archived INTEGER, rollout_path TEXT,cwd TEXT)');
+ state.prepare('INSERT INTO threads VALUES(?,0,?,?)').run(key,file,dir);
+ state.close();
+ writeFileSync(join(dir,'channel.env'),['WX_MCP_CONFIG='+join(dir,'channel.json'),'WX_MCP_DATA_DIR='+dir,
+  'WX_MCP_PORT='+server.address().port,'WX_MCP_TOKEN='+host.secret].join('\n')+'\n');
+ registerQueue(db,row,{sessionId:key,name:'Test'});
+ db.prepare("UPDATE events SET content=json_set(content,'$.route_key',?) WHERE id=?").run(key,args.event);
+ db.prepare('INSERT INTO queue_approval_routes VALUES (?,?,0)').run(row.epoch,key);
+ db.prepare('INSERT OR REPLACE INTO active_windows VALUES (?,?,?,?)').run(row.epoch,key,'Test',Date.now());
+ const text='测试\n【WXBR '+hash(args.event).slice(0,12)+'】';
+ const q=new DatabaseSync(join(dir,'queue-'+hash(JSON.stringify([row.epoch,key]))+'.sqlite'));
+ q.exec('CREATE TABLE records(id TEXT, category TEXT,data TEXT)');
+ q.prepare("INSERT INTO records VALUES(?,'message',?)").run(args.event,JSON.stringify({state:'running',queueDigest:hash(text)}));
+ q.close();
+ const hook={session_id:key,turn_id:'turn',cwd:dir,transcript_path:file,hook_event_name:'PermissionRequest',tool_name:'Bash',tool_input:{command:'git status'}};
+ for(const [policy,answer] of [['never',null],['on-request',true],['on-request',false]]){
+  writeFileSync(file,[{type:'event_msg',payload:{type:'task_started',turn_id:'turn',turn_attribution:{turn_trigger:'queue'}}},
+    {type:'turn_context',payload:{turn_id:'turn',approval_policy:policy,approvals_reviewer:'user'}},
+    {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text}]}}].map(x=>JSON.stringify(x)).join('\n'));
+  await drain();
+  const before=sent.length;
+  const decision=desktopDecision(hook,dir,AbortSignal.timeout(10000));
+  if(answer!==null){
+   for(let i=0;i<100&&sent.length===before;i++){await wait(10);await drain()}
+   assert.equal(sent.length,before+1);
+   input(answer?'同意':'拒绝');
+  }
+  assert.equal(await decision,answer);
+ }
 });

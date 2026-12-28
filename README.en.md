@@ -99,6 +99,8 @@ When Codex asks for permission, Weixin Bridge can send the command and its sourc
 | Codex desktop composer | Desktop task approvals (开启电脑任务审批) | Install and trust the PermissionRequest hook. WeChat can stay on another route. |
 | WeChat personal chat | WeChat task approvals (开启微信任务审批) | Use Codex Queue and keep the original route selected. |
 
+Personal messages use the native Codex Queue with the original thread permissions. Full access also applies to requests from WeChat. For approvals, select Request approval in Codex, enable and trust the PermissionRequest hook, and authorize the route. Only actual supported command requests are forwarded. Keep the personal route selected for WeChat tasks. Desktop and WeChat tasks have separate forwarding switches. Turning off forwarding does not restrict the thread.
+
 Both switches start off and remain enabled until disabled or unbound. Set Codex to **Request approval**. Only supported one-time commands qualify. Group chats and delegated turns are excluded. Installing the MCP package does not grant hook trust.
 
 - **One request** — Review the command and reply `/approve` or `/deny` within 90 seconds.

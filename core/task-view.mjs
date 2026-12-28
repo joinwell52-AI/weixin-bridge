@@ -14,7 +14,7 @@ function renderTasks(){
     if(dirty||pendingNotice)return message('请先保存账号设置。',true);
     if(s.schedule&&action==='notify-start'&&!confirm('请确认此任务已停止旧脚本发送，避免重复通知。'))return;
     if(action==='desktop-approval-on'&&!confirm('将此电脑会话的新命令申请私发给选定微信。即使在其他线路也可审批。持续至关闭或解绑，每条申请单独确认。首次需在 Codex 信任微信桥钩子。'))return;
-    if(action==='queue-approval-on'&&!confirm('仅限当前个人线路从微信发起的新请求。请先结束此对话的桌面任务。微信桥将以只读沙箱和请求批准模式接管本轮 Queue。仅支持可完整显示的本地命令，不处理其他窗口已弹出的申请。'))return;
+    if(action==='queue-approval-on'&&!confirm('微信聊天沿用原对话权限。完全访问直接执行，不会询问。仅在原对话设为「请求批准」并触发受支持的命令审批时转发。需在 Codex /hooks 信任微信桥。'))return;
     if(!confirm(s.label+' → '+selected.name+'，确认'+label+'？'))return;
     const id=selected.id;b.disabled=true;
     try{const r=await api(action,{id,epoch:selected.epoch,route:s.route,schedule:s.schedule,watch:s.watch,files,review});await reloadNotices(id);message(r.message)}
@@ -31,7 +31,7 @@ function renderTasks(){
   }
   if(s.queueApproval!==undefined){
    if(s.queueApproval){
-    el.append(s.queueApproval==='on'?' 微信任务审批已开启 ':' 微信任务审批至 '+new Date(s.queueApproval).toLocaleTimeString()+' ');
+    el.append(s.queueApproval==='on'?' 微信审批转发已开启 · 沿用桌面权限 · 完全访问不询问 ':' 微信任务审批至 '+new Date(s.queueApproval).toLocaleTimeString()+' ');
     button('关闭微信任务审批','queue-approval-off')
    }else if(s.supported)button('开启微信任务审批','queue-approval-on')
   }

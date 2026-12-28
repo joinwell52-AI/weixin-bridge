@@ -1,3 +1,5 @@
+import {permissionTurn,queueSource} from './queue-permission.mjs';
+import {desktop} from './task-events.mjs';
 import {randomInt,randomUUID} from 'node:crypto';
 import {accountSettings,defaults,personalContext,notificationPolicy,quietNow} from './notifications.mjs';
 
@@ -31,7 +33,7 @@ export function desktopGrant(db,key){
  JOIN accounts a ON a.id=q.account_id AND a.active=1 AND a.epoch=s.epoch
  WHERE s.route_key=?`).get(key);
 }
-export function createApprovals(db,{account,event,enqueue,inRoom,now=()=>Date.now(),ttl=90000}){
+export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=()=>Date.now(),ttl=90000}){
  const pending=new Map(),used=new Set();
  db.prepare("UPDATE operation_approvals SET state='interrupted',ended=? WHERE state='waiting'").run(now());
  const allowed=(host,row,key,identity)=>{
@@ -75,6 +77,20 @@ export function createApprovals(db,{account,event,enqueue,inRoom,now=()=>Date.no
  }
  function desktopRequest(host,args,signal){
   if(host.id!=='local'||typeof args?.route!=='string'||!args.identity||!displayableCommand(args.command))return null;
+  if(Object.hasOwn(args,'queueEvent')){
+   if(!directory||typeof args.queueEvent!=='string'||!args.turn)return null;
+   const route=args.route;
+   const target=desktop(route);
+   if(!target||target.identity!==args.identity)return null;
+   const grant=db.prepare('SELECT epoch,account_id,title FROM codex_queue_routes WHERE route_key=?').get(route);
+   if(!grant||!queueAuthorized(db,grant.epoch,route,now()))return null;
+   const row=account(grant.account_id);
+   if(!row||row.epoch!==grant.epoch||!allowed(host,row,route))return null;
+   const proof=permissionTurn(target.file,args.turn);
+   if(proof?.source!=='queue'||queueSource(directory,row.epoch,route,proof)!==args.queueEvent)return null;
+   return request(host,{account:row.id,conversation:row.conversation,label:grant.title,event:args.queueEvent,
+     escalated:args.escalated===true,command:args.command,[queueScope]:route},signal);
+  }
   const grant=desktopGrant(db,args.route);
   if(!grant||grant.identity!==args.identity)return null;
   const row=account(grant.account_id);
@@ -100,7 +116,7 @@ export function createApprovals(db,{account,event,enqueue,inRoom,now=()=>Date.no
   used.add(code);
   const id='permission-'+randomUUID(),expires=now()+ttl;
   const multiple=mineFor(row).length>0;
-  const notice=(identity?'【电脑操作授权 · ':'【操作授权 · ')+args.label+'】\n'+(identity&&args.escalated?'需在沙箱外执行。\n':'')+'仅本次执行 '+args.command+'\n'+
+  const notice=(identity?'【电脑操作授权 · ':'【操作授权 · ')+args.label+'】\n'+(args.escalated?'需在沙箱外执行。\n':'')+'仅本次执行 '+args.command+'\n'+
     '请在 '+Math.ceil(ttl/1000)+' 秒内'+(multiple?'带编号回复「同意 '+code+'」或「拒绝 '+code+'」。':'直接回复「同意」或「拒绝」。\n编号 '+code+'（多项待授权时使用）')+'\n不回复将取消。';
   db.prepare("INSERT INTO operation_approvals VALUES(?,?,?,?,?,?,'waiting',NULL)").run(id,row.epoch,host.id,args.event,now(),expires);
   return new Promise(resolve=>{

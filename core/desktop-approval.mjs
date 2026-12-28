@@ -1,28 +1,13 @@
-import {openSync,readSync,closeSync,fstatSync,realpathSync} from 'node:fs';
+import {realpathSync} from 'node:fs';
 import {relative,isAbsolute,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {desktop} from './task-events.mjs';
 import {readDefaultProfile} from './setup.mjs';
-import {displayableCommand,desktopGrant} from './operation-approval.mjs';
+import {displayableCommand,desktopGrant,queueAuthorized} from './operation-approval.mjs';
 import {validPort,validSecret} from './config.mjs';
 
-// Do not forward an agent's delegated work, queued Weixin messages or a stale turn.
-export function composerTurn(file,turn){
- const fd=openSync(file,'r');
- try{
-  const size=fstatSync(fd).size,buf=Buffer.alloc(Math.min(size,4*1024*1024));
-  const bytes=readSync(fd,buf,0,buf.length,size-buf.length);
-  for(const line of buf.subarray(0,bytes).toString().split('\n').reverse()){
-   if(!line.includes('event_msg'))continue;
-   const {type,payload:p}=JSON.parse(line);
-   if(type!=='event_msg')continue;
-   if(['turn_aborted','task_complete','task_failed'].includes(p.type)&&p.turn_id===turn)return false;
-   if(p.type==='task_started')return p.turn_id===turn&&p.turn_attribution?.turn_trigger==='composer';
-  }
-  return false;
- }finally{closeSync(fd)}
-}
+import {permissionTurn,queueSource} from './queue-permission.mjs';
 
 export function validDesktopTool(tool){
  return displayableCommand(tool?.command)&&Object.keys(tool).every(k=>
@@ -35,19 +20,30 @@ export async function desktopDecision(input,directory,signal=AbortSignal.timeout
     !turn||!validDesktopTool(tool)||typeof cwd!=='string'||!isAbsolute(cwd))return null;
  const target=desktop(route);
  if(!target||!path||relative(target.file,realpathSync.native(path))||relative(target.cwd,realpathSync.native(cwd)))return null;
- const db=new DatabaseSync(join(directory,'channel.sqlite'),{readOnly:true});
- try{if(desktopGrant(db,route)?.identity!==target.identity)return null}finally{db.close()}
- if(!composerTurn(target.file,turn))return null;
+ function match(){
+  const proof=permissionTurn(target.file,turn);
+  if(!proof)return;
+  const db=new DatabaseSync(join(directory,'channel.sqlite'),{readOnly:true});
+  try{
+   if(proof.source==='composer')return desktopGrant(db,route)?.identity===target.identity?'composer':undefined;
+   const row=db.prepare('SELECT epoch FROM codex_queue_routes WHERE route_key=?').get(route);
+   if(row && queueAuthorized(db,row.epoch,route) &&
+     db.prepare('SELECT 1 FROM active_windows WHERE epoch=? AND route_key=?').get(row.epoch,route))
+     return queueSource(directory,row.epoch,route,proof);
+  }finally{db.close()}
+ }
+ const source=match();
+ if(!source)return null;
  const env=readDefaultProfile({WX_MCP_DATA_DIR:directory});
  if(!validPort(env?.WX_MCP_PORT)||!validSecret(env?.WX_MCP_TOKEN))return null;
  const response=await fetch('http://127.0.0.1:'+Number(env.WX_MCP_PORT)+'/v1/operation-approval',{
    method:'POST',redirect:'error',signal,headers:{authorization:'Bearer '+env.WX_MCP_TOKEN,'content-type':'application/json'},
-   body:JSON.stringify({name:'desktop',args:{route,identity:target.identity,command:tool.command,...(tool.sandbox_permissions&&{escalated:true})}})
+   body:JSON.stringify({name:'desktop',args:{route,identity:target.identity,...(source!=='composer'&&{queueEvent:source,turn}),command:tool.command,...(tool.sandbox_permissions&&{escalated:true})}})
  });
  if(!response.ok)return null;
  const {approved}=await response.json();
  if(approved!==true)return approved===false?false:null;
- return !signal.aborted&&desktop(route)?.identity===target.identity&&composerTurn(target.file,turn);
+ return !signal.aborted&&desktop(route)?.identity===target.identity&&match()===source;
 }
 
 export function hookAnswer(result){

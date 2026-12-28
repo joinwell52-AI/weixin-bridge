@@ -390,9 +390,10 @@ export function createConversationBridge({ store, channel, ask, account, convers
         // Only a known pre-dispatch check may be replayed after a restart.
         const desktop=target.kind==='codex-queue' && !!desktopTitle;
         if (!recover) put('message', id, { ...item, state: 'running', beforeDispatch:desktop });
-        const onDispatch=()=>{
+        const onDispatch=messageDigest=>{
           if(desktop && routeActive && !routeActive())throw Error('route_disconnected');
           if(desktop){
+            if(target.wechatApprovals===true && /^[a-f0-9]{64}$/.test(messageDigest))item.queueDigest=messageDigest;
             Object.assign(trace,{phase:'dispatch',submitted:'unknown',ms:Date.now()-trace.at});
             put('message',id,{...item,state:'running',beforeDispatch:false});
           }
