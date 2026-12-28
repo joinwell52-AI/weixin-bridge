@@ -10,26 +10,6 @@ Weixin Bridge is an open-source MCP tool that connects your personal WeChat acco
 - **For teams:** One person installs and maintains the bridge. Authorized teammates use shared assistants from their own WeChat accounts while project files stay on the workstation under access controls. Mention multiple assistants in a bridge-managed room to divide up work.
 - **Mobile workspace:** Browse connected chats, exchange files and open authorized reports, websites and forms from your phone.
 
-## 0.3.9 · Review Codex requests inside WeChat
-
-When Codex pauses a task, open the WeChat link or go to **Workspace → My approvals**. Check the conversation, requested action and deadline. Choose **Allow once** to let Codex proceed with this operation or **Deny** to block it. Open the history to check your decision. Check the original conversation for the execution result.
-
-1. Bind a personal Codex route. Enable desktop or WeChat approvals for the right account in **Bridge settings → Proactive notifications**. Use an authorized HTTPS relay and sign in to the workspace from WeChat.
-2. Choose **Request approval** in Codex. Verify the installed PermissionRequest hook in `/hooks` before trusting it. Only requests passed to the hook qualify. Patches and MCP calls require matching rules.
-3. Desktop tasks can reach the bound account after you switch chats. Keep the original route selected for tasks started in WeChat. Open each pending request separately. Code -2 triggers one automatic retry after about three seconds without a chat reply. After two such rejections, use My approvals before the deadline. If delivery fails, the bridge records the error and retries eligible failures once within the original 90 seconds. Unanswered native requests return to Codex. Alerts for existing desktop dialogs, including some browser transfers, require a decision on the computer.
-
-**Phone screenshots from testing** · The detail screenshot shows an earlier expanded view. The links shown have expired.
-
-| Workspace | WeChat request |
-| --- | --- |
-| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-1.jpg" alt="Workspace" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-2.jpg" alt="WeChat request" width="280"> |
-
-| Instant Page review | Approval history |
-| --- | --- |
-| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-3.jpg" alt="Instant Page review" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-4.jpg" alt="Approval history" width="280"> |
-
-Also in [#3](https://github.com/joinwell52-AI/weixin-bridge/issues/3) · Valid nested HTTPS links and ordinary report text now pass validation. For each local report, set a warning threshold in hours in its workspace configuration. Zero disables warnings. The phone shows time since the file changed.
-
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo"><img src="https://joinwell52-ai.github.io/weixin-bridge/weixin-bridge-workbench-en.jpg" width="320" alt="Weixin Bridge, your AI workspace (1:00, English audio and captions)"></a><br>
   <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo">▶ Weixin Bridge, your AI workspace (1:00, English)</a> · <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#connect">English walkthrough</a></strong><br>
@@ -92,6 +72,16 @@ If you get stuck, tell us which client you used and which step failed.
 
 ![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](./docs/assets/weixin-bridge-promo.png)
 
+## Where to find Weixin Bridge
+
+- **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
+- **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
+- **Offline package** — [Download 0.3.9](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.9/weixin-bridge-mcp-0.3.9.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.9).
+- **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
+- **MCP directories** — [ModelScope](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
+- **Community lists** — [Chinese Independent Developers](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
+- **Project write-up** — [OpenGithubs · Continue a desktop AI conversation in WeChat (Chinese)](https://github.com/OpenGithubs/weekly/blob/main/recommend/weixin-bridge-20261227.md)
+
 ## Personal workspace · Add your own app
 
 Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s workspace. The screenshots use a demo account. Select either image to enlarge it. The desktop labels below match the Chinese settings screen.
@@ -109,6 +99,26 @@ Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s
 **Have a local dashboard instead?** On Windows, expand 报告来源与授权 (Report sources and access). Click 登记报告文件 to register a static HTML file up to 4 MiB. Check the path and click 授权 to grant this account access. Choose 本机只读报告 (Local read-only report), select the report, click ＋ 添加应用 and save. Grants take effect immediately. Hiding or removing a shortcut preserves access. Click 撤销授权 to revoke it.
 
 [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
+
+## 0.3.9 · Review Codex requests inside WeChat
+
+When Codex pauses a task, open the WeChat link or go to **Workspace → My approvals**. Check the conversation, requested action and deadline. Choose **Allow once** to let Codex proceed with this operation or **Deny** to block it. Open the history to check your decision. Check the original conversation for the execution result.
+
+1. Bind a personal Codex route. Enable desktop or WeChat approvals for the right account in **Bridge settings → Proactive notifications**. Use an authorized HTTPS relay and sign in to the workspace from WeChat.
+2. Choose **Request approval** in Codex. Verify the installed PermissionRequest hook in `/hooks` before trusting it. Only requests passed to the hook qualify. Patches and MCP calls require matching rules.
+3. Desktop tasks can reach the bound account after you switch chats. Keep the original route selected for tasks started in WeChat. Open each pending request separately. Code -2 triggers one automatic retry after about three seconds without a chat reply. After two such rejections, use My approvals before the deadline. If delivery fails, the bridge records the error and retries eligible failures once within the original 90 seconds. Unanswered native requests return to Codex. Alerts for existing desktop dialogs, including some browser transfers, require a decision on the computer.
+
+**Phone screenshots from testing** · The detail screenshot shows an earlier expanded view. The links shown have expired.
+
+| Workspace | WeChat request |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-1.jpg" alt="Workspace" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-2.jpg" alt="WeChat request" width="280"> |
+
+| Instant Page review | Approval history |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-3.jpg" alt="Instant Page review" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-4.jpg" alt="Approval history" width="280"> |
+
+Also in [#3](https://github.com/joinwell52-AI/weixin-bridge/issues/3) · Valid nested HTTPS links and ordinary report text now pass validation. For each local report, set a warning threshold in hours in its workspace configuration. Zero disables warnings. The phone shows time since the file changed.
 
 ## 0.3.8 · Approval alerts across chats
 
@@ -181,14 +191,6 @@ Send a personal message first, then use **发送测试通知** (Send test notifi
 > **Who can see what?** The group runs inside ClawBot through Weixin Bridge. Mentioned assistants receive the question and recent group messages. Members can see their replies. Switch to a personal route for private questions. Connect the group desktop queue for `@collab`. Keep the relevant desktop sessions online. Each provider’s usage terms apply.
 
 [Download CodexMM](https://github.com/joinwell52-AI/CodexMM/releases/latest) · [Group chat guide](docs/user-manual.en.md)
-
-## Where to find Weixin Bridge
-
-- **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
-- **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.3.9](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.9/weixin-bridge-mcp-0.3.9.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.9).
-- **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
-- **Other MCP directories** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing).
 
 <h1 align="center"><a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">Is Weixin Bridge worth using?</a></h1>
 

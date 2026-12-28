@@ -10,26 +10,6 @@
 - **团队使用：** 一人安装维护，多位获授权的成员用自己的微信使用共享助手；项目和工作资料集中在工作站，按授权访问。需要时可在微信桥协作房间中点名多个 AI 分工。
 - **手机工作台：** 查看对话、收发文件、打开获授权的报告、网页和表单。
 
-## 0.3.9 · 在微信里用即页审批 Codex 操作
-
-电脑上的任务等你批准时，点微信消息里的链接，或打开 **工作台 → 我的审批**。核对来源对话、操作和截止时间，点 **允许一次**，Codex 就能继续这项操作。点 **拒绝**，本次操作被阻止。历史记录可以查决定，执行结果请看原对话。
-
-1. 接通 Codex 个人线路，在 **微信桥设置 → 主动通知** 中核对接收账号和电脑审批、微信审批开关。配置允许访问的 HTTPS 转发地址，在微信发送「工作台」并登录。
-2. 在 Codex 选择「请求批准」，通过 `/hooks` 核对并信任 PermissionRequest 钩子。只有宿主交给钩子的请求才能在即页决定。文件补丁和 MCP 调用还需要对应的匹配规则。
-3. 电脑发起的任务在切换线路后仍按原绑定通知。微信发起的任务需保持选中原个人线路。多条待审批可逐项处理。审批通知遇到 -2 会在约 3 秒后自动重试一次，无需发送「继续」。两次拒收后仍可在原截止时间前打开「我的审批」处理。投递失败会记录错误码，符合条件时在原有 90 秒内重试一次。未处理的原生请求交回 Codex。已弹出的窗口，包括部分浏览器上传下载，只能提醒时仍需在电脑决定。
-
-**手机实测截图** · 操作核对图展示测试时展开原文的界面，图中审批链接已过期。
-
-| 工作台入口 | 微信收到申请 |
-| --- | --- |
-| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-1.jpg" alt="工作台入口" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-2.jpg" alt="微信收到申请" width="280"> |
-
-| 即页核对操作 | 我的审批记录 |
-| --- | --- |
-| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-3.jpg" alt="即页核对操作" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-4.jpg" alt="我的审批记录" width="280"> |
-
-同时修复 [#3](https://github.com/joinwell52-AI/weixin-bridge/issues/3) 的 HTTPS 嵌套链接和报告正文误报。在个人工作台配置本地报告时，可逐项填写过期提醒小时数，填 0 关闭。手机按文件修改时间显示距今多久。
-
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="320" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
   <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 微信桥，你的 AI 工作台！(1:00)</a></strong><br>
@@ -88,6 +68,16 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/discussions/new?category=q-a">提问</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/issues/new">问题反馈</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/compare">提交 PR</a></strong></p>
 
+## 哪里可以找到微信桥
+
+- **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
+- **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
+- **离线安装包** — [下载 0.3.9 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.9/weixin-bridge-mcp-0.3.9.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.9)。
+- **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
+- **MCP 目录** — [魔搭 MCP 广场](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
+- **开源项目清单** — [中国独立开发者项目列表（程序员版）](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
+- **项目推荐** — [OpenGithubs · 用微信接续电脑上已有的 AI 对话](https://github.com/OpenGithubs/weekly/blob/main/recommend/weixin-bridge-20261227.md)
+
 ## 个人工作台 · 添加自己的应用
 
 在电脑上给 Alex 添加「团队知识库」，手机上就能从「常用工作」直接打开。每个微信账号都有独立首页。下图使用示例账号，点击截图可放大。
@@ -105,6 +95,26 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 **想放一个电脑上的看板？** 在 Windows 上展开「报告来源与授权」，点「登记报告文件」，选择不超过 4 MiB 的静态 HTML，核对路径并为当前账号点「授权」。选择「本机只读报告」和已授权的报告，点「＋ 添加应用」再保存。授权立即生效，隐藏或移除入口仍保留访问权。要停止共享，请点「撤销授权」。
 
 [配置、迁移与回滚指南](docs/personal-workbench.md)
+
+## 0.3.9 · 在微信里用即页审批 Codex 操作
+
+电脑上的任务等你批准时，点微信消息里的链接，或打开 **工作台 → 我的审批**。核对来源对话、操作和截止时间，点 **允许一次**，Codex 就能继续这项操作。点 **拒绝**，本次操作被阻止。历史记录可以查决定，执行结果请看原对话。
+
+1. 接通 Codex 个人线路，在 **微信桥设置 → 主动通知** 中核对接收账号和电脑审批、微信审批开关。配置允许访问的 HTTPS 转发地址，在微信发送「工作台」并登录。
+2. 在 Codex 选择「请求批准」，通过 `/hooks` 核对并信任 PermissionRequest 钩子。只有宿主交给钩子的请求才能在即页决定。文件补丁和 MCP 调用还需要对应的匹配规则。
+3. 电脑发起的任务在切换线路后仍按原绑定通知。微信发起的任务需保持选中原个人线路。多条待审批可逐项处理。审批通知遇到 -2 会在约 3 秒后自动重试一次，无需发送「继续」。两次拒收后仍可在原截止时间前打开「我的审批」处理。投递失败会记录错误码，符合条件时在原有 90 秒内重试一次。未处理的原生请求交回 Codex。已弹出的窗口，包括部分浏览器上传下载，只能提醒时仍需在电脑决定。
+
+**手机实测截图** · 操作核对图展示测试时展开原文的界面，图中审批链接已过期。
+
+| 工作台入口 | 微信收到申请 |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-1.jpg" alt="工作台入口" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-2.jpg" alt="微信收到申请" width="280"> |
+
+| 即页核对操作 | 我的审批记录 |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-3.jpg" alt="即页核对操作" width="280"> | <img src="https://raw.githubusercontent.com/joinwell52-AI/weixin-bridge/main/docs/assets/approval-039-4.jpg" alt="我的审批记录" width="280"> |
+
+同时修复 [#3](https://github.com/joinwell52-AI/weixin-bridge/issues/3) 的 HTTPS 嵌套链接和报告正文误报。在个人工作台配置本地报告时，可逐项填写过期提醒小时数，填 0 关闭。手机按文件修改时间显示距今多久。
 
 ## 0.3.8 · 跨线路审批提醒
 
@@ -214,14 +224,6 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 > **群聊范围**　这是微信桥在 ClawBot 中提供的群聊。被点名的助手会收到问题和近期群聊记录，答复会分享给群成员。想单独讨论，请切回个人线路。使用「@协作」需接通群聊的桌面队列。请保持对应的电脑会话在线，模型用量按各自服务商的规则计算。
 
 [下载 CodexMM](https://github.com/joinwell52-AI/CodexMM/releases/latest) · [微信桥群聊指南](docs/user-manual.md) · [旧版 Windows 便携工具](https://github.com/joinwell52-AI/weixin-bridge/tree/main/tools/codex-multimodel-launcher)
-
-## 哪里可以找到微信桥
-
-- **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
-- **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.9 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.9/weixin-bridge-mcp-0.3.9.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.9)。
-- **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
-- **其他 MCP 目录** — [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)。
 
 <h1 align="center"><a href="https://joinwell52-ai.github.io/weixin-bridge/">微信桥值得用吗？</a></h1>
 
