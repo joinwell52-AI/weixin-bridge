@@ -214,6 +214,147 @@ Includes Instant Page 0.11.0. Managed Windows installations can upgrade to newer
 
 </details>
 
+<details>
+<summary><strong>0.3.4 · Native dashboards and Instant Page updates</strong></summary>
+
+Installing the bridge brings in Instant Page 0.11.0. No separate installation is required.
+
+**Updates** — Managed Windows installations in Weixin-Bridge-App check every six hours by default. Even when the bridge is current, the updater checks whether npm latest is a newer stable release. It waits for idle time, stages the package, checks integrity, dashboards, form readback, product pricing and account isolation, activates only on success, and rolls back if restart health checks fail. Send `/bridge version` for status or `/bridge update` to check now. Global npm installs, self-managed deployments and installations with automatic updates disabled require manual updates.
+
+To create a dashboard, call `weixin_create_form` with the original event, title and dashboard. The read-only link returns to the originating chat with the usual form expiry. Do not forward sensitive links. Choose default, blue, mono, glass, dark, neo or editorial. Use rows for a table of strings in column order. Keep dashboard requests separate from register, review and product requests.
+
+```json
+{
+  "event": "<WXBR event>",
+  "title": "Rental dashboard",
+  "dashboard": {
+    "purpose": "Sample data in CNY 10,000",
+    "theme": "glass",
+    "blocks": [
+      {
+        "kind": "chart",
+        "type": "bar",
+        "title": "Rental income",
+        "items": [
+          {
+            "label": "A",
+            "value": 32.6
+          },
+          {
+            "label": "B",
+            "value": 24.8
+          }
+        ]
+      },
+      {
+        "kind": "rows",
+        "title": "Branches",
+        "columns": [
+          "Branch",
+          "Rent"
+        ],
+        "rows": [
+          [
+            "A",
+            "32.6"
+          ],
+          [
+            "B",
+            "24.8"
+          ]
+        ]
+      }
+    ]
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><strong>0.3.3 · Personal delivery history and resends</strong></summary>
+
+**Personal delivery history and resends**
+
+1. Send `/deliveries` on a personal route to see its eight most recent deliveries. Each entry includes an ID, state and summary. Accepted means the platform took the request. It does not confirm receipt or a read on the phone.
+2. Check WeChat before resending an unknown delivery. If an attachment fails or remains unconfirmed, the personal workspace tries to save a copy. Send `/files` to retrieve it when the record shows a saved file. Availability depends on workspace access, permissions and storage.
+3. To confirm, send `/resend 1a2b3c4d` with the eight-character ID from your list. You may receive a duplicate if the first send succeeded. Repeating the same ID creates only one resend. An arrow points to the previous attempt. The original task does not run again.
+4. Group messages, approval requests and older records without source metadata are excluded. Missing or changed files and revoked access stop the resend. An unconfirmed delivery stays unknown if the channel cannot look it up.
+
+Queued messages wait silently. A single progress notice may appear after 10 seconds of processing. Keep your data directory, restart the service and reload MCP after upgrading.
+
+**Personal workspaces**
+
+- Choose a WeChat account in desktop workspace settings. Add, rename, reorder or hide built-in tools, web apps and local HTML reports. Review sources, update times and account permissions. To stop sharing, revoke access explicitly. Hiding a shortcut keeps its permissions intact.
+- Send 工作台 in WeChat. Open a tool such as My Files and use Back to workspace to return home. Each visit renews the session for another 10 days by default. Adjust the duration per account. Initial sign-in links still expire after 10 minutes.
+- Hosts now use a consistent SSH environment and log sanitized failure reasons. Three consecutive SSH failures or three failed public checks trigger a workspace and relay restart while WeChat stays connected. No profile reset is required.
+
+[One computer, one workstation](#one-computer-one-workstation) — Share one bridge across AI hosts, transfer management and choose the reset scope. HTTPS links are allowed by default. Saved overrides remain in effect.
+
+**Links and routes**
+
+Manage links globally or per account. Filtered URLs leave the surrounding text intact. Request a fresh list with /sessions before using numbered commands after upgrading.
+
+**Personal Codex Queue file delivery**
+
+Only place deliverables in the current output folder. Files of any format, including extensionless files, go directly to WeChat up to 16 MiB. Larger files are saved to the recipient’s My files library with one link per turn. Defaults are 1 GiB per file and 5 GiB per user. Send /files for a fresh link. Requires an available workbench and relay. Group chats never automatically publish to a personal folder.
+
+**Product pages and purchase interest**
+
+Instant Page 0.9.0 and later let a WeChat user view photos, choose options and quantity, then preview and confirm interest. The server checks the price again before saving. Read back the selection and total without placing an order or charging anyone. [Catalog setup and upgrades](docs/products.md#english)
+
+Keep the existing data directory, restart the bridge service and reload MCP after upgrading. You do not need to scan another QR code.
+
+</details>
+
+<details>
+<summary><strong>0.2.22 · Personal approvals and task notifications</strong></summary>
+
+- **Personal approvals** cover desktop and WeChat tasks separately. Only concurrent requests require a code.
+- **Automatic task delivery** supports text or attachments per route, scheduled results, retries, duplicate prevention and delivery history. Restart the bridge service and reload MCP after upgrading. Keep the same data directory to retain bindings.
+
+- **Proactive notifications** add global defaults, account overrides, quiet hours and a read-only mobile history.
+
+- **Bilingual quick start** — The GitHub and npm landing pages now include setup instructions, features and guide links in Chinese and English.
+
+- **Group delivery** now has no default ten-message cap. A WeChat -2 rejection pauses only that recipient. When they speak in the group or send “继续”, the bridge retries in order.
+- **Recovery** monitors the paired background service while the default MCP host runs. Codex and CodexMM validate thread IDs. Excel delivery defaults to the original workbook.
+
+- **Connection recovery** Personal desktop queues for Codex and CodexMM retain the original question on transient connection failures before submission and retry silently in the background. Once the route reconnects, the bridge submits it, without sending a "desktop check timed out / question saved" notice. If submission already started, the bridge checks the original turn without resubmitting.
+- **Desktop checks** Separate messages identify a closed desktop, a timeout or a failed check. Each process check allows 15 seconds with up to two retries for transient failures. This timeout applies only to connection checks.
+- **Long replies** Personal text replies over 4,000 UTF-16 code units are split into numbered parts, preferably at line breaks. Receipts let the bridge resume an interrupted enqueue. Platform acceptance does not confirm delivery to the phone.
+
+- **Relay settings** Ask your desktop assistant to open Weixin Bridge settings. View the active address, test connectivity and switch between free and self-hosted relays in a local browser. No desktop shortcut is required.
+- **Activation** The workspace switches after existing shares expire and queues are idle. Pairings and chat routes stay in place.
+
+- **Personal chats** · Codex and CodexMM desktop queues keep the article readable in the original conversation. The bridge formats a separate copy after the reply, without requiring a JSON answer.
+- **Images and files** · The bridge returns generated images and multiple finished files from the current turn’s delivery folder. Files over 16 MiB use My files. Include “text only” to skip attachments.
+- **Reading in WeChat** · Bridge-rendered articles include an offline HTML attachment and a reading link when the workspace relay is ready. Other HTML files are delivered as attachments only.
+- **Group chats** · Group permissions and collaboration remain unchanged. Use @collab for a combined response or @all for individual answers.
+
+</details>
+
+<details>
+<summary><strong>0.2.15 · Automatic updates and rollback</strong></summary>
+
+**First upgrade** · Versions through 0.2.14 need one manual update. Run the installation command below in your existing dedicated installation folder, keep your data directory and restart the bridge service. Send `/bridge version` in WeChat to confirm the update status.
+
+The default desktop service in the dedicated Windows `Weixin-Bridge-App` installation checks npm for stable releases about 15 seconds after startup and every six hours. Send `/bridge version` for the running version or `/bridge update` to request a check. Bound accounts cannot supply a package URL or command.
+
+The service waits for idle queues and expired workspace shares, stages the package, restarts and restores the previous program if the health check fails. Bindings and routes stay in the original data directory. Reload open MCP clients to pick up new tools. Set `WX_BRIDGE_AUTO_UPDATE=0` and restart the service to opt out. Global npm installations, source checkouts, standalone adapters and CodeFlowMu installations are managed separately.
+
+</details>
+
+<details>
+<summary><strong>0.2.14 · File delivery and interactive calculations</strong></summary>
+
+- **Personal delivery** · Codex and CodexMM desktop queues can return generated images and files to the original private WeChat conversation. All formats are eligible for delivery. Download the original if preview is unavailable.
+- **Interactive calculations** · Ask for an HTML quote with quantity, unit price, shipping and discount. The bridge sends an offline attachment and adds a reading link when the workspace relay is ready.
+- **Feature menu** · Send `/capabilities` or `/capabilities details` in a personal chat or group. Search, image and document features depend on the host tools and model.
+- **Personal chat response** · The message comes first and the tracking ID goes last. Work starts immediately. A single asynchronous notice appears only after a 10-second wait. Completed replies go straight to the outbound queue.
+
+</details>
+
 ## Approve a command from WeChat
 
 When Codex asks for permission, Weixin Bridge can send the command and its source to your private WeChat conversation. On the computer, open **Weixin Bridge settings → Proactive notifications**, select the recipient account and enable notifications and approval requests. Then choose the switch for the personal route.
@@ -276,132 +417,6 @@ On a Codex or CodexMM group queue route, send “@小桥 Generate an HTML articl
 - **Read offline.** Download the attachment and open it in a browser. Articles can include embedded images, bar charts and a calculator with editable inputs. Offline reading requires no public relay.
 - **Resend.** Send “@小桥 Resend the HTML” to request the last HTML article this assistant shared in this group. Private files stay private.
 - **Preview on mobile.** My Files supports HTML previews up to 16 MiB. Ordinary pages display without scripts or external resources. Only verified bridge articles can run the built-in calculator. After downloading an original file, open it only if you trust its source.
-
-### Native WeChat dashboards (0.3.4)
-
-Installing the bridge brings in Instant Page 0.11.0. No separate installation is required.
-
-**Updates** — Managed Windows installations in Weixin-Bridge-App check every six hours by default. Even when the bridge is current, the updater checks whether npm latest is a newer stable release. It waits for idle time, stages the package, checks integrity, dashboards, form readback, product pricing and account isolation, activates only on success, and rolls back if restart health checks fail. Send `/bridge version` for status or `/bridge update` to check now. Global npm installs, self-managed deployments and installations with automatic updates disabled require manual updates.
-
-To create a dashboard, call `weixin_create_form` with the original event, title and dashboard. The read-only link returns to the originating chat with the usual form expiry. Do not forward sensitive links. Choose default, blue, mono, glass, dark, neo or editorial. Use rows for a table of strings in column order. Keep dashboard requests separate from register, review and product requests.
-
-```json
-{
-  "event": "<WXBR event>",
-  "title": "Rental dashboard",
-  "dashboard": {
-    "purpose": "Sample data in CNY 10,000",
-    "theme": "glass",
-    "blocks": [
-      {
-        "kind": "chart",
-        "type": "bar",
-        "title": "Rental income",
-        "items": [
-          {
-            "label": "A",
-            "value": 32.6
-          },
-          {
-            "label": "B",
-            "value": 24.8
-          }
-        ]
-      },
-      {
-        "kind": "rows",
-        "title": "Branches",
-        "columns": [
-          "Branch",
-          "Rent"
-        ],
-        "rows": [
-          [
-            "A",
-            "32.6"
-          ],
-          [
-            "B",
-            "24.8"
-          ]
-        ]
-      }
-    ]
-  }
-}
-```
-
-### Weixin Bridge 0.3.3
-
-**Personal delivery history and resends**
-
-1. Send `/deliveries` on a personal route to see its eight most recent deliveries. Each entry includes an ID, state and summary. Accepted means the platform took the request. It does not confirm receipt or a read on the phone.
-2. Check WeChat before resending an unknown delivery. If an attachment fails or remains unconfirmed, the personal workspace tries to save a copy. Send `/files` to retrieve it when the record shows a saved file. Availability depends on workspace access, permissions and storage.
-3. To confirm, send `/resend 1a2b3c4d` with the eight-character ID from your list. You may receive a duplicate if the first send succeeded. Repeating the same ID creates only one resend. An arrow points to the previous attempt. The original task does not run again.
-4. Group messages, approval requests and older records without source metadata are excluded. Missing or changed files and revoked access stop the resend. An unconfirmed delivery stays unknown if the channel cannot look it up.
-
-Queued messages wait silently. A single progress notice may appear after 10 seconds of processing. Keep your data directory, restart the service and reload MCP after upgrading.
-
-**Personal workspaces**
-
-- Choose a WeChat account in desktop workspace settings. Add, rename, reorder or hide built-in tools, web apps and local HTML reports. Review sources, update times and account permissions. To stop sharing, revoke access explicitly. Hiding a shortcut keeps its permissions intact.
-- Send 工作台 in WeChat. Open a tool such as My Files and use Back to workspace to return home. Each visit renews the session for another 10 days by default. Adjust the duration per account. Initial sign-in links still expire after 10 minutes.
-- Hosts now use a consistent SSH environment and log sanitized failure reasons. Three consecutive SSH failures or three failed public checks trigger a workspace and relay restart while WeChat stays connected. No profile reset is required.
-
-[One computer, one workstation](#one-computer-one-workstation) — Share one bridge across AI hosts, transfer management and choose the reset scope. HTTPS links are allowed by default. Saved overrides remain in effect.
-
-**Links and routes**
-
-Manage links globally or per account. Filtered URLs leave the surrounding text intact. Request a fresh list with /sessions before using numbered commands after upgrading.
-
-**Personal Codex Queue file delivery**
-
-Only place deliverables in the current output folder. Files of any format, including extensionless files, go directly to WeChat up to 16 MiB. Larger files are saved to the recipient’s My files library with one link per turn. Defaults are 1 GiB per file and 5 GiB per user. Send /files for a fresh link. Requires an available workbench and relay. Group chats never automatically publish to a personal folder.
-
-**Product pages and purchase interest**
-
-Instant Page 0.9.0 and later let a WeChat user view photos, choose options and quantity, then preview and confirm interest. The server checks the price again before saving. Read back the selection and total without placing an order or charging anyone. [Catalog setup and upgrades](docs/products.md#english)
-
-Keep the existing data directory, restart the bridge service and reload MCP after upgrading. You do not need to scan another QR code.
-
-### Weixin Bridge 0.2.22
-
-- **Personal approvals** cover desktop and WeChat tasks separately. Only concurrent requests require a code.
-- **Automatic task delivery** supports text or attachments per route, scheduled results, retries, duplicate prevention and delivery history. Restart the bridge service and reload MCP after upgrading. Keep the same data directory to retain bindings.
-
-- **Proactive notifications** add global defaults, account overrides, quiet hours and a read-only mobile history.
-
-- **Bilingual quick start** — The GitHub and npm landing pages now include setup instructions, features and guide links in Chinese and English.
-
-- **Group delivery** now has no default ten-message cap. A WeChat -2 rejection pauses only that recipient. When they speak in the group or send “继续”, the bridge retries in order.
-- **Recovery** monitors the paired background service while the default MCP host runs. Codex and CodexMM validate thread IDs. Excel delivery defaults to the original workbook.
-
-- **Connection recovery** Personal desktop queues for Codex and CodexMM retain the original question on transient connection failures before submission and retry silently in the background. Once the route reconnects, the bridge submits it, without sending a "desktop check timed out / question saved" notice. If submission already started, the bridge checks the original turn without resubmitting.
-- **Desktop checks** Separate messages identify a closed desktop, a timeout or a failed check. Each process check allows 15 seconds with up to two retries for transient failures. This timeout applies only to connection checks.
-- **Long replies** Personal text replies over 4,000 UTF-16 code units are split into numbered parts, preferably at line breaks. Receipts let the bridge resume an interrupted enqueue. Platform acceptance does not confirm delivery to the phone.
-
-- **Relay settings** Ask your desktop assistant to open Weixin Bridge settings. View the active address, test connectivity and switch between free and self-hosted relays in a local browser. No desktop shortcut is required.
-- **Activation** The workspace switches after existing shares expire and queues are idle. Pairings and chat routes stay in place.
-
-- **Personal chats** · Codex and CodexMM desktop queues keep the article readable in the original conversation. The bridge formats a separate copy after the reply, without requiring a JSON answer.
-- **Images and files** · The bridge returns generated images and multiple finished files from the current turn’s delivery folder. Files over 16 MiB use My files. Include “text only” to skip attachments.
-- **Reading in WeChat** · Bridge-rendered articles include an offline HTML attachment and a reading link when the workspace relay is ready. Other HTML files are delivered as attachments only.
-- **Group chats** · Group permissions and collaboration remain unchanged. Use @collab for a combined response or @all for individual answers.
-
-### Weixin Bridge 0.2.15
-
-**First upgrade** · Versions through 0.2.14 need one manual update. Run the installation command below in your existing dedicated installation folder, keep your data directory and restart the bridge service. Send `/bridge version` in WeChat to confirm the update status.
-
-The default desktop service in the dedicated Windows `Weixin-Bridge-App` installation checks npm for stable releases about 15 seconds after startup and every six hours. Send `/bridge version` for the running version or `/bridge update` to request a check. Bound accounts cannot supply a package URL or command.
-
-The service waits for idle queues and expired workspace shares, stages the package, restarts and restores the previous program if the health check fails. Bindings and routes stay in the original data directory. Reload open MCP clients to pick up new tools. Set `WX_BRIDGE_AUTO_UPDATE=0` and restart the service to opt out. Global npm installations, source checkouts, standalone adapters and CodeFlowMu installations are managed separately.
-
-### Weixin Bridge 0.2.14
-
-- **Personal delivery** · Codex and CodexMM desktop queues can return generated images and files to the original private WeChat conversation. All formats are eligible for delivery. Download the original if preview is unavailable.
-- **Interactive calculations** · Ask for an HTML quote with quantity, unit price, shipping and discount. The bridge sends an offline attachment and adds a reading link when the workspace relay is ready.
-- **Feature menu** · Send `/capabilities` or `/capabilities details` in a personal chat or group. Search, image and document features depend on the host tools and model.
-- **Personal chat response** · The message comes first and the tracking ID goes last. Work starts immediately. A single asynchronous notice appears only after a 10-second wait. Completed replies go straight to the outbound queue.
 
 ### Personal and group AI features
 
