@@ -2,25 +2,6 @@
 
 <p align="center"><img src="./docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="144"></p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
-## 0.3.11 · See what each conversation is doing
-
-You left a report running on your computer and started a research task in another chat. Send **工作台** to Weixin Bridge in WeChat, open the link and choose **AI chats**. You can see which task is running and which needs your attention without switching chats.
-
-| Status | What to do |
-| --- | --- |
-| ● Running | Your computer is working. You can check another chat and come back later. |
-| ◆ Needs approval | Open the pending approvals, review the request and allow it once or decline. Reviewing a request leaves your selected chat unchanged. |
-| ▲ Check desktop | A native prompt appeared on the computer. Handle it there. A regular WeChat reply cannot approve it. |
-| ◷ Queued | A message is waiting. You can leave it in the queue without sending it again. |
-| ○ Idle | The latest task has ended and the queues are empty. |
-| ○ Status unknown | The bridge cannot verify progress. Expand the last confirmation time when available. |
-
-**Current** marks where your next message will go. **Ready** means the route can receive messages. Check the task status to see whether work is running.
-
-For example, an eligible request left unanswered for 90 seconds in WeChat returns to the computer. Once the bridge confirms that the native prompt appeared, the label changes to **Check desktop**. It stays visible while the same task is verifiably waiting. After a decision, the workspace updates as fresh progress arrives.
-
-The list refreshes every five seconds while visible and immediately when you return. Coverage is fullest on personal Codex and CodexMM routes on Windows. Other hosts may report fewer states. Long gaps in activity can also result in an unknown status. [See how the bridge verifies each state](https://github.com/joinwell52-AI/weixin-bridge/blob/v0.3.11/docs/conversation-task-status.md)
-
 ## Why use Weixin Bridge if you already have the ChatGPT app and Codex Remote?
 
 ### 1. Teams already work in WeChat
@@ -143,6 +124,25 @@ Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s
 **Have a local dashboard instead?** On Windows, expand 报告来源与授权 (Report sources and access). Click 登记报告文件 to register a static HTML file up to 4 MiB. Check the path and click 授权 to grant this account access. Choose 本机只读报告 (Local read-only report), select the report, click ＋ 添加应用 and save. Grants take effect immediately. Hiding or removing a shortcut preserves access. Click 撤销授权 to revoke it.
 
 [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
+
+## 0.3.11 · See what each conversation is doing
+
+You left a report running on your computer and started a research task in another chat. Send **工作台** to Weixin Bridge in WeChat, open the link and choose **AI chats**. You can see which task is running and which needs your attention without switching chats.
+
+| Status | What to do |
+| --- | --- |
+| ● Running | Your computer is working. You can check another chat and come back later. |
+| ◆ Needs approval | Open the pending approvals, review the request and allow it once or decline. Reviewing a request leaves your selected chat unchanged. |
+| ▲ Check desktop | A native prompt appeared on the computer. Handle it there. A regular WeChat reply cannot approve it. |
+| ◷ Queued | A message is waiting. You can leave it in the queue without sending it again. |
+| ○ Idle | The latest task has ended and the queues are empty. |
+| ○ Status unknown | The bridge cannot verify progress. Expand the last confirmation time when available. |
+
+**Current** marks where your next message will go. **Ready** means the route can receive messages. Check the task status to see whether work is running.
+
+For example, an eligible request left unanswered for 90 seconds in WeChat returns to the computer. Once the bridge confirms that the native prompt appeared, the label changes to **Check desktop**. It stays visible while the same task is verifiably waiting. After a decision, the workspace updates as fresh progress arrives.
+
+The list refreshes every five seconds while visible and immediately when you return. Coverage is fullest on personal Codex and CodexMM routes on Windows. Other hosts may report fewer states. Long gaps in activity can also result in an unknown status. [See how the bridge verifies each state](https://github.com/joinwell52-AI/weixin-bridge/blob/v0.3.11/docs/conversation-task-status.md)
 
 ## 0.3.10 · Large attachments, retries and resends
 
