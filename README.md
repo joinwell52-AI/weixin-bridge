@@ -121,7 +121,10 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
-## 0.3.11 · 在工作台查看每个对话的任务状态
+## 版本更新
+
+<details>
+<summary><strong>0.3.11 · 在工作台查看每个对话的任务状态</strong></summary>
 
 出门前，你让电脑整理报表，又在另一个对话里安排了资料检索。现在打开微信，给微信桥发送 **工作台**，点开返回的链接，进入 **AI 对话**。不用逐个切换，就能看出哪项工作还在跑、哪项正等你决定。
 
@@ -140,7 +143,10 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 对话列表在前台每 5 秒刷新，返回前台时立即刷新。此功能主要适用于 Windows 上的 Codex 和 CodexMM 个人线路。不同宿主可提供的状态有所不同，长时间没有新进度也可能显示未知。[查看状态依据和适用范围](https://github.com/joinwell52-AI/weixin-bridge/blob/v0.3.11/docs/conversation-task-status.md)
 
-## 0.3.10 · 大附件排队、重试与补发
+</details>
+
+<details>
+<summary><strong>0.3.10 · 大附件排队、重试与补发</strong></summary>
 
 电脑在免打扰时段生成了报告，第二天同名文件又被覆盖，微信桥仍会投递排队时保存的那一版。
 
@@ -149,7 +155,10 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 - 新增第二个微信账号时，会等旧配对进程退出并释放数据库锁，减少切换时的启动失败。
 - 普通聊天和群聊仍按原方式处理。快照不提高微信附件大小上限。升级可继续发送旧队列。设置 `WX_QUEUE_SNAPSHOTS=0` 可停用新快照，降级前先排空引用。[容量、排查与回退说明](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/attachment-queue.md)
 
-## 0.3.9 · 在微信里用即页审批 Codex 操作
+</details>
+
+<details>
+<summary><strong>0.3.9 · 在微信里用即页审批 Codex 操作</strong></summary>
 
 电脑上的任务等你批准时，点微信消息里的链接，或打开 **工作台 → 我的审批**。核对来源对话、操作和截止时间，点 **允许一次**，Codex 就能继续这项操作。点 **拒绝**，本次操作被阻止。历史记录可以查决定，执行结果请看原对话。
 
@@ -169,17 +178,26 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 同时修复 [#3](https://github.com/joinwell52-AI/weixin-bridge/issues/3) 的 HTTPS 嵌套链接和报告正文误报。在个人工作台配置本地报告时，可逐项填写过期提醒小时数，填 0 关闭。手机按文件修改时间显示距今多久。
 
-## 0.3.8 · 跨线路审批提醒
+</details>
+
+<details>
+<summary><strong>0.3.8 · 跨线路审批提醒</strong></summary>
 
 - 在电脑上打开「微信桥设置 → 主动通知」，为接收账号启用审批提醒和对应个人线路的电脑任务审批。切换微信线路后，已授权的提醒仍私发给原账号，不发到群里。
 - Windows 上，微信桥只在识别到 Codex 弹窗事件并核对原对话后发送弹窗提醒。已在 Chrome 本机上传测试中验证，切换线路后 PC 微信收到一条提醒。浏览器上传、下载和 MCP 工具可能共用同一类事件。没有明确事件时不会根据等待时间猜测。
 - 收到「电脑审批提醒」请在电脑决定。微信桥直连 Codex 时，已授权且无需填写字段的简单 MCP 确认可在微信按提示逐次处理。需要额外输入或无法安全展示的直连请求会被拒绝。微信发起的任务要在原个人线路上批准。
 
-## 0.3.7 · 即页独立自动升级
+</details>
+
+<details>
+<summary><strong>0.3.7 · 即页独立自动升级</strong></summary>
 
 安装自带即页 0.11.0。Windows 托管版自动测试 npm latest 的更新正式版，跨次版本和主版本均适用。即页升级无需等待微信桥发版。
 
-## 0.3.6 · 个人线路接通后自动开启审批转发与任务通知
+</details>
+
+<details>
+<summary><strong>0.3.6 · 个人线路接通后自动开启审批转发与任务通知</strong></summary>
 
 - **接通即生效**　新建 Codex 个人线路首次上线时，按账号设置自动开启「电脑审批」「微信审批」「自动通知」。无需再次确认。可在微信桥设置 → 主动通知分别关闭。重连保留手动选择，已有线路、群聊和定时任务不变。
 - **切换线路也能处理电脑任务**　电脑发起的请求仍发到原绑定微信，微信发起的任务需保持原个人线路选中。转发审批不等于批准操作。
@@ -190,13 +208,18 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 - **权限跟随原对话**　选择「完全访问」时，从微信发起的任务也具有完全访问权限。需要逐次审批时，请在 Codex 选择「请求批准」，信任并启用钩子，并核对个人线路的微信审批开关。普通聊天不触发审批。[审批设置](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/command-approvals.md)
 - **排查漏回**　在微信桥设置中打开「续聊诊断」，核对提交、执行和投递记录。提交结果不明时只核对原任务，避免重复执行。[恢复说明](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/personal-queue-diagnostics.md)
 
-### 0.3.4 · 原生看板与即页升级
+</details>
+
+<details>
+<summary><strong>0.3.4 · 原生看板与即页升级</strong></summary>
 
 微信桥安装时自动带上即页 0.11.0。直接在微信要一份只读看板，手机上就能查看指标、图表和明细表，可选七种主题。无需另装即页。
 
 **自动升级**　Windows 专用安装目录 Weixin-Bridge-App 默认每 6 小时检查一次。微信桥版本不变时，也会检查即页 latest 是否有新版。空闲时在临时目录校验包完整性，测试看板、表单回读、商品核价和账号隔离。测试失败保留当前版本，通过后自动切换，重启健康检查失败会回退。发「微信桥版本」查看，发「更新微信桥」立即请求检查。关闭自动更新、全局 npm 或自行部署的用户需自行更新。
 
 Native dashboards, seven themes and automatic Instant Page patch updates on managed Windows installs. [English guide](https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md).
+
+</details>
 
 ## 快速上手 · Quick start
 

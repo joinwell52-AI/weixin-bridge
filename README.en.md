@@ -125,7 +125,10 @@ Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s
 
 [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
 
-## 0.3.11 · See what each conversation is doing
+## Release notes
+
+<details>
+<summary><strong>0.3.11 · See what each conversation is doing</strong></summary>
 
 You left a report running on your computer and started a research task in another chat. Send **工作台** to Weixin Bridge in WeChat, open the link and choose **AI chats**. You can see which task is running and which needs your attention without switching chats.
 
@@ -144,7 +147,10 @@ For example, an eligible request left unanswered for 90 seconds in WeChat return
 
 The list refreshes every five seconds while visible and immediately when you return. Coverage is fullest on personal Codex and CodexMM routes on Windows. Other hosts may report fewer states. Long gaps in activity can also result in an unknown status. [See how the bridge verifies each state](https://github.com/joinwell52-AI/weixin-bridge/blob/v0.3.11/docs/conversation-task-status.md)
 
-## 0.3.10 · Large attachments, retries and resends
+</details>
+
+<details>
+<summary><strong>0.3.10 · Large attachments, retries and resends</strong></summary>
 
 If a report is overwritten while quiet hours are in effect, Weixin Bridge still sends the version queued when the task finished.
 
@@ -153,7 +159,10 @@ If a report is overwritten while quiet hours are in effect, Weixin Bridge still 
 - Adding a second WeChat account now waits for the previous pairing worker to exit and allows time for its database lock to clear.
 - Chat and room attachments keep their existing behavior and size limits. Older queued data remains readable. Set `WX_QUEUE_SNAPSHOTS=0` to stop new snapshots. Drain existing references before downgrading. Default limits are 512 MiB per account and 2 GiB total. [Storage and rollback guide (Chinese)](https://github.com/joinwell52-AI/weixin-bridge/blob/main/docs/attachment-queue.md)
 
-## 0.3.9 · Review Codex requests inside WeChat
+</details>
+
+<details>
+<summary><strong>0.3.9 · Review Codex requests inside WeChat</strong></summary>
 
 When Codex pauses a task, open the WeChat link or go to **Workspace → My approvals**. Check the conversation, requested action and deadline. Choose **Allow once** to let Codex proceed with this operation or **Deny** to block it. Open the history to check your decision. Check the original conversation for the execution result.
 
@@ -173,17 +182,26 @@ When Codex pauses a task, open the WeChat link or go to **Workspace → My appro
 
 Also in [#3](https://github.com/joinwell52-AI/weixin-bridge/issues/3) · Valid nested HTTPS links and ordinary report text now pass validation. For each local report, set a warning threshold in hours in its workspace configuration. Zero disables warnings. The phone shows time since the file changed.
 
-## 0.3.8 · Approval alerts across chats
+</details>
+
+<details>
+<summary><strong>0.3.8 · Approval alerts across chats</strong></summary>
 
 - In Bridge Settings → Proactive notifications, enable approval alerts for the recipient and desktop approvals for the personal route. Alerts stay private to that account when you switch chats.
 - On Windows, the bridge checks the Codex prompt event against the original conversation. A local Chrome upload test delivered one alert to WeChat for Windows while another route was selected. Uploads, downloads and MCP tools may share an event type. Elapsed time alone never triggers an alert.
 - Decide on the computer when a message says “电脑审批提醒”. Direct Codex connections can relay supported MCP confirmations with no form fields for a one-time decision. Requests requiring more input or unsafe to display are declined. For tasks started in WeChat, approve on the original personal route.
 
-## 0.3.7 · Independent Instant Page updates
+</details>
+
+<details>
+<summary><strong>0.3.7 · Independent Instant Page updates</strong></summary>
 
 Includes Instant Page 0.11.0. Managed Windows installations can upgrade to newer stable releases on npm latest, including new minor and major versions, without waiting for a bridge release.
 
-## 0.3.6 · Approvals and notifications on new personal routes
+</details>
+
+<details>
+<summary><strong>0.3.6 · Approvals and notifications on new personal routes</strong></summary>
 
 - **Connect once.** When a new personal Codex route comes online, desktop approval forwarding, WeChat approval forwarding and task notifications start automatically, subject to the account policy. Manage each switch in Proactive notifications. Reconnecting preserves manual choices. Existing routes, groups and schedules are unchanged.
 - **Switch chats without missing desktop requests.** Desktop requests follow the bound WeChat account. For tasks started in WeChat, keep the original personal route selected. Forwarding a request never approves it.
@@ -193,6 +211,8 @@ Includes Instant Page 0.11.0. Managed Windows installations can upgrade to newer
 - **Continue the original conversation.** WeChat messages enter the native Codex Queue without opening a second writer when the desktop already has the thread open.
 - **Check your permissions.** Full access extends to tasks sent from WeChat. To review commands, select Request approval in Codex, trust and enable the hook, and check WeChat task approvals for the personal route. Ordinary chat does not trigger approval.
 - **Investigate missing replies.** Open Queue diagnostics (续聊诊断) in bridge settings to check submission, execution and delivery. If submission is uncertain, the bridge checks the original task without running it again.
+
+</details>
 
 ## Approve a command from WeChat
 
