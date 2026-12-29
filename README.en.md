@@ -101,7 +101,7 @@ If you get stuck, tell us which client you used and which step failed.
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.3.12](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.12/weixin-bridge-mcp-0.3.12.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.12).
+- **Offline package** — [Download 0.3.13](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.13/weixin-bridge-mcp-0.3.13.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.13).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **MCP directories** — [ModelScope](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **Community lists** — [Chinese Independent Developers](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
@@ -126,6 +126,21 @@ Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s
 [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
 
 ## Release notes
+
+<details>
+<summary><strong>0.3.13 · Automatic queuing and retry for missed notifications</strong></summary>
+
+**How do I recover missed notifications?**
+
+Suppose several project updates failed overnight. Send Weixin Bridge a normal message, such as `线路` (list routes). When WeChat supplies a fresh conversation token, the bridge retries queued notifications in order. You do not need a special “continue” command, and the original task does not run again.
+
+- **Only confirmed failures enter this queue.** Personal proactive notifications retain their delivery IDs and content across restarts. The bridge waits for a fresh token and rechecks account binding, permissions and quiet hours before retrying. Group messages, approvals and scheduled jobs keep their own policies.
+- **Check uncertain results first.** Send `投递记录` to view delivery history. If the response was lost and the message may have arrived, the bridge will not automatically send it again. Platform acceptance does not prove that a message was read.
+- **Diagnose failures.** The `weixin_delivery_status` tool reports the latest notification error code and timestamp in `last_notification_error` when available. Upgrading cannot recover missing error codes or automatically replay historical failures.
+
+**Desktop WeChat test**　We manually requeued nine distinct notifications after removing a duplicate attempt. A single `线路` message triggered delivery. We matched all nine original links in desktop WeChat and received the route list.
+
+</details>
 
 <details>
 <summary><strong>0.3.12 · Task monitor and automatic MCP reload</strong></summary>
@@ -553,7 +568,7 @@ The first two options preserve accounts, group membership, other hosts’ routes
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.12), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.13), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -561,7 +576,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.12'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.13'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

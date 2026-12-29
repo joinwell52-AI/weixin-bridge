@@ -97,7 +97,7 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.12 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.12/weixin-bridge-mcp-0.3.12.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.12)。
+- **离线安装包** — [下载 0.3.13 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.13/weixin-bridge-mcp-0.3.13.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.13)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **MCP 目录** — [魔搭 MCP 广场](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **开源项目清单** — [中国独立开发者项目列表（程序员版）](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
@@ -122,6 +122,21 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
 ## 版本更新
+
+<details>
+<summary><strong>0.3.13 · 主动通知失败自动排队，收到新消息后补发</strong></summary>
+
+**主动通知发送失败后，怎样取回漏掉的消息？**
+
+假设昨晚有几条推广通知没发出去。今天给微信桥发一句「线路」，只要微信带来了新的会话凭据，微信桥就会按原顺序尝试补发。正常聊天也能触发，无需专门发送「继续」，也不会重新运行原任务。
+
+- **明确失败才自动排队。** 普通个人主动通知保留原投递编号和内容，重启后仍可恢复。同一凭据下不会反复重试。补发前重新检查账号绑定、授权和免打扰设置。群聊、审批和定时任务沿用各自的处理规则。
+- **结果未知时先核对。** 发送「投递记录」查看状态。若请求可能已送达但回执丢失，微信桥不会盲目重发。「已受理」表示平台已接受请求，不能证明手机已读。
+- **排查有据可查。** 通过 `weixin_delivery_status` 查看最近一次主动通知错误的 `last_notification_error`，包括错误码和时间。旧版本未记录的错误码无法追溯，升级不会批量重发旧失败记录。
+
+**PC 微信实测**　将历史失败记录去重后，手动把 9 条不同的通知放回队列。只发了一次「线路」，PC 微信收到了全部 9 条通知和线路列表，逐条核对了原链接。
+
+</details>
 
 <details>
 <summary><strong>0.3.12 · 任务监控与 MCP 自动重载</strong></summary>
@@ -600,7 +615,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.12) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.13) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -608,7 +623,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.12'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.13'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

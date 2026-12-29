@@ -315,6 +315,7 @@ export function deliveryHistory({
           (d.parent ? ' ← ' + short(d.parent) : '') +
           ' · ' +
           t(labels[d.state] || d.state, d.state) +
+          (d.reconciliation==='notification_wait_context' ? t('\uff08\u7b49\u5f85\u65b0\u7684\u4e2a\u4eba\u6d88\u606f\u81ea\u52a8\u8865\u53d1\uff09',' (waiting for a new personal message to retry)') : '') +
           (d.reconciliation?.startsWith('task_wait_-2:') ? t('（微信拒收 -2，等待新的个人消息）',' (WeChat -2, waiting for a new personal message)') : '') +
           (['snapshot_invalid','snapshot_missing'].includes(d.reconciliation)
             ? t('（附件快照缺失或校验失败，请在电脑核对原件）',' (Snapshot missing or invalid. Check original.)') : '') +

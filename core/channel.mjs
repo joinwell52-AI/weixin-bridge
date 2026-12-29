@@ -171,6 +171,11 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       reply TEXT, state TEXT NOT NULL, reconciliation TEXT,
       UNIQUE(epoch,host,request_id)
     );
+    CREATE TABLE IF NOT EXISTS notification_errors (
+      delivery_id TEXT NOT NULL REFERENCES deliveries(delivery_id) ON DELETE CASCADE,
+      attempt INTEGER PRIMARY KEY, at INTEGER NOT NULL, code TEXT NOT NULL, context_seq INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS notification_errors_by_delivery ON notification_errors(delivery_id,attempt);
     CREATE TABLE IF NOT EXISTS route_choices (
       epoch TEXT PRIMARY KEY, delivery_id TEXT NOT NULL, entries TEXT NOT NULL
     );
@@ -631,7 +636,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
   function publicDelivery(delivery) {
     const {delivery_id,account_id,conversation_id,request_id,state,reconciliation}=delivery;
     const links = get('SELECT report FROM link_report WHERE delivery_id=?',delivery_id);
-    return {delivery_id,account_id,conversation_id,request_id,state,...history.describe(delivery),...(reconciliation && !reconciliation.startsWith('task_wait_-2:') && {reconciliation}),
+    const last=get('SELECT code,at FROM notification_errors WHERE delivery_id=? ORDER BY attempt DESC LIMIT 1',delivery_id);
+    return {delivery_id,account_id,conversation_id,request_id,state,...history.describe(delivery),
+      ...(last && {last_notification_error:last}),...(reconciliation && !reconciliation.startsWith('task_wait_-2:') && {reconciliation}),
       ...(links && {links:JSON.parse(links.report)})};
   }
   function recordLinks(id, result, host, digest=null) {
@@ -1686,7 +1693,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         db.exec('ROLLBACK');
         throw error;
       }
-      if (inserted) changes.emit('account:' + id);
+      if (inserted) { changes.emit('account:' + id); wakeDelivery(id); }
       for (const delegateId of delegatedAccounts) if (delegateId !== id) changes.emit('account:' + delegateId);
     },
     // Zero-quota media relay: download room members' images/files and forward them to the other members.
@@ -2086,6 +2093,11 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         // Keep a rejected task on its original binding until a newer personal event arrives.
         if(item.reconciliation?.startsWith('task_wait_-2:') &&
            !(target?.seq>Number(item.reconciliation.split(':')[1])))continue;
+        if(item.reconciliation==='notification_wait_context'){
+          const previous=get('SELECT context_seq FROM notification_errors WHERE delivery_id=? ORDER BY attempt DESC LIMIT 1',item.delivery_id);
+          if(!previous || target.seq<=previous.context_seq ||
+             get('SELECT 1 FROM events WHERE epoch=? AND seq=? AND token=?',row.epoch,previous.context_seq,target.token))continue;
+        }
         let content = JSON.parse(item.body);
         const online = content.type==='room_article' && ((roomReply && isBindingWelcome) ||
           (!roomReply && target && !JSON.parse(target.content).room_id &&
@@ -2151,6 +2163,12 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         if(approval)body=body.replace(/\d+ 秒内未处理，将转回电脑审批。$/u,approval.remaining+' 秒内未处理，将转回电脑审批。');
         save('sending');
         let rejected,network;
+        const proactive=!item.reply&&!roomReply&&!isBindingWelcome;
+        const recordError=()=>{
+          const code=String(rejected??'transport');
+          run('INSERT INTO notification_errors(delivery_id,at,code,context_seq) VALUES(?,?,?,?)',
+            item.delivery_id,Date.now(),/^(?:-?\d+(?:_-?\d+)?|HTTP_\d{3}|offline|upload|TIMEOUT)$/.test(code)?code:'transport',target.seq);
+        };
         try {
           const state = await transport.send({ onRejected: (code,detail) => { rejected = code;network=detail; }, id: item.delivery_id, peer: row.peer, token: approval?.token??target?.token, body,
             ...(attachment && { attachment }) });
@@ -2162,6 +2180,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
             if(state==='expired')break;
             continue;
           }
+          if(proactive && (state==='failed'||state==='expired')) recordError();
           if(state==='failed'&&!item.reply&&target?.seq&&String(rejected).split('_').includes('-2')&&
              (resendJob||get('SELECT 1 FROM task_parts WHERE request=?',item.request_id))){
             save('queued','task_wait_-2:'+target.seq);
@@ -2182,6 +2201,13 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
               save('queued','task_retry');
               continue;
             }
+          }
+          // Only replay confirmed failures. Keep ID, payload, epoch and permissions.
+          // Lost responses stay unknown. Scheduled jobs retain their own retry policy.
+          if(proactive && state==='failed' && !resendJob &&
+             !get('SELECT 1 FROM task_parts WHERE request=?',item.request_id)){
+            save('queued','notification_wait_context');
+            continue;
           }
           // iLink can return ret, errcode, or both. Retain the original delivery
           // and block only this recipient's rejected reply context, including merged replies.
@@ -2204,6 +2230,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           }
           if (state === 'expired') break;
         } catch {
+          if(proactive && rejected!==undefined) recordError();
           save('unknown',approval?'approval_terminal':null);
           if(approval)approval.finish('unknown',rejected,network);
         }

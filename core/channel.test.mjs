@@ -2206,3 +2206,35 @@ test('0.3.3 微信投递记录与同编号重复确认不会重跑任务或重�
   assert.equal(result.attempts.length,2);
   assert.equal(result.attempts[1].source,'wechat');
 });
+
+test('proactive rejection persists across restart, waits for fresh personal context and retries once', async t => {
+  const dir=await mkdtemp(join(tmpdir(),'wxbr-notify-'));
+  const file=join(dir,'test.sqlite');
+  let ch=openChannel(file);
+  t.after(async()=>{ch.close();await rm(dir,{recursive:true,force:true});});
+  ch.bind('training','bot-a','person-a');
+  ch.commitBatch('training','','c1',[message('1')]);
+  const invoke=(name,args={})=>ch.invoke(training,name,{account_id:'training',...args});
+  const {conversation_id}=invoke('weixin_read_events').events[0];
+  const {delivery_id}=invoke('weixin_send_message',{conversation_id,request_id:'notify',content:{type:'text',text:'report'}});
+  const status=()=>invoke('weixin_delivery_status',{delivery_id});
+  const writes=[];
+  const drain=()=>ch.drain('training',{send:async item=>{
+    writes.push([item.id,item.token]);
+    if(writes.length===1){item.onRejected('0_-2');return 'failed';}
+    return 'accepted';
+  }},grants);
+  await drain();
+  assert.equal(status().state,'queued');
+  assert.equal(status().last_notification_error.code,'0_-2');
+  ch.close();ch=openChannel(file);
+  await drain();
+  ch.commitBatch('training','c1','c2',[{...message('2'),token:'opaque-1'}]);
+  await drain();
+  assert.equal(writes.length,1);
+  ch.commitBatch('training','c2','c3',[message('3')]);
+  await drain();await drain();
+  assert.deepEqual(writes,[[delivery_id,'opaque-1'],[delivery_id,'opaque-3']]);
+  assert.equal(status().state,'accepted');
+  assert.equal(status().last_notification_error.code,'0_-2');
+});
