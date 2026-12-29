@@ -10,7 +10,8 @@ import { validAlias, validPort, validSecret } from '../../core/config.mjs';
 import { defaultLanguage, localize, readLanguage } from '../../core/language.mjs';
 import { openStore } from '../store.mjs';
 import { createConversationBridge } from './bridge.mjs';
-import { conversationState, uniqueWindowTargets, validConversationName as validName, validConversationTarget } from './config.mjs';
+import { observeRoute } from './task-status.mjs';
+import { conversationTargetKey, conversationState, uniqueWindowTargets, validConversationName as validName, validConversationTarget } from './config.mjs';
 import {requestOperation} from '../../core/http.mjs';
 import { askHost } from './provider.mjs';
 import { openCfmWorkbench, openCfmLine } from './http-session.mjs';
@@ -83,7 +84,7 @@ export function formsActions(automaticWorkspace) {
   };
 }
 
-export async function runConversationService({ config, signal, onReady, statusOnly = false, automaticWorkspace } = {}) {
+export async function runConversationService({ config, epoch, signal, onReady, statusOnly = false, automaticWorkspace } = {}) {
   language = readLanguage();
   config ??= loadConversationConfig();
   const { WX_MCP_PORT, WX_MCP_TOKEN } = process.env;
@@ -140,12 +141,21 @@ export async function runConversationService({ config, signal, onReady, statusOn
   process.once('SIGINT', abort);
   process.once('SIGTERM', abort);
   let store, bridge;
+  const observers = new Map();
   try {
     try { lock.exec('BEGIN EXCLUSIVE'); } catch { throw new Error('data_directory_in_use'); }
     store = openStore(stateFile);
     registerWindowTargets(store, scope, config.targets);
-    const ask = (target, input, options) => target.kind === 'current-window'
-      ? askCurrentWindow(store, scope, target, input, options, stopped) : askHost(target, input, options);
+    const ask = async (target, input, options) => {
+      if (target.kind === 'current-window') return askCurrentWindow(store, scope, target, input, options, stopped);
+      if (!epoch || options.recover || !options.personalChat || !['codex','codex-queue'].includes(target.kind))
+        return askHost(target,input,options);
+      const key = conversationTargetKey(target);
+      if (!observers.has(key)) observers.set(key,observeRoute(config.account,epoch,key));
+      const live = observers.get(key).begin();
+      try { return await askHost(target,input,{...options,onTaskSnapshot:live.report}); }
+      finally { live.end(); }
+    };
     bridge = createConversationBridge({ ...config, store, channel, ask, language,
       requestApproval:(args,signal)=>requestOperation({port:WX_MCP_PORT,secret:WX_MCP_TOKEN},args,AbortSignal.any([signal,stopped])),
       openHostWorkbench: openCfmWorkbench, openHostLine: openCfmLine, ...formsActions(automaticWorkspace) });
@@ -178,6 +188,7 @@ export async function runConversationService({ config, signal, onReady, statusOn
   } finally {
     process.off('SIGTERM', abort);
     process.off('SIGINT', abort);
+    for (const observer of observers.values()) observer.close();
     bridge?.stopNotices(); await bridge?.idle();
     try { await client?.close(); }
     finally { store?.close(); lock.close(); }

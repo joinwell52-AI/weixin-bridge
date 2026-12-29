@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { addTaskStatus, taskStatus } from './task-status.mjs';
 import { productSource } from './products.mjs';
 import { notificationProfile } from '../../core/notifications.mjs';
 import { groupBudget } from '../../core/group-policy.mjs';
@@ -25,7 +26,7 @@ import { createRelayProbe, keepOfficialRelay, validOfficialRelayTunnel } from '.
 import { resolveFileLimits } from './my-files.mjs';
 import { dissolveWorkbenchRoom, inviteRoomMember, managePersonalAssistant, roomAssistantName } from '../../core/room-state.mjs';
 import { createFormsToolCaller, formatToolResult, listFormTools } from './forms-mcp.mjs';
-import { conversationState, readConversationProfile, validConversationTarget } from './config.mjs';
+import { conversationTargetKey, conversationState, readConversationProfile, validConversationTarget } from './config.mjs';
 import packageInfo from '../../package.json' with { type: 'json' };
 
 let language = defaultLanguage;
@@ -222,8 +223,17 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             const conversations = merged.map(({ route_key, label }) => ({
               name: route_key, label, selected: route_key === activeKey, listening: true
             }));
+            if (hasQueue) {
+              try { addTaskStatus(db,item.account,epoch,conversations,reviewDetail,now); }
+              catch { /* Missing source must not break the rest of the workspace. */ }
+            }
             return { ...profile, notifications, conversations, ...(preferredName && { preferredName }), waitingWindows,
               selfAccount: item.account, members, rooms, personalAiRoutes, canSelect: conversations.length > 0 };
+          }
+          if (linked) for (const chat of profile.conversations) {
+            const target = linked.config.targets.find(t => t.name === chat.name);
+            if (target && ['codex','codex-queue'].includes(target.kind))
+              chat.taskStatus = taskStatus(item.account,epoch,conversationTargetKey(target));
           }
           return { ...profile, notifications, ...(preferredName && { preferredName }), waitingWindows,
             selfAccount: item.account, members, rooms, personalAiRoutes,

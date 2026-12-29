@@ -67,6 +67,13 @@
       font-weight: 700;
       font-variant-numeric: tabular-nums;
     }
+    #conversation-list .selected {grid-column:3;grid-row:2}
+    .task-state {grid-column:2/-1;display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;font-size:.87rem;color:var(--muted);overflow-wrap:anywhere}
+    .task-state[data-state=running]{color:#087351}
+    .task-state[data-state=approval_pending]{color:#805500}
+    .task-state[data-state=desktop_required]{color:#aa4207}
+    .task-state[data-state=queued]{color:#1859af}
+    .task-state a {color:var(--green);text-decoration:underline;padding:5px 0}
     .line-title { font-weight: 700; overflow-wrap: anywhere; }
     .status { color: var(--muted); }
     .selected { color: var(--green); font-size: .85rem; font-weight: 650; }
@@ -319,6 +326,41 @@
     window.addEventListener('popstate',showView);
     window.addEventListener('hashchange',showView);
     function renderDeskAvailability(){return [document.getElementById('notices-panel').hidden,membersPanel.hidden]}
+    function taskLine(status, now) {
+      const labels = new Map([
+        ['approval_pending', text('◆ 等待审批','◆ Needs approval')],
+        ['desktop_required', text('▲ 需电脑确认','▲ Check desktop')],
+        ['running', text('● 正在执行','● Running')],
+        ['queued', text('◷ 排队中','◷ Queued')],
+        ['idle', text('○ 空闲','○ Idle')]
+      ]);
+      const row = document.createElement('div');
+      row.className = 'task-state';
+      const at = Date.parse(status.lastConfirmedAt);
+      const expiry = Date.parse(status.validUntil);
+      const pending = status.state === 'approval_pending';
+      const live = labels.has(status.state) && expiry > now && at <= now &&
+        (pending ? Number.isSafeInteger(status.pendingCount) && status.pendingCount > 0 : now-at < 15000);
+      row.dataset.state = live ? status.state : 'unknown';
+      row.textContent = live ? labels.get(status.state) : text('○ 状态未知','○ Status unknown');
+      if (live && pending) {
+        row.append(text(' '+status.pendingCount+' 项',' ('+status.pendingCount+')'));
+        const link = document.createElement('a');
+        link.href = '/workbench/profile?approval=pending';
+        link.textContent = text('查看审批 ›','Review ›');
+        row.append(link);
+      } else if (!live && at <= now) {
+        const stamp = document.createElement('details');
+        const summary = document.createElement('summary');
+        const minutes = Math.floor((now-at)/60000);
+        summary.textContent = minutes ? text(minutes+' 分钟前最后确认','Last confirmed '+minutes+' min ago') :
+          text('刚刚确认过','Last confirmed just now');
+        stamp.append(summary,new Date(at).toLocaleString(english?'en':'zh-CN'));
+        row.append(stamp);
+      }
+      return row;
+    }
+    let expiryTimer;
     function render() {
       renderNotices(profile?.notifications);
       const nickname = profile?.preferredName;
@@ -326,8 +368,13 @@
         ? text(nickname + '的工作台', nickname + '’s workspace')
         : text('我的工作台', 'My workspace');
       const conversations = profile?.conversations ?? [];
+      const focus = document.activeElement;
+      const focused = list.contains(focus) ? focus.closest('li')?.dataset.route : null;
+      const now = Date.now();
+      let next = Infinity;
+      clearTimeout(expiryTimer);
       list.replaceChildren();
-      conversations.forEach(({ name, selected, label: signature, listening }, index) => {
+      conversations.forEach(({ name, selected, label: signature, listening, taskStatus }, index) => {
         const item = document.createElement('li');
         const number = document.createElement('span');
         number.className = 'route-number';
@@ -355,8 +402,21 @@
           badge.textContent = text('当前', 'Current');
           item.append(badge);
         }
+        item.dataset.route = name;
+        if (taskStatus) {
+          const line = taskLine(taskStatus,now);
+          item.append(line);
+          if (line.dataset.state !== 'unknown') next = Math.min(next,Date.parse(taskStatus.validUntil));
+          else if (Date.parse(taskStatus.lastConfirmedAt)<=now) next = Math.min(next,now+60000);
+        }
         list.append(item);
+        if (focused === name) {
+          const replacement = item.querySelector(focus.tagName.toLowerCase());
+          if (replacement?.tagName === 'SUMMARY') replacement.parentElement.open = focus.parentElement.open;
+          replacement?.focus({preventScroll:true});
+        }
       });
+      if (Number.isFinite(next)) expiryTimer = setTimeout(render,Math.min(60000,next-now+1));
       list.hidden = conversations.length === 0;
       const conversationLabels = new Set(conversations.map(item => item.label ?? item.name));
       const windows = (profile?.waitingWindows ?? []).filter(({ label }) => !conversationLabels.has(label));
@@ -543,15 +603,19 @@
         roomStatus.textContent = text('群聊操作失败，请稍后重试。', 'Room update failed. Try again.');
       }
     }
+    let revision = 0;
     async function loadProfile(visit=true) {
+      const request = ++revision;
       if (location.protocol === 'file:') { render(); return; }
       try {
-        const response = await fetch('/workbench/profile', { cache: 'no-store',headers:visit?{'x-wxbr-visit':'1'}:{} });
+        const response = await fetch('/workbench/profile', { cache: 'no-store',signal:globalThis.AbortSignal?.timeout?.(12000),headers:visit?{'x-wxbr-visit':'1'}:{} });
+        if (request !== revision) return;
         if (response.status === 401) profile = undefined;
-        else if (response.ok) {const next=await response.json();if(!unavailable&&JSON.stringify(next)===JSON.stringify(profile))return;profile=next;}
+        else if (response.ok) {const next=await response.json();if(request!==revision)return;if(!unavailable&&JSON.stringify(next)===JSON.stringify(profile))return;profile=next;}
         else throw new Error('workspace unavailable');
         unavailable = false;
       } catch {
+        if (request !== revision) return;
         profile = undefined;
         unavailable = true;
       }
@@ -559,6 +623,7 @@
     }
     async function selectConversation(name) {
       if (!profile?.canSelect || selecting) return;
+      ++revision;
       selecting = true;
       selectionError = false;
       render();
@@ -582,6 +647,7 @@
       render();
     });
     signOut.addEventListener('click', async () => {
+      ++revision;
       signOut.disabled = true;
       try {
         const response = await fetch('/workbench/profile', { method: 'POST', headers: { 'x-wxbr-csrf': profile.csrf } });
@@ -601,14 +667,29 @@
       }
       await loadProfile();
     }
-    window.addEventListener('pageshow', event => { if (event.persisted) void loadProfile(); });
-    let refreshing = false;
-    setInterval(async () => {
-      if (!profile || refreshing || selecting || signOut.disabled || document.visibilityState !== 'visible') return;
-      refreshing = true;
-      try { await loadProfile(false); }
-      finally { refreshing = false; }
-    }, 5000);
+    let refreshing = null;
+    function suspendStatus() {
+      if (!profile) return;
+      ++revision;
+      refreshing = null;
+      clearTimeout(expiryTimer);
+      for (const line of list.querySelectorAll('.task-state')) line.remove();
+      for (const chat of profile.conversations ?? []) delete chat.taskStatus;
+    }
+    async function refresh() {
+      if ((!profile && !unavailable) || refreshing || selecting || signOut.disabled || document.visibilityState !== 'visible') return;
+      const work = loadProfile(false);
+      refreshing = work;
+      try { await work; }
+      finally { if (refreshing === work) refreshing = null; }
+    }
+    window.addEventListener('pagehide', suspendStatus);
+    window.addEventListener('pageshow', event => { if (event.persisted) void refresh(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void refresh();
+      else suspendStatus();
+    });
+    setInterval(refresh,5000);
     if (location.hash === '#wechat' && document.visibilityState === 'hidden') {
       document.addEventListener('visibilitychange', () => { void enterWorkspace(); }, { once: true });
     } else void enterWorkspace();

@@ -6,6 +6,7 @@ import {autoReviewOrigin} from './desktop-reveals.mjs';
 import {createHash,randomInt,randomUUID} from 'node:crypto';
 import {accountSettings,defaults,personalContext,notificationPolicy,quietNow} from './notifications.mjs';
 
+import { approvalCounts, invalidateTurn, desktopPrompt } from '../adapters/conversation/task-status.mjs';
 export const approvalSchema = `
  CREATE TABLE IF NOT EXISTS queue_approval_routes(
    epoch TEXT NOT NULL,route_key TEXT PRIMARY KEY,expires INTEGER NOT NULL);
@@ -102,6 +103,7 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
  }
  function end(a,state){
   if(!pending.delete(a.code))return;
+  if(a.key)invalidateTurn(a.row.id,a.row.epoch,a.key);
   clearInterval(a.timer);
   a.signal.removeEventListener('abort',a.abort);
   try{
@@ -355,21 +357,24 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   check(a);
   return pending.has(a.code);
  }
- function desktopReveal(host,key,kind,time){
+ function desktopReveal(host,key,kind,time,request){
   const label=new Map([['commandExecution','命令执行'],['fileChange','文件修改'],['permissions','权限申请'],['mcp','MCP 工具或浏览器'],['browserUpload','浏览器上传'],['browserDownload','浏览器下载'],['other','操作']]).get(kind);
   if(!label||host?.id!=='local'||!Number.isFinite(time)||time>now()||now()-time>20000)return;
   const target=desktop(key);
   if(!target)return;
   const proof=autoReviewOrigin(target.file,time);
   if(!proof)return;
-  if([...localNotices.values()].some(n=>n.key===key&&n.fromHook&&n.expires>now()&&n.expires-ttl>=time-4000&&n.expires-ttl<=time))return;
+  function alreadyNotified(row){
+   desktopPrompt(row.id,row.epoch,key,proof,time,request);
+   return [...localNotices.values()].some(n=>n.key===key&&n.fromHook&&n.expires>now()&&n.expires-ttl>=time-4000&&n.expires-ttl<=time);
+  }
   if(proof.source==='queue'){
    const q=db.prepare('SELECT epoch,account_id,title FROM codex_queue_routes WHERE route_key=?').get(key);
    if(!q||!directory)return;
    const row=account(q.account_id);
    if(!row||row.epoch!==q.epoch||!allowed(host,row,key,undefined,true))return;
    const id=queueSource(directory,q.epoch,key,proof);
-   if(id){
+   if(id&&!alreadyNotified(row)){
     const source=db.prepare(personalContext).get(row.epoch);
     if(source)forward(host,{desktopOnly:true,privateNotice:true,route:key,reveal:label},row,q.title,source.id);
    }
@@ -380,7 +385,7 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   const row=account(grant.account_id);
   if(!row||row.epoch!==grant.epoch||!allowed(host,row,key,grant.identity))return;
   const source=db.prepare(personalContext).get(row.epoch);
-  if(source)forward(host,{desktopOnly:true,route:key,reveal:label},row,grant.title,source.id,grant.identity);
+  if(!alreadyNotified(row)&&source)forward(host,{desktopOnly:true,route:key,reveal:label},row,grant.title,source.id,grant.identity);
  }
  function records(accountId,epoch,id=null){
   // Never send command bodies or live action URLs with the list.
@@ -405,20 +410,26 @@ export function createApprovals(db,{directory,account,event,enqueue,inRoom,now=(
   return delivery==='accepted'||((a.native||!!a.retry)&&['queued','sending'].includes(delivery));
  }
  function reviewDetail(accountId,epoch,key,observe=false){
-  if(/^history-[a-f0-9-]{36}$/.test(key)){
+  if(typeof key==="string"&&/^history-[a-f0-9-]{36}$/.test(key)){
    const row=account(accountId);
    if(!row||row.epoch!==epoch)return;
    return records(accountId,epoch,key.slice(8))[0];
   }
-  if(key==='pending'){
+  if(key==='pending'||key===approvalCounts){
    const row=account(accountId);
    if(!row||row.epoch!==epoch)return;
-   const items=[];
+   const items=[], counts=new Map();
    for(const a of pending.values()){
     if(!a.detail||a.row.id!==accountId||a.row.epoch!==epoch||!valid(a)||!pageAvailable(a)||
      !reviewOrigin||!a.detail.url.startsWith(reviewOrigin+'/workbench/profile?approval=')||linkError(a.detail.url,linkPolicy(db,epoch)))continue;
+    if(key===approvalCounts){
+     const prior=counts.get(a.key);
+     counts.set(a.key,{count:(prior?.count??0)+1,expires:Math.min(prior?.expires??Infinity,a.expires)});
+     continue;
+    }
     items.push({retrying:sent(a)!=='accepted',path:a.detail.url.slice(reviewOrigin.length),label:a.label,reason:a.reason,kind:a.detail.kind,code:a.code,expires:a.expires});
    }
+   if(key===approvalCounts)return counts;
    items.sort((a,b)=>a.expires-b.expires);
    const history=records(accountId,epoch);
    return {items,history};

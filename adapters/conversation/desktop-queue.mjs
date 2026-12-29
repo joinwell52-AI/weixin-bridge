@@ -1,3 +1,6 @@
+import { desktopOnline, desktopSnapshot } from './desktop-activity.mjs';
+import { activityProfile } from './provider.mjs';
+import { observeRoute } from './task-status.mjs';
 import {applyRouteDefaults} from '../../core/task-settings.mjs';
 import {mcpScope,queueScope,queueAuthorized,approvalSchema} from '../../core/operation-approval.mjs';
 import { observeGroup, observePersonal } from '../../core/group-capabilities.mjs';
@@ -156,9 +159,24 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
         if (!active()) throw new Error('route_disconnected');
         return channel.invoke(grant, name, args);
       };
-      let bridge;
+      const observer = observeRoute(account,row.epoch,key);
+      const profile = activityProfile(target);
+      let bridge, nextSample = 0;
+      function sample(backlog) {
+        if (!profile || Date.now()<nextSample) return;
+        nextSample = Date.now()+5000;
+        desktopOnline(profile).then(online=>{
+          if (active()) observer.snapshot(online ? desktopSnapshot(profile.CODEX_HOME,key) : null,backlog);
+        }).catch(()=>observer.snapshot(null));
+      }
       try {
-        bridge = createConversationBridge({ store, channel: invoke, ask, account, conversation, language,
+        bridge = createConversationBridge({ store, channel: invoke, account, conversation, language,
+          async ask(to,input,options) {
+            if (options.recover || !options.personalChat || to.sessionId !== key) return ask(to,input,options);
+            const live = observer.begin();
+            try { return await ask(to,input,{...options,onTaskSnapshot:live.report}); }
+            finally { live.end(); }
+          },
           requestApproval:(args,abort,mcp)=>active()&&channel.requestOperation(grant,{...args,[queueScope]:key,[mcpScope]:mcp},abort),
           routeActive:active,onPersonalEvidence:observePersonal(db,row,resolved,active),
           sendGenerated:(args,data)=>{
@@ -205,9 +223,9 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
             });
           }
           if (events.length) invoke('weixin_ack_events', { ...route, cursor: next_cursor });
-          await bridge.tick();
+          sample(await bridge.tick());
         }
-      } finally { bridge?.stopNotices(); await bridge?.idle(); store.close(); }
+      } finally { observer.close(); bridge?.stopNotices(); await bridge?.idle(); store.close(); }
     }
     const groups = db.prepare(`SELECT q.*,r.owner_account_id FROM codex_group_queues q
       JOIN rooms r USING(room_id) JOIN room_route_chat_ids c USING(room_id,window_id)

@@ -23,6 +23,7 @@ const protocolArguments = new Map([
 ]);
 
 const desktopProfile = Symbol('desktopProfile');
+export const activityProfile = target => target[desktopProfile];
 
 // The shared bridge can be started by either desktop. Resolve each thread independently.
 export function profileForThread(id, env = process.env) {
@@ -324,7 +325,7 @@ export function prepareGroupMedia(home,message,context) {
 }
 
 async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs, checkOnce, stopSignal, groupImageContext, onGeneratedImage, eventId, recover, onDispatch, onQueued, onTurnState, sourceName, onModel, language,
-  onArticleImage, deliveryHint, onEvidence, checkQueueConsumer = checkCodexDesktop }) {
+  onTaskSnapshot, onArticleImage, deliveryHint, onEvidence, checkQueueConsumer = checkCodexDesktop }) {
   if (typeof eventId !== 'string' || !eventId) throw new Error('host_missing_event');
   let clearImages;
   const code = createHash('sha256').update(eventId).digest('hex').slice(0, 12);
@@ -392,6 +393,8 @@ async function queuedCodex(target, input, { personalChat = false, queueTimeoutMs
         if (turn || !result.nextCursor || cursor === result.nextCursor) break;
         cursor = result.nextCursor;
       }
+      // A queue acknowledgement does not prove that a turn has begun.
+      if (onTaskSnapshot) onTaskSnapshot(turn?.id, turn?.status === 'inProgress' ? 'running' : 'unknown');
       const state = turn || turnState === 'started' ? 'started' : 'waiting';
       if (state !== turnState) {
         turnState = state;
@@ -451,7 +454,7 @@ export async function elicitation(target,turn,p,approve,signal){
   }catch{}
   return decline;
 }
-async function codex(target, input, onModel, approve) {
+async function codex(target, input, onModel, approve, onTaskSnapshot) {
   let activeTurn;
   const peer = connect(target, async ({ method,params:p },signal) => {
     if(method==='mcpServer/elicitation/request')return elicitation(target,activeTurn,p,approve,signal);
@@ -492,9 +495,12 @@ async function codex(target, input, onModel, approve) {
       const turnId = started?.turn?.id;
       activeTurn=turnId;
       if (!turnId) throw new Error('host_missing_turn');
+      if (started.turn.status === 'inProgress') onTaskSnapshot?.(turnId,'running');
       let answer = '';
       for await (const [{ method, params }] of events) {
         if (params?.threadId !== target.sessionId) continue;
+        if (params.turnId === turnId && ['item/started','item/completed','item/agentMessage/delta'].includes(method))
+          onTaskSnapshot?.(turnId,'running');
         if (method === 'item/completed' && params.turnId === turnId &&
             params.item?.type === 'agentMessage' && typeof params.item.text === 'string' &&
             params.item.phase !== 'commentary') answer = params.item.text;
@@ -651,7 +657,7 @@ export function askHost(target, input, options = {}) {
   if (target.kind === 'codex-queue') return queuedCodex(target, input, options);
   const channel = localize(options.language, '微信', 'WeChat');
   const message = options.sourceName ? '【' + channel + ' · ' + options.sourceName + '】\n' + input : input;
-  if (target.kind === 'codex') return codex(target, message, options.onModel, options.approve);
+  if (target.kind === 'codex') return codex(target, message, options.onModel, options.approve, options.onTaskSnapshot);
   if (target.kind === 'http-session-events') return askHttpSession(target, message, options);
   if (target.kind === 'cursor' || target.kind === 'acp') return acp(target, message, options.onModel, options.approve);
   throw new Error('unsupported_host_protocol');

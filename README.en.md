@@ -2,6 +2,25 @@
 
 <p align="center"><img src="./docs/assets/weixin-bridge-logo-final.png" alt="Weixin Bridge · 微信桥" width="144"></p>
 <h1 align="center">Weixin Bridge MCP · 微信桥</h1>
+## 0.3.11 · See what each conversation is doing
+
+You left a report running on your computer and started a research task in another chat. Send **工作台** to Weixin Bridge in WeChat, open the link and choose **AI chats**. You can see which task is running and which needs your attention without switching chats.
+
+| Status | What to do |
+| --- | --- |
+| ● Running | Your computer is working. You can check another chat and come back later. |
+| ◆ Needs approval | Open the pending approvals, review the request and allow it once or decline. Reviewing a request leaves your selected chat unchanged. |
+| ▲ Check desktop | A native prompt appeared on the computer. Handle it there. A regular WeChat reply cannot approve it. |
+| ◷ Queued | A message is waiting. You can leave it in the queue without sending it again. |
+| ○ Idle | The latest task has ended and the queues are empty. |
+| ○ Status unknown | The bridge cannot verify progress. Expand the last confirmation time when available. |
+
+**Current** marks where your next message will go. **Ready** means the route can receive messages. Check the task status to see whether work is running.
+
+For example, an eligible request left unanswered for 90 seconds in WeChat returns to the computer. Once the bridge confirms that the native prompt appeared, the label changes to **Check desktop**. It stays visible while the same task is verifiably waiting. After a decision, the workspace updates as fresh progress arrives.
+
+The list refreshes every five seconds while visible and immediately when you return. Coverage is fullest on personal Codex and CodexMM routes on Windows. Other hosts may report fewer states. Long gaps in activity can also result in an unknown status. [See how the bridge verifies each state](https://github.com/joinwell52-AI/weixin-bridge/blob/v0.3.11/docs/conversation-task-status.md)
+
 ## Why use Weixin Bridge if you already have the ChatGPT app and Codex Remote?
 
 ### 1. Teams already work in WeChat
@@ -101,7 +120,7 @@ If you get stuck, tell us which client you used and which step failed.
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.3.10](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.10/weixin-bridge-mcp-0.3.10.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.10).
+- **Offline package** — [Download 0.3.11](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.11/weixin-bridge-mcp-0.3.11.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.11).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **MCP directories** — [ModelScope](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **Community lists** — [Chinese Independent Developers](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
@@ -480,7 +499,7 @@ The first two options preserve accounts, group membership, other hosts’ routes
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.10), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.11), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -488,7 +507,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.10'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.11'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

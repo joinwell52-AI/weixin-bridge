@@ -571,7 +571,7 @@ async function main() {
     }
     let adapterReady = !adapter, adapterFailed = false;
     if (adapter) {
-      jobs.push(adapter.runConversationService({ config: { ...profile, conversation: channel.account(id).conversation },
+      jobs.push(adapter.runConversationService({ epoch: channel.account(id).epoch, config: { ...profile, conversation: channel.account(id).conversation },
         signal: shutdown.signal, automaticWorkspace, onReady: () => { adapterReady = true; } }).catch(() => {
         adapterFailed = true;
         console.error(t('对话适配器启动失败。', 'The conversation adapter could not start.'));

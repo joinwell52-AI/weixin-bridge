@@ -646,6 +646,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
       });
     },
     async tick() {
+      let backlog;
       const failures = [], blocked=new Set();
       for (let [id, item] of store.all(scope, 'message')) {
         if (item.state === 'sent' || item.state==='unconfirmed') continue;
@@ -654,6 +655,8 @@ export function createConversationBridge({ store, channel, ask, account, convers
           continue;
         }
         if (['running','queued'].includes(item.state) && item.targetKey) {
+          if (item.state==='running') backlog='busy';
+          else backlog ??= 'queued';
           if(blocked.has(item.targetKey))continue;
           if(item.connectionNotice==='reconnecting')blocked.add(item.targetKey);
           if(item.retryAt>retryClock())continue;
@@ -698,6 +701,7 @@ export function createConversationBridge({ store, channel, ask, account, convers
         job.completion.catch(() => {});
       }
       if (failures.length) throw failures[0];
+      return backlog;
     },
     stopNotices: () => { for(const id of timers.keys())cancelNotice(id); },
     idle: () => Promise.allSettled([...jobs.values()].map(job => job.completion))

@@ -710,6 +710,11 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
   requests.push(desktopDecision({...hook,tool_input:{command}},dir,AbortSignal.timeout(8000)));
   for(let i=0;i<100&&sent.length===n;i++){await wait(10);await drain()}
  }
+ const {approvalCounts}=await import('../adapters/conversation/task-status.mjs');
+ const count=()=>channel.reviewDetail('a',row.epoch,approvalCounts).get(hook.session_id)?.count??0;
+ assert.equal(count(),2);
+ assert.equal(channel.reviewDetail('a','stale',approvalCounts),undefined);
+ assert.equal(channel.reviewDetail('b',row.epoch,approvalCounts),undefined);
  const both=inbox();
  assert.equal(both.items.length,2);
  assert.doesNotMatch(reviewList(both),/sample11|sample22/);
@@ -719,6 +724,7 @@ test('Queue PermissionRequest hook uses the private event, never the desktop gra
   assert.equal(page.detail.body,i?'echo sample22':'echo sample11');
   assert.ok(page.decide(i?'deny':'allow'));
   assert.equal(inbox().items.length,i);
+  assert.equal(count(),i);
  }
  assert.deepEqual(await Promise.all(requests),[true,false]);
  await drain();

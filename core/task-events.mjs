@@ -165,7 +165,7 @@ export async function watchTasks(directory,channel,grants,signal){
     }catch{db.prepare("UPDATE task_watch SET issue='请检查绑定和桌面事件，必要时重新开启' WHERE id=?").run(w.id)}
    }
    if(poll&&db.prepare('SELECT 1 FROM desktop_approval_routes UNION ALL SELECT 1 FROM queue_approval_routes LIMIT 1').get())
-    poll((key,kind,time)=>channel.desktopReveal(grants.get('local'),key,kind,time));
+    poll((key,kind,time,request)=>channel.desktopReveal(grants.get('local'),key,kind,time,request));
    pump(db,channel,grants);
    await delay(1500,null,{signal}).catch(()=>{});
   }
