@@ -54,14 +54,14 @@ test('多套历史目录必须选择，接入端不能重置全局或更改转�
  const html=await (await fetch(page.url)).text();
  const [,nonce,js]=html.match(/<script nonce="(\w+)">([^]*?)<\/script>/);
  new Function(js);
- assert.match(html,/<div class="tabs">[^]*?链接管理<\/button><button id="deskTab" aria-pressed="false">个人工作台<\/button><button id="hostTab" aria-pressed="false">宿主管理<\/button><button id="queueTab" aria-pressed="false">续聊诊断<\/button><\/div>/);
+ assert.match(html,/<div class="tabs">[^]*?链接管理<\/button><button id="monitorTab" aria-pressed="false">任务监控<\/button><button id="deskTab" aria-pressed="false">个人工作台<\/button><button id="hostTab" aria-pressed="false">宿主管理<\/button><button id="queueTab" aria-pressed="false">续聊诊断<\/button><\/div>/);
  assert.match(html,/<section id="hostPanel" hidden>/);
  const elements={};
  const get=id=>elements[id]??={setAttribute(k,v){this[k]=v}};
  const change=new Function('$',js.slice(js.indexOf('function switchTab(on)'),js.indexOf("$('relayTab').onclick"))+'; return switchTab')(get);
- for(const [tab,id] of [['queue','queuePanel'],['hosts','hostPanel'],['desk','deskPanel'],[true,'notice'],['links','linksPanel'],[false,'relayPanel']]){
+ for(const [tab,id] of [['monitor','monitorPanel'],['queue','queuePanel'],['hosts','hostPanel'],['desk','deskPanel'],[true,'notice'],['links','linksPanel'],[false,'relayPanel']]){
    change(tab);
-   assert.deepEqual(['queuePanel','hostPanel','deskPanel','notice','linksPanel','relayPanel'].filter(key=>!get(key).hidden),[id]);
+   assert.deepEqual(['monitorPanel','queuePanel','hostPanel','deskPanel','notice','linksPanel','relayPanel'].filter(key=>!get(key).hidden),[id]);
    assert.equal(get('hostTab')['aria-pressed'],String(tab==='hosts'));
  }
  for(const action of ['queue-diagnostics','host-global','save','host-transfer','desk-accounts','desk-list','desk-save','desk-grant']){

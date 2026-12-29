@@ -1,6 +1,6 @@
 import { desktopOnline, desktopSnapshot } from './desktop-activity.mjs';
 import { activityProfile } from './provider.mjs';
-import { observeRoute } from './task-status.mjs';
+import { observeRoute,roomObserver } from './task-status.mjs';
 import {applyRouteDefaults} from '../../core/task-settings.mjs';
 import {mcpScope,queueScope,queueAuthorized,approvalSchema} from '../../core/operation-approval.mjs';
 import { observeGroup, observePersonal } from '../../core/group-capabilities.mjs';
@@ -82,6 +82,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
   resolveTarget = desktopQueueTarget, titleReader = desktopTitleReader, ask = askHost, collaborationWaitMs = 90000, latePollMs = 15000, reminderMs = 900000 }) {
   const db = new DatabaseSync(join(directory, 'channel.sqlite'));
   const workers = new Map();
+  let monitor;
   try {
     queueRegistry(db);
     db.exec(approvalSchema+`
@@ -92,6 +93,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
     const routes = db.prepare(`SELECT q.*, a.conversation FROM codex_queue_routes q
       JOIN accounts a ON a.id=q.account_id AND a.epoch=q.epoch AND a.active=1
       JOIN personal_routes p ON p.route_key=q.route_key AND p.account_id=q.account_id`);
+    monitor=roomObserver(db,grant.id);
     const personalFile = (epoch,key) => join(directory, 'queue-' + createHash('sha256').update(JSON.stringify([epoch,key])).digest('hex') + '.sqlite');
     const late = db.prepare('SELECT * FROM codex_late_replies WHERE next_check<=? ORDER BY next_check LIMIT 8');
     const removeLate = db.prepare('DELETE FROM codex_late_replies WHERE event_id=?');
@@ -208,6 +210,8 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
           }
           for (const event of events) {
             if (!event.room?.delegated) { bridge.receive(event); continue; }
+            const task=monitor.begin(event);
+            try {
             const name = event.room.mentions[0];
             const imageContext = await channel.roomImageContext(grant, event);
             await answerRoomTurn(event, { store, channel: invoke, imageContext,
@@ -219,8 +223,9 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
                 { ...options, stopSignal:signal, queueTimeoutMs:imageContext ? 300000 : 30000, groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
                   onEvidence:observeGroup(db,event.room.room_id,to,active,imageContext),
                   onGeneratedImage: data => { if (!active()) throw Error('route_disconnected'); return channel.queueRoomImage(grant,event,to.sessionId,data); },
-                  onQueued: () => options.onQueued({ eventId: event.event_id }) })
+                  onTaskSnapshot:task.snapshot, onQueued: () => {task.queued();options.onQueued({ eventId: event.event_id });} })
             });
+            } finally { task.end(); }
           }
           if (events.length) invoke('weixin_ack_events', { ...route, cursor: next_cursor });
           sample(await bridge.tick());
@@ -230,7 +235,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
     const groups = db.prepare(`SELECT q.*,r.owner_account_id FROM codex_group_queues q
       JOIN rooms r USING(room_id) JOIN room_route_chat_ids c USING(room_id,window_id)
       JOIN accounts a ON a.id=r.owner_account_id AND a.epoch=q.epoch AND a.active=1`);
-    async function runGroup(row, event) {
+    async function runGroup(row, event, task) {
       let target,unavailable;
       try {
         target=await reliableAsk(()=>resolveTarget(row.window_id),null,'',{stopSignal:signal});
@@ -264,7 +269,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
             { ...options, stopSignal:signal, queueTimeoutMs:plan ? 120000 : imageContext ? 300000 : 30000, groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
               onEvidence:observeGroup(db,row.room_id,to,valid,imageContext),
               onGeneratedImage: data => { if (!valid() || (plan && !plan.stillAuthorized())) throw Error('route_disconnected'); return channel.queueRoomImage(grant,event,to.sessionId,data); },
-              onQueued: () => options.onQueued({ eventId: event.event_id }) })
+              onTaskSnapshot:task.snapshot, onQueued: () => {task.queued();options.onQueued({ eventId: event.event_id });} })
         });
         db.prepare('UPDATE codex_group_queues SET cursor=? WHERE room_id=? AND epoch=? AND cursor=?')
           .run(event.seq, row.room_id, row.epoch, row.cursor);
@@ -282,16 +287,23 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
           if (!signal.aborted) console.error('codex_late_reply_retry');
         }).finally(()=>workers.delete(key)));
       }
-      for (const row of groups.all()) {
+      const registeredRooms=groups.all().filter(r=>grant.accounts.includes(r.owner_account_id));
+      const backlog=new Set();
+      for (const row of registeredRooms) {
         const key = 'room:' + row.room_id;
-        if (workers.has(key)) continue;
-        const event = channel.groupQueueEvent(grant, row.room_id, row.cursor);
+        const busy=workers.get(key);
+        const event = channel.groupQueueEvent(grant,row.room_id,Math.max(row.cursor,busy?.seq??0));
         if (!event) continue;
-        workers.set(key, runGroup(row, event).catch(async err => {
+        if(busy){backlog.add(row.room_id);continue;}
+        const task=monitor.begin(event,row.epoch);
+        const job=runGroup(row, event,task).finally(task.end).catch(async err => {
           if (!signal.aborted) console.error('codex_group_queue_retry',failureText(err));
           await delay(3000, undefined, { signal }).catch(() => {});
-        }).finally(() => workers.delete(key)));
+        }).finally(() => workers.delete(key));
+        job.seq=event.seq;
+        workers.set(key,job);
       }
+      try { monitor.sample(registeredRooms,backlog); } catch { monitor.close(); }
       for (const row of routes.all()) {
         const key = row.route_key;
         if (workers.has(key) || !grant.accounts.includes(row.account_id)) continue;
@@ -303,5 +315,5 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
       }
       await delay(1000, undefined, { signal }).catch(() => {});
     }
-  } finally { await Promise.allSettled(workers.values()); db.close(); }
+  } finally { monitor?.close(); await Promise.allSettled(workers.values()); db.close(); }
 }

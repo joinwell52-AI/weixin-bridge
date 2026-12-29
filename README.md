@@ -97,7 +97,7 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.11 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.11/weixin-bridge-mcp-0.3.11.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.11)。
+- **离线安装包** — [下载 0.3.12 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.12/weixin-bridge-mcp-0.3.12.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.12)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **MCP 目录** — [魔搭 MCP 广场](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **开源项目清单** — [中国独立开发者项目列表（程序员版）](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
@@ -122,6 +122,23 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
 ## 版本更新
+
+<details>
+<summary><strong>0.3.12 · 任务监控与 MCP 自动重载</strong></summary>
+
+### 电脑端任务监控
+
+在电脑上对 AI 说 **微信桥设置**，打开 **任务监控**。比如一份个人报表还在生成，群聊里另一项任务正在等审批。点「等待审批」就能找到需要处理的对话，无需逐条切换微信线路。
+
+- 按微信账号和任务状态筛选个人、群聊线路，查看本轮耗时和最近确认时间。状态包括正在执行、等待审批、需电脑确认、排队中、空闲和状态未知。宿主没有提供可靠进度时，页面会显示未知。
+- 选择每 5、10、30 秒刷新或手动刷新。打开「本页状态提醒」，可在页面上看到审批和执行结束提醒。微信通知单独配置。
+- 「最近异常」从近 24 小时的最近 100 条续聊记录中查找异常。点击「查看续聊诊断」进一步排查。
+
+### MCP 自动重载
+
+首次从旧版升级后，在宿主里重新加载一次微信桥 MCP，让常驻启动器生效。此后在原目录升级时，启动器校验新版工具清单并切换，当前对话保持连接。正在执行的调用由旧版完成，不会重复提交。新版加载失败时继续使用可用的旧版。更换安装路径、更新启动器本身或恢复已断开的连接仍需宿主重载。
+
+</details>
 
 <details>
 <summary><strong>0.3.11 · 在工作台查看每个对话的任务状态</strong></summary>
@@ -216,6 +233,8 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 微信桥安装时自动带上即页 0.11.0。直接在微信要一份只读看板，手机上就能查看指标、图表和明细表，可选七种主题。无需另装即页。
 
 **自动升级**　Windows 专用安装目录 Weixin-Bridge-App 默认每 6 小时检查一次。微信桥版本不变时，也会检查即页 latest 是否有新版。空闲时在临时目录校验包完整性，测试看板、表单回读、商品核价和账号隔离。测试失败保留当前版本，通过后自动切换，重启健康检查失败会回退。发「微信桥版本」查看，发「更新微信桥」立即请求检查。关闭自动更新、全局 npm 或自行部署的用户需自行更新。
+
+**升级后的 MCP 连接**　首次从旧版本换到常驻启动器时，需要让宿主重新加载一次微信桥 MCP。此后在原目录升级，启动器保持当前连接，校验新版工具清单后自动切换。已开始的工具调用由旧版收尾，不会自动重发。后台重启期间新调用可能短暂等待。新版加载失败会保留可用的旧版。已打开的设置页如失效，请再说「微信桥设置」。更换安装路径、更新启动器本身或恢复已断开的连接仍需宿主重载。
 
 Native dashboards, seven themes and automatic Instant Page patch updates on managed Windows installs. [English guide](https://github.com/joinwell52-AI/weixin-bridge/blob/main/README.en.md).
 
@@ -581,7 +600,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.11) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.12) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -589,7 +608,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.11'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.12'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

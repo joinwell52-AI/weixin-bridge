@@ -58,7 +58,14 @@ export function desktopSnapshot(home, key) {
     const queued = !!queue.prepare('SELECT 1 FROM queued_items WHERE thread_id=? LIMIT 1').get(key);
     const last = statSync(path);
     if (before !== version() || first.size !== last.size || first.mtimeMs !== last.mtimeMs) return;
-    if (row.status === 'inProgress') return {turn:row.turn_id, offset:row.offset, active:true, updatedAt:Math.floor(last.mtimeMs)};
+    if (row.status === 'inProgress') {
+      let startedAt;
+      try {
+        const start = history.prepare('SELECT started_at FROM thread_turns WHERE thread_id=? AND turn_id=?').get(key,row.turn_id)?.started_at;
+        if (Number.isSafeInteger(start) && start > 0 && start*1000 <= Date.now()) startedAt=start*1000;
+      } catch { /* Older hosts omit this field. */ }
+      return {turn:row.turn_id, offset:row.offset, active:true, updatedAt:Math.floor(last.mtimeMs),startedAt,queued};
+    }
     if (['completed','failed','interrupted'].includes(row.status) && row.end === row.offset)
       return {turn:row.turn_id, state:queued?'queued':'idle'};
   } catch { /* Optional host schema, unavailable or busy. */ }

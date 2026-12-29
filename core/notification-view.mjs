@@ -23,7 +23,7 @@ export const noticeStyle=`#taskPanel .task-group{margin:20px 0}#taskPanel h3,#ta
 #noticeMsg{margin:12px 0;overflow-wrap:anywhere;color:#006759}
 #noticeMsg.error{color:#a6371e}#notice .grid>*{min-width:0}
 `;
-export const noticePanel=managed=>`<div class="tabs"><button id="relayTab" aria-pressed="true">转发服务</button><button id="noticeTab" aria-pressed="false">主动通知</button><button id="linksTab" aria-pressed="false">链接管理</button>${managed?'<button id="deskTab" aria-pressed="false">个人工作台</button><button id="hostTab" aria-pressed="false">宿主管理</button><button id="queueTab" aria-pressed="false">续聊诊断</button>':""}</div>
+export const noticePanel=managed=>`<div class="tabs"><button id="relayTab" aria-pressed="true">转发服务</button><button id="noticeTab" aria-pressed="false">主动通知</button><button id="linksTab" aria-pressed="false">链接管理</button>${managed?'<button id="monitorTab" aria-pressed="false">任务监控</button><button id="deskTab" aria-pressed="false">个人工作台</button><button id="hostTab" aria-pressed="false">宿主管理</button><button id="queueTab" aria-pressed="false">续聊诊断</button>':""}</div>
 <section id="queuePanel" hidden><h2>个人线路 · 续聊与投递</h2>
 <p>最多显示最近 100 条新记录。编号与桌面 WXBR 回执对应。平台受理不代表已读，异常提示送达也不代表任务完成。</p>
 <label>线路编号<select id="queueRoute"><option value="">全部线路</option></select></label>
@@ -158,6 +158,10 @@ if($('queueTab')){
  $('queueRefresh').onclick=loadQueueDiagnostics;
 }
 function switchTab(on){
+ if($('monitorTab')){
+  $('monitorPanel').hidden=on!=='monitor';
+  $('monitorTab').setAttribute('aria-pressed',String(on==='monitor'));
+ }
  if($('queueTab')){$('queuePanel').hidden=on!=='queue';$('queueTab').setAttribute('aria-pressed',String(on==='queue'))}
 
  if($('hostTab')){

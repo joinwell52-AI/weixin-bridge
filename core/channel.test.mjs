@@ -1569,9 +1569,28 @@ test('Codex 群聊队列接收群主和成员的点名，只回群一次，忽�
   channel.commitBatch('training','','a',[{...message('a'),time:Date.now()+1,text:'@小桥 在吗亲'}]);
   channel.commitBatch('other','','b',[{...message('b','person-b'),text:'大家好'},{...message('c','person-b'),text:'@小桥 天气不好'}]);
   registerGroupQueue(db,owner,room.room_id,target);
+  const {addTaskStatus}=await load('adapters/conversation/task-status.mjs');
+  const snapshot=(id,epoch=channel.account(id).epoch,now=Date.now())=>{
+    const c={name:room.route_key};
+    addTaskStatus(db,id,epoch,[c],undefined,now);
+    return c.taskStatus;
+  };
+  const observed=[];
   running=watchDesktopQueues({channel,grant,directory,signal:stop.signal,resolveTarget:async id=>{assert.equal(id,target.sessionId);return target;},
-    ask:async(to,input,opts)=>{seen.push([input,opts.eventId]);opts.onQueued();if(seen.length===1){opts.onGeneratedImage(generatedPng);opts.onGeneratedImage(generatedPng);}return '收到'+seen.length;}});
-  for(let i=0;i<40 && seen.length<2;i++) await delay(100);
+    ask:async(to,input,opts)=>{seen.push([input,opts.eventId]);opts.onQueued();if(seen.length===1){
+      await delay(1150);
+      observed.push(snapshot('training'),snapshot('other'));
+      opts.onTaskSnapshot('test','running');
+      await delay(1150);
+      observed.push(snapshot('other'),snapshot('training','stale'),snapshot('training',owner.epoch,Date.now()+16000));
+      opts.onGeneratedImage(generatedPng);opts.onGeneratedImage(generatedPng);}return '收到'+seen.length;}});
+  for(let i=0;i<90 && seen.length<2;i++) await delay(100);
+  assert.deepEqual(observed.map(r=>r?.state),['queued','queued','running',undefined,'unknown']);
+  assert.equal(observed[2].hasQueue,true);
+  assert.equal(typeof observed[2].startedAt,'number');
+  assert.equal(JSON.stringify(observed).includes('在吗亲'),false);
+  for(let i=0;i<30 && snapshot('other')?.state!=='idle';i++) await delay(100);
+  assert.equal(snapshot('other').state,'idle');
   assert.equal(seen.length,2); assert.match(seen[0][0],/只读公开联网搜索/);assert.match(seen[0][0],/在吗亲/u);assert.match(seen[1][0],/天气不好/u);
   assert.ok(seen[0][1] && seen[0][1]!==seen[1][1]);
   for(const id of grant.accounts){

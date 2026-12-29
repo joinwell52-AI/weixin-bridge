@@ -101,7 +101,7 @@ If you get stuck, tell us which client you used and which step failed.
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.3.11](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.11/weixin-bridge-mcp-0.3.11.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.11).
+- **Offline package** — [Download 0.3.12](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.12/weixin-bridge-mcp-0.3.12.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.12).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **MCP directories** — [ModelScope](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **Community lists** — [Chinese Independent Developers](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
@@ -126,6 +126,23 @@ Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s
 [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
 
 ## Release notes
+
+<details>
+<summary><strong>0.3.12 · Task monitor and automatic MCP reload</strong></summary>
+
+### Desktop task monitor
+
+Ask your AI on the computer to **open Weixin Bridge settings** and select **Task monitor** (任务监控). If a personal report is running while a group task awaits approval, select **Waiting for approval** to find the conversation that needs attention without switching WeChat routes.
+
+- Filter personal and group routes by WeChat account and status. Each row shows elapsed time and the last confirmed update. States include running, waiting for approval, desktop confirmation required, queued, idle and unknown. Missing or stale host data appears as unknown.
+- Refresh manually or every 5, 10 or 30 seconds. Enable on-page alerts for approvals and task completion. WeChat notifications have separate settings.
+- Recent issues checks the latest 100 conversation records within the past 24 hours. Open conversation diagnostics to investigate.
+
+### Automatic MCP reload
+
+When upgrading from the old entry point, reload Weixin Bridge MCP once in your host to activate the persistent launcher. Subsequent in-place updates keep the conversation connected. The launcher validates the new tool list before switching. Existing calls finish on the previous worker without replay. If the new worker fails to load, the previous working version stays available. Changing the install path, replacing the launcher itself or restoring a closed connection still requires a host reload.
+
+</details>
 
 <details>
 <summary><strong>0.3.11 · See what each conversation is doing</strong></summary>
@@ -220,6 +237,8 @@ Includes Instant Page 0.11.0. Managed Windows installations can upgrade to newer
 Installing the bridge brings in Instant Page 0.11.0. No separate installation is required.
 
 **Updates** — Managed Windows installations in Weixin-Bridge-App check every six hours by default. Even when the bridge is current, the updater checks whether npm latest is a newer stable release. It waits for idle time, stages the package, checks integrity, dashboards, form readback, product pricing and account isolation, activates only on success, and rolls back if restart health checks fail. Send `/bridge version` for status or `/bridge update` to check now. Global npm installs, self-managed deployments and installations with automatic updates disabled require manual updates.
+
+**MCP connections during updates**  Reload the Weixin Bridge MCP server in your host once when moving from the old entry point to the persistent launcher. Subsequent in-place upgrades keep the connection open. The launcher checks the new tool list before switching, lets existing calls finish on the previous worker and never replays them. New calls may wait briefly while the service restarts. If loading fails, the previous worker stays available. Reopen settings if the old page expires. Changing the installation path, replacing the launcher itself or recovering a closed connection still requires a host reload.
 
 To create a dashboard, call `weixin_create_form` with the original event, title and dashboard. The read-only link returns to the originating chat with the usual form expiry. Do not forward sensitive links. Choose default, blue, mono, glass, dark, neo or editorial. Use rows for a table of strings in column order. Keep dashboard requests separate from register, review and product requests.
 
@@ -534,7 +553,7 @@ The first two options preserve accounts, group membership, other hosts’ routes
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.11), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.12), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -542,7 +561,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.11'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.12'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

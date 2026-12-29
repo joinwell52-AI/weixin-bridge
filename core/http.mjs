@@ -14,7 +14,7 @@ export function createChannelServer(channel, grants, shutdownSignal) {
       response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       response.end(JSON.stringify(data));
     };
-    if (request.method !== 'POST' || !['/v1/tools','/v1/operation-approval'].includes(request.url)) return send(404, { code: 'not_found' });
+    if (request.method !== 'POST' || !['/v1/tools','/v1/operation-approval','/v1/task-monitor'].includes(request.url)) return send(404, { code: 'not_found' });
     const auth = request.headers.authorization;
     const host = auth?.startsWith('Bearer ') && credentials.get(digest(auth.slice(7)));
     if (!host || request.headers.origin) return send(403, { code: 'scope_denied' });
@@ -28,6 +28,10 @@ export function createChannelServer(channel, grants, shutdownSignal) {
         chunks.push(chunk);
       }
       const { name, args } = JSON.parse(Buffer.concat(chunks).toString('utf8')) ?? {};
+      if(request.url==='/v1/task-monitor'){
+        if(host.id!=='local')return send(403,{code:'scope_denied'});
+        return send(200,channel.monitor(host));
+      }
       if(request.url==='/v1/operation-approval'){
         const disconnect=new AbortController();
         response.once('close',()=>disconnect.abort());

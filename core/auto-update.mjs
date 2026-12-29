@@ -95,6 +95,7 @@ export async function prepare(base, version, integrity, patch) {
     if (manifest.name !== pkg || manifest.version !== version) throw Error('wrong_package');
     await run(process.execPath, [join(folder, 'core', 'service.mjs'), '--help'], { ...opts, timeout: 15000 });
     await run(process.execPath, ['--check', join(folder, 'core', 'server.mjs')], opts);
+    await run(process.execPath,[fileURLToPath(new URL('./mcp-check.mjs',import.meta.url)),folder],{...opts,timeout:20000});
     if (!manifest.dependencies?.[ipm]) throw Error('page_missing');
     {
       const page = read(join(stage, 'package-lock.json')).packages['node_modules/' + ipm];

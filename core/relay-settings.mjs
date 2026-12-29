@@ -130,6 +130,18 @@ export async function openRelaySettings({registry,windowId,approvalTicket,showHo
         if(!info.directory)fail('请先选定共享配置。');
         if(!info.managerAccess && !['status','links-list','notify-list'].includes(action))fail('请从主管理端打开微信桥设置。');
       }
+      if(registry && action==='task-monitor'){
+        const env=readDefaultProfile({WX_MCP_DATA_DIR:directory});
+        if(!env?.WX_MCP_TOKEN || !/^\d{1,5}$/.test(env.WX_MCP_PORT))fail('未连接微信桥后台。');
+        const r=await fetch('http://127.0.0.1:'+Number(env.WX_MCP_PORT)+'/v1/task-monitor',{
+          method:'POST',redirect:'error',signal:AbortSignal.timeout(3500),
+          headers:{authorization:'Bearer '+env.WX_MCP_TOKEN,'content-type':'application/json'},body:'{}'
+        });
+        if(!r.ok)fail('暂时无法读取任务状态，请检查微信桥后台。');
+        const data=await r.json();
+        if(!registry.status().managerAccess || registry.directory!==directory)fail('请从主管理端重新打开。');
+        return reply(200,data);
+      }
       if(registry && action==='queue-diagnostics')return reply(200,queueDiagnostics(directory,config));
       if(action==='status')return reply(200,status(directory));
       if(busy)fail('正在执行其他操作，请稍候。');

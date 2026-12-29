@@ -12,6 +12,7 @@ import {notificationSchema,notificationSource,notificationLabels,notificationPol
 import { collaborationPlan, groupBudget, quotaLimit, progressText } from './group-policy.mjs';
 import { groupDocument } from './group-document.mjs';
 import { DatabaseSync } from 'node:sqlite';
+import {addTaskStatus,monitorActivity} from '../adapters/conversation/task-status.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { mediaLimit, exportMedia, fetchMedia, imageSuffix, snapshotMedia, validFileName } from './media.mjs';
@@ -488,14 +489,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     }
     return peers;
   }
-  function listActiveRoutes(epoch, now = Date.now(), accountId) {
+  function listActiveRoutes(epoch, now = Date.now(), accountId, limit=20) {
     const windowRoutes = list(
-      'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT 20',
-      epoch, now
+      'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT ?',
+      epoch, now, limit
     ).filter(({ label, route_key }) => safeLabel(label) && !route_key.startsWith('room:') &&
       get('SELECT account_id FROM personal_routes WHERE route_key=?', route_key)?.account_id === accountId);
     const joinedRooms = accountId
-      ? list(`SELECT r.* FROM rooms r JOIN room_members m ON m.room_id=r.room_id WHERE m.account_id=? ORDER BY r.name, r.room_id LIMIT 20`, accountId)
+      ? list(`SELECT r.* FROM rooms r JOIN room_members m ON m.room_id=r.room_id WHERE m.account_id=? ORDER BY r.name, r.room_id LIMIT ?`, accountId,limit)
       : [];
     const routes = [];
     for (const room of joinedRooms) {
@@ -1793,6 +1794,26 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           }
         }
       }
+    },
+    monitor(host) {
+      if (host.id !== 'local') throw new RequestError('scope_denied');
+      const now=Date.now(),rows=[];
+      for (const id of host.accounts) {
+        const a=account(id);
+        if (!a?.active) continue;
+        const {epoch}=a;
+        const chats=listActiveRoutes(epoch,now,id,-1).map(r=>({name:r.route_key,label:r.label}));
+        if (get("SELECT 1 FROM sqlite_master WHERE name='codex_queue_routes'"))
+          addTaskStatus(db,id,epoch,chats,approvals.reviewDetail,now);
+        for (const {name,label,taskStatus:s} of chats) {
+          const line=createHash('sha256').update(JSON.stringify([epoch,name])).digest('hex').slice(0,12);
+          const online=status.get(id)==='online';
+          const info=online && s ? s : {state:'unknown',lastConfirmedAt:s?.lastConfirmedAt};
+          rows.push({line,label,id,account:preferredName(epoch)||id,online,supported:!!s,...info,
+            ...monitorActivity(id,epoch,name,info.state)});
+        }
+      }
+      return {now,rows};
     },
     invoke(host, name, args, generated, task) {
       if (name === 'weixin_channel_status') {
