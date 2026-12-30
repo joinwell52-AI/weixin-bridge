@@ -34,6 +34,24 @@ const escape = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[char]));
 const visibleName = name => validFileName(name) && !name.startsWith('.') && name.isWellFormed();
+function availableName(folder, original) {
+  const extension = extname(original);
+  const stem = original.slice(0, original.length - extension.length);
+  for (let n = 0; n <= numberOfFiles; n++) {
+    const suffix = '-' + n + extension;
+    const name = n === 0 ? original : stem.slice(0, Math.max(0, 120 - suffix.length)).replace(/[\uD800-\uDBFF]$/u, '') + suffix;
+    if (!visibleName(name)) break;
+    if (!lstatSync(join(folder, name), { throwIfNoEntry: false })) return name;
+  }
+  throw new RequestError('file_name_conflict');
+}
+
+function modifiedTime(date) {
+  const pad = n => String(n).padStart(2, '0');
+  return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+    ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+}
+
 const typeByImage = { '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const textExtensions = new Set(['.txt', '.md', '.markdown', '.csv']);
 const previewExtensions = new Set([...Object.keys(typeByImage), '.jpeg', '.pdf', '.html', '.htm', ...textExtensions]);
@@ -74,6 +92,7 @@ async function write(url, name, body, record) {
     headers: { 'X-WXBR-File': encodeURIComponent(name), 'X-WXBR-CSRF': form.dataset.csrf,
       ...(body && { 'Content-Type': 'application/octet-stream' }), ...(record && { 'X-WXBR-Record': record }) }
   });
+  if (body && result.ok) return { name: await result.text() };
   return result.ok ? '' : await result.text() || (body ? form.dataset.failed : form.dataset.renameFailed);
 }
 
@@ -97,8 +116,9 @@ form.addEventListener('submit', async event => {
     item.message.textContent = '';
     try {
       const error = await write(form.action, item.name.value, item.file);
-      if (error) item.message.textContent = error;
+      if (typeof error === 'string') item.message.textContent = error;
       else {
+        item.name.value = error.name;
         succeeded++;
         item.saved = true;
         item.message.textContent = form.dataset.uploaded;
@@ -547,7 +567,7 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
   function index(res, share, key, nonce) {
     const url = base(share);
     const groups = folders(key).map(({ name, folder, namespace }, index) => {
-      const items = listedFiles(folder, namespace).sort((a, b) => a.name.localeCompare(b.name, language)).slice(0, numberOfFiles);
+      const items = listedFiles(folder, namespace).sort((a, b) => a.name.localeCompare(b.name, language, { numeric: true })).slice(0, numberOfFiles);
       const rows = items.map(file => {
         const link = url + '/records/' + file.id;
         let actions = t('文件超过 ' + maxLabel, 'File exceeds ' + maxLabel);
@@ -562,7 +582,7 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
           t('新文件名（含扩展名）', 'New file name (with extension)') + '<input type="text" name="name" maxlength="120" required value="' +
           escape(file.name) + '"></label><button>' + t('保存名称', 'Save name') + '</button><small role="status"></small></form></details>' : '';
         return '<li><strong>' + escape(file.name) + '</strong><p><small>' + Math.ceil(file.info.size / 1024) +
-          ' KiB</small></p><p>' + actions + '</p>' + rename + '</li>';
+          ' KiB · ' + t('修改时间 ', 'Modified ') + modifiedTime(file.info.mtime) + '</small></p><p>' + actions + '</p>' + rename + '</li>';
       }).join('');
       const heading = index === 0 ? t('个人文件夹', 'Personal folder') : escape(name) + ' · ' + t('只读', 'Read only');
       return '<h2>' + heading + '</h2>' + (rows ? '<ul>' + rows + '</ul>' : '<p>' + t('还没有文件。', 'No files yet.') + '</p>');
@@ -694,12 +714,7 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
       }
       if (size > remaining(folder)) throw new RequestError('files_quota_exceeded');
       const originalName = visibleName(source.name) ? source.name : 'attachment.bin';
-      const extension = extname(originalName);
-      const stem = originalName.slice(0, originalName.length - extension.length);
-      const suffix = '-' + id.slice(0, 12) + extension.slice(0, 20);
-      const name = receipt?.name ?? (lstatSync(join(folder, originalName), { throwIfNoEntry: false })
-        ? stem.slice(0, 120 - suffix.length).toWellFormed().replace(/\uFFFD$/u, '') + suffix
-        : originalName);
+      const name = receipt?.name ?? availableName(folder, originalName);
 
       const data = source.copyTo ? undefined : await readDownloadedAttachment(source.path, size);
       const file = await openFile(temporary, 'wx', 0o600);
@@ -754,7 +769,7 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
     const full = () => respond(507, t('文件夹已满。', 'This folder is full.'), true);
     try {
       const folder = personalFolder(key);
-      if (fileStat(join(folder, name))) return respond(409, conflict, true);
+      const target = availableName(folder, name);
       const available = remaining(folder);
       if (available <= 0 || announced > available) return full();
       temporary = join(folder, '.' + randomUUID());
@@ -777,10 +792,10 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
       file = undefined;
       if (!bound()) { reply = () => denied(res); return; }
       if (bytes > remaining(folder)) return full();
-      await link(temporary, join(safeFolder(root, key), name));
+      await link(temporary, join(safeFolder(root, key), target));
       await unlink(temporary);
       temporary = undefined;
-      return respond(201, t('上传成功。', 'Uploaded.'));
+      return respond(201, target);
     } catch (err) {
       if (res.destroyed) return;
       return err.code === 'EEXIST'

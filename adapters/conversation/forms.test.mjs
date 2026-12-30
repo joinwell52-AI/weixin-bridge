@@ -164,7 +164,15 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     type: 'application/octet-stream', source: null })).status, 403);
   assert.equal((await upload('../outside.txt', 'forbidden')).status, 400);
   assert.equal((await upload('资料.txt', '手机上传')).status, 201);
-  assert.equal((await upload('资料.txt', '不能覆盖')).status, 409);
+  for (const n of [1, 2, 3]) {
+    const copy = await upload('资料.txt', '修改稿' + n);
+    assert.equal(copy.status, 201);
+    assert.equal(copy.body, '资料-' + n + '.txt');
+    assert.equal(await readFile(join(root, a.userKey, copy.body), 'utf8'), '修改稿' + n);
+  }
+  const copies = await visit(link, { cookie: session });
+  assert.match(copies.body, /KiB · 修改时间 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d/u);
+  for (const n of [1, 2, 3]) await rm(join(root, a.userKey, '资料-' + n + '.txt'));
   assert.equal(await readFile(join(root, a.userKey, '资料.txt'), 'utf8'), '手机上传');
   store.put(fileFolderScope, a.userKey, '指导资料', { name: '指导资料', directory: shared });
   const listing = await visit(link, { cookie: session });
@@ -237,7 +245,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.equal(saved.status, 200);
   assert.equal(saved.body.size, Buffer.byteLength('微信附件'));
   assert.equal(saved.body.attachment_id, attachment.id);
-  assert.match(saved.body.name, /^资料-[a-f0-9]{12}\.txt$/u);
+  assert.equal(saved.body.name, '资料-1.txt');
   assert.equal(await readFile(join(root, a.userKey, saved.body.name), 'utf8'), '微信附件');
   assert.equal(await readFile(join(root, a.userKey, '资料.txt'), 'utf8'), '手机上传');
   assert.deepEqual(await archive(args), saved);
