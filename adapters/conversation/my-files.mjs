@@ -337,8 +337,8 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
   }
 
   function openWorkbenchEntry(req, res, token, share) {
-    if (req.method !== 'GET' || !active(share) || share.sessionHash) return redirect(res, '/workbench');
-    return redirect(res, '/workbench#wechat', pendingCookie(token, share.expiresAt));
+    if (req.method !== 'GET' || !active(share) || share.sessionHash) return redirect(res, share.notices?'/workbench#notices-heading':'/workbench');
+    return redirect(res, share.notices?'/workbench#wechat-notices':'/workbench#wechat', pendingCookie(token, share.expiresAt));
   }
 
   function connectWorkbench(req, res) {
@@ -451,6 +451,14 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
     if (req.method !== 'POST') return res.writeHead(405, { ...safeHeaders, allow: 'GET, POST' }).end();
     if (!connected || req.headers.origin !== share.origin ||
         !validCsrf(req.headers['x-wxbr-csrf'], csrf(auth[1], auth[2]))) return denied(res);
+    const read=req.headers['x-wxbr-read-notices'];
+    if(read!==undefined){
+      if(!/^[1-9]\d{0,15}$/.test(read))return json(400,{code:'invalid_cursor'});
+      try {
+        if(!binding.readNotifications?.(share.epoch,Number(read)))return json(409,{code:'unavailable'});
+        return res.writeHead(204,safeHeaders).end();
+      } catch { return json(503,{code:'unavailable'}); }
+    }
     const encodedRoute = req.headers['x-wxbr-select-route'];
     if (encodedRoute !== undefined) {
       if (typeof encodedRoute !== 'string' || !encodedRoute || encodedRoute.length > 720) {

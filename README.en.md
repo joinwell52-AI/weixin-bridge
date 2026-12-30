@@ -101,7 +101,7 @@ If you get stuck, tell us which client you used and which step failed.
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.3.13](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.13/weixin-bridge-mcp-0.3.13.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.13).
+- **Offline package** — [Download 0.3.14](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.14/weixin-bridge-mcp-0.3.14.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.14).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **MCP directories** — [ModelScope](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **Community lists** — [Chinese Independent Developers](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
@@ -126,6 +126,19 @@ Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s
 [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
 
 ## Release notes
+
+<details>
+<summary><strong>0.3.14 · Ninth-message reminder, unread dot, retry count and direct access to Notifications</strong></summary>
+
+**Wondering whether you missed an update?** Send `/notifications` or `我的通知` in WeChat. The private link opens your notification history directly. To check the badge first, send `/workbench` and look for **Notifications** on the home screen.
+
+- **A reminder on message nine.** The bridge counts messages accepted under the current conversation token for each WeChat account. It appends a reminder to the ninth message. Reply with any character, such as `1`. The reminder uses no extra message, and the bridge still tries to send message ten. If the ninth item is an attachment or the text is full, the reminder moves to the next text with room. The threshold is a precaution. Actual WeChat limits may vary.
+- **A red dot means new activity in the workspace.** Opening Notifications clears the dot for that account across devices, including when you follow the direct link. Older records do not light up the badge on upgrade.
+- **The retry count stays visible after you read.** If you see “1 awaiting retry”, send `/notifications` in WeChat. When WeChat supplies a fresh token, the bridge retries the queued message. The count drops when WeChat accepts it. Refreshing the webpage alone cannot renew the token.
+
+**Desktop WeChat test**　Message nine included the reminder. Message eleven returned `-2` and entered the queue. Sending `我的通知` triggered the retry, cleared the pending count and returned a direct link to Notifications.
+
+</details>
 
 <details>
 <summary><strong>0.3.13 · Automatic queuing and retry for missed notifications</strong></summary>
@@ -412,7 +425,7 @@ Ask your desktop AI to open Weixin Bridge settings. Under **主动通知** (Proa
 
 - **Defaults** include task completion, scheduled reports, alerts, approval requests and attachments. Progress updates and quiet hours start off.
 - **Per-account controls** let you customize the policy with **自定义**. Clear it and save to restore defaults. Turning notifications off preserves custom settings and leaves normal chat available. Upgrades preserve previous sender permissions until you change them.
-- **My notifications** in the mobile workspace shows enabled categories, quiet hours and the five latest delivery states. The source appears when the sender supplies a route ID. Change permissions on the computer.
+- **Notifications** opens directly from `/notifications`. Check enabled categories, quiet hours and up to 20 delivery records, with pending retries first. Use `/workbench` to check the unread dot and retry count before opening the list. The source appears when the sender supplies a route ID. Change permissions on the computer.
 
 Send a personal message first, then use **发送测试通知** (Send test notification) and check WeChat. Quiet hours use the computer clock and defer delivery. Your host schedules jobs and the bridge delivers them. Platform acceptance does not confirm receipt.
 
@@ -568,7 +581,7 @@ The first two options preserve accounts, group membership, other hosts’ routes
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.13), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.14), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -576,7 +589,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.13'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.14'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

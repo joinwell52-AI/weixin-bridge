@@ -171,6 +171,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       reply TEXT, state TEXT NOT NULL, reconciliation TEXT,
       UNIQUE(epoch,host,request_id)
     );
+    CREATE TABLE IF NOT EXISTS personal_send_count (
+      epoch TEXT PRIMARY KEY, seq INTEGER NOT NULL, accepted INTEGER NOT NULL, reminded INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS notification_errors (
       delivery_id TEXT NOT NULL REFERENCES deliveries(delivery_id) ON DELETE CASCADE,
       attempt INTEGER PRIMARY KEY, at INTEGER NOT NULL, code TEXT NOT NULL, context_seq INTEGER NOT NULL
@@ -2161,6 +2164,17 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           ?approvals.prepareDelivery(item.request_id,row.epoch,target):undefined;
         if(approval===false)continue;
         if(approval)body=body.replace(/\d+ 秒内未处理，将转回电脑审批。$/u,approval.remaining+' 秒内未处理，将转回电脑审批。');
+        // A late reply may still use an older token. It must not consume the
+        // current personal context's reminder budget, even within one batch.
+        const latestPersonal=!roomReply && get(personalContext,row.epoch);
+        const turn=latestPersonal && latestPersonal.token===(approval?.token??target?.token) && latestPersonal;
+        const count=turn && get('SELECT accepted,reminded FROM personal_send_count WHERE epoch=? AND seq=?',row.epoch,turn.seq);
+        let remind=false;
+        if(count?.accepted>=8 && !count.reminded && !attachment && body){
+          const hint=t('\n\n【微信桥】为继续接收通知，请回复任意字符（如 1）。',
+            '\n\n[Weixin Bridge] Reply with any character to keep receiving notifications.');
+          if(body.length+hint.length<=4000){body+=hint;remind=true;}
+        }
         save('sending');
         let rejected,network;
         const proactive=!item.reply&&!roomReply&&!isBindingWelcome;
@@ -2172,6 +2186,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         try {
           const state = await transport.send({ onRejected: (code,detail) => { rejected = code;network=detail; }, id: item.delivery_id, peer: row.peer, token: approval?.token??target?.token, body,
             ...(attachment && { attachment }) });
+          if(turn && state==='accepted'){
+            run('INSERT OR REPLACE INTO personal_send_count(epoch,seq,accepted,reminded) VALUES(?,?,?,?)',
+              row.epoch,turn.seq,(count?.accepted??0)+1,remind?1:(count?.reminded??0));
+          }
           if(approval){
             const retry=approval.finish(state,rejected,network);
             if(retry){save('queued',retry);continue;}

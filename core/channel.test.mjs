@@ -2218,6 +2218,10 @@ test('proactive rejection persists across restart, waits for fresh personal cont
   const {conversation_id}=invoke('weixin_read_events').events[0];
   const {delivery_id}=invoke('weixin_send_message',{conversation_id,request_id:'notify',content:{type:'text',text:'report'}});
   const status=()=>invoke('weixin_delivery_status',{delivery_id});
+  const {notificationProfile,readNotifications}=await import('./notifications.mjs');
+  const reader=new DatabaseSync(file);
+  const epoch=ch.account('training').epoch;
+  const info=()=>notificationProfile(reader,'training',epoch);
   const writes=[];
   const drain=()=>ch.drain('training',{send:async item=>{
     writes.push([item.id,item.token]);
@@ -2227,6 +2231,11 @@ test('proactive rejection persists across restart, waits for fresh personal cont
   await drain();
   assert.equal(status().state,'queued');
   assert.equal(status().last_notification_error.code,'0_-2');
+  assert.equal(info().pendingResend,1);
+  assert.ok(info().unreadThrough);
+  readNotifications(reader,'training',epoch,info().unreadThrough);
+  assert.equal(info().unreadThrough,0);
+  assert.equal(info().pendingResend,1);
   ch.close();ch=openChannel(file);
   await drain();
   ch.commitBatch('training','c1','c2',[{...message('2'),token:'opaque-1'}]);
@@ -2234,7 +2243,40 @@ test('proactive rejection persists across restart, waits for fresh personal cont
   assert.equal(writes.length,1);
   ch.commitBatch('training','c2','c3',[message('3')]);
   await drain();await drain();
+  assert.equal(info().pendingResend,0);
+  assert.equal(info().unreadThrough,0);
+  reader.close();
   assert.deepEqual(writes,[[delivery_id,'opaque-1'],[delivery_id,'opaque-3']]);
   assert.equal(status().state,'accepted');
   assert.equal(status().last_notification_error.code,'0_-2');
+});
+
+test('ninth personal packet carries one reminder across restart, new messages reset it', async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'wxbr-ninth-'));
+  const file=join(dir,'test.sqlite');
+  let ch=openChannel(file,{language:'zh-CN'});
+  t.after(async()=>{ch.close();await rm(dir,{recursive:true,force:true});});
+  ch.bind('training','bot-a','person-a');
+  ch.commitBatch('training','','c1',[message('1')]);
+  const invoke=(name,args={})=>ch.invoke(training,name,{account_id:'training',...args});
+  const first=invoke('weixin_read_events').events[0];
+  const sent=[];
+  const push=async(i,reply=false,text='hello')=>{
+    invoke('weixin_send_message',{conversation_id:first.conversation_id,request_id:'msg-'+i,
+      ...(reply?{reply_to:first.event_id}:{}),content:{type:'text',text}});
+    await ch.drain('training',{send:async item=>{sent.push(item.body);return 'accepted';}},grants);
+  };
+  for(let i=1;i<=8;i++)await push(i,i%2===0);
+  ch.close();ch=openChannel(file,{language:'zh-CN'});
+  await push(9);await push(10);
+  assert.equal(sent.length,10);
+  assert.deepEqual(sent.map((x,i)=>x.includes('任意字符')?i+1:0).filter(Boolean),[9]);
+  ch.commitBatch('training','c1','c2',[message('2')]);
+  await push('late',true);
+  assert.equal(sent.pop(),'hello');
+  for(let i=11;i<=18;i++)await push(i);
+  await push(19,false,'a'.repeat(4000));
+  await push(20);await push(21);
+  assert.equal(sent[18].length,4000);
+  assert.deepEqual(sent.map((x,i)=>x.includes('任意字符')?i+1:0).filter(Boolean),[9,20]);
 });

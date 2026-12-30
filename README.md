@@ -97,7 +97,7 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.13 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.13/weixin-bridge-mcp-0.3.13.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.13)。
+- **离线安装包** — [下载 0.3.14 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.14/weixin-bridge-mcp-0.3.14.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.14)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **MCP 目录** — [魔搭 MCP 广场](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **开源项目清单** — [中国独立开发者项目列表（程序员版）](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
@@ -122,6 +122,19 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
 ## 版本更新
+
+<details>
+<summary><strong>0.3.14 · 第 9 条提醒、未读红点和待补发数量，微信直达「我的通知」</strong></summary>
+
+**微信里多久没收到通知了？** 发「我的通知」，点开微信桥返回的专属链接，就能直接查看通知的来源和投递状态。想先看有没有新消息，发「工作台」，看首页的「我的通知」。
+
+- **第 9 条提醒。** 同一微信账号使用当前会话凭据连续发出消息时，微信桥会在第 9 条消息末尾附上回复提示。回复任意字符（例如 `1`）即可。提示不单独占一条消息，第 10 条仍会尝试发送。遇到附件或正文空间不足，提示顺延到下一条能放下它的文字消息。9 是提醒阈值，微信实际接受多少条可能变化。
+- **红点表示还没在工作台查看。** 升级后有新通知，首页图标右上角会显示红点。打开通知页后，同一账号的红点会消失。直接从微信打开「我的通知」也算查看。升级前的历史记录不会全部点亮红点。
+- **待补发数量单独计算。** 如果首页显示「1 条待补发」，打开通知页只会清除红点。回到微信发「我的通知」，微信提供新凭据后，微信桥会尝试补发，平台受理后数量随之减少。仅刷新网页不会更新微信凭据。
+
+**实测**　在 PC 微信连续测试中，第 9 条带提醒，第 11 条收到 `-2` 后排队。发送「我的通知」后，原消息自动补发，工作台待补发数量归零，同时收到通知页入口。
+
+</details>
 
 <details>
 <summary><strong>0.3.13 · 主动通知失败自动排队，收到新消息后补发</strong></summary>
@@ -441,7 +454,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 - **全局默认** 初始接收任务完成、定时汇报、异常提醒、审批确认以及图片和文件。任务进度和免打扰初始关闭。
 - **按账号调整** 打开「自定义」可单独设置。取消自定义并保存，恢复全局默认。关闭主动通知会保留自定义内容，普通聊天照常收发。升级后原有专用授权保持原范围，直到你主动修改。
-- **手机查看** 在微信发「工作台」，打开「我的通知」，查看接收类型、免打扰和最近五条通知的投递状态。提供来源线路的通知会显示线路名称。权限只在电脑端修改。
+- **手机查看** 发「我的通知」直达通知页，查看接收类型、免打扰和最多 20 条通知的投递状态，待补发项优先显示。发「工作台」可先看未读红点和待补发数量。提供来源线路的通知会显示线路名称。权限只在电脑端修改。
 
 先在个人线路发一条消息，再用电脑上的「发送测试通知」核对收件。免打扰按电脑时间计算，期间的通知会排队。定时任务由宿主安排，微信桥负责投递。平台受理后仍需在微信确认收件。
 
@@ -615,7 +628,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.13) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.14) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -623,7 +636,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.13'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.14'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

@@ -57,6 +57,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
       return true;
     },
     find(code) {
+      if(id==='a'&&code==='888888888888')return [{id:code,epoch:this.epoch,conversation:'chat-a',text:'我的通知'}];
       if (code === marker) return [{ id: this.epoch, epoch: this.epoch, conversation: 'chat-' + id }];
       if (id === 'a' && ['333333333333', '444444444444', '555555555555'].includes(code)) {
         const attachments = code === '444444444444' ? [attachment, { id: 'attachment-b', type: 'file' }] : [attachment];
@@ -71,7 +72,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
       }
       assert.equal(tool, 'weixin_send_message');
       assert.equal(args.conversation_id, 'chat-' + id);
-      assert.equal(args.reply_to, this.epoch);
+      assert.equal(args.reply_to, args.content.title==='打开我的通知'?'888888888888':this.epoch);
       delivered.set(id, args.content.url);
       return { delivery_id: args.request_id, state: 'accepted' };
     }
@@ -97,7 +98,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     method: 'POST', headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
     body: JSON.stringify({ event: marker })
   });
-  const visit = (path, { method = 'GET', cookie, body, type, source = origin, filename, record, range, ifRange, csrf, connect, route, renew, roomAction } = {}) => new Promise((resolve, reject) => {
+  const visit = (path, { method = 'GET', cookie, body, type, source = origin, filename, record, range, ifRange, csrf, connect, route, renew, read, roomAction } = {}) => new Promise((resolve, reject) => {
     const req = request({ hostname: '127.0.0.1', port: publisher.browser.address().port, path, method, headers: {
       host: new URL(origin).host, ...(cookie && { cookie }),
       ...(method === 'POST' && { ...(source !== null && { origin: source }), ...(type && { 'content-type': type }) }),
@@ -106,6 +107,7 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
       ...(csrf && { 'x-wxbr-csrf': csrf }), ...(connect && { 'x-wxbr-connect': '1' }),
       ...(renew && {'x-wxbr-visit':'1'}),
       ...(roomAction && { 'x-wxbr-room-action': '1' }),
+      ...(read && { 'x-wxbr-read-notices': read }),
       ...(route && { 'x-wxbr-select-route': encodeURIComponent(route) }),
       ...(range && { range }), ...(ifRange && { 'if-range': ifRange })
     } }, async res => {
@@ -410,6 +412,9 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     cookie: codeCookie(await claim(reopened.headers.location, codeCookie(reopened)))
   })).body, /资料.txt/);
 
+  const notices = await issue('888888888888', '/v1/workbench/open');
+  assert.equal(notices.status,200);
+  assert.equal((await visit(new URL(delivered.get(a.id)).pathname)).headers.location,'/workbench#wechat-notices');
   const workspace = await issue('111111111111', '/v1/workbench/open');
   assert.equal(workspace.status, 200);
   assert.equal((await workspace.json()).state, 'accepted');
@@ -442,6 +447,13 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
   assert.equal((await visit(workspacePath)).headers.location, '/workbench');
   const ownProfile = JSON.parse((await visit('/workbench/profile', { cookie: device })).body);
   assert.equal(ownProfile.preferredName, '用户-a');
+  const reads=[];
+  a.readNotifications=(epoch,through)=>{reads.push([epoch,through]);return true;};
+  const mark=(csrf,read)=>visit('/workbench/profile',{method:'POST',cookie:device,csrf,read});
+  assert.equal((await mark('wrong','12')).status,403);
+  assert.equal((await mark(ownProfile.csrf,'-1')).status,400);
+  assert.equal((await mark(ownProfile.csrf,'12')).status,204);
+  assert.deepEqual(reads,[[a.epoch,12]]);
   const staleCreate = await visit('/workbench/profile', {
     method: 'POST', cookie: device, csrf: ownProfile.csrf, roomAction: true, type: 'application/json',
     body: JSON.stringify({ action: 'create', name: 'old mobile page' })

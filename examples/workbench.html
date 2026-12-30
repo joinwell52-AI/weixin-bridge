@@ -122,7 +122,9 @@
     .desk-active a{color:#fff;flex:none;padding:6px 13px;border-radius:20px;background:#ffffff24;text-decoration:none}
     .desk-active strong{display:block;overflow-wrap:anywhere}.desk-active small{color:#b8ded4}
     #desk-home h2{margin:22px 0 10px;font-size:16px}.desk-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(104px,100%),1fr));margin-bottom:18px}
-    .desk-tile{display:flex;align-items:center;flex-direction:column;text-align:center;text-decoration:none;padding:14px 4px;border-radius:15px;background:white;border:1px solid var(--line);font-size:14px;overflow-wrap:anywhere;color:var(--ink);min-width:0}
+    .desk-tile.has-unread::after{content:"";position:absolute;top:10px;left:calc(50% + 13px);width:11px;height:11px;border:2px solid white;border-radius:50%;background:#e63243}
+    .desk-tile .retry-count{color:#9a4200;background:#fff1dd;border-radius:12px;font-size:12px;padding:2px 8px;margin-top:4px}
+    .desk-tile{position:relative;display:flex;align-items:center;flex-direction:column;text-align:center;text-decoration:none;padding:14px 4px;border-radius:15px;background:white;border:1px solid var(--line);font-size:14px;overflow-wrap:anywhere;color:var(--ink);min-width:0}
     .desk-tile>*{max-width:100%}.desk-tile .desk-art{display:block;width:44px;height:44px;margin:0 auto 9px;filter:drop-shadow(0 3px 4px #15285014)}.desk-tile small{color:var(--muted);font-size:11px}
     @media(max-width:540px){.desk-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}}
   </style>
@@ -219,6 +221,26 @@
     let selecting = false;
     let selectionError = false;
     const text = (chinese, translated) => english ? translated : chinese;
+    const retryText=n=>text(n+' 条待补发',n+' awaiting retry');
+    let reading=false;
+    async function markNotices(){
+      const current=profile, info=current?.notifications, through=info?.unreadThrough;
+      if(!through||reading||document.visibilityState!=='visible'||!current.csrf)return;
+      reading=true;
+      try{
+        const res=await fetch('/workbench/profile',{method:'POST',headers:{
+          'x-wxbr-csrf':current.csrf,'x-wxbr-read-notices':String(through)
+        }});
+        if(res.status===204&&profile===current){
+          info.unreadThrough=0;
+          for(const tile of home.querySelectorAll('.has-unread')){
+            tile.classList.remove('has-unread');tile.removeAttribute('aria-label');
+          }
+          deskKey=null;
+        }
+      }catch{ /* Keep the dot until the server confirms. */ }
+      finally{reading=false}
+    }
     function renderNotices(info) {
       const panel = document.getElementById('notices-panel');
       const items = document.getElementById('notices-list');
@@ -233,7 +255,7 @@
       const states = {queued:text('排队中','Queued'),sending:text('发送中','Sending'),accepted:text('平台已受理','Accepted'),
         expired:text('已过期','Expired'),failed:text('未发出','Failed'),unknown:text('回执未知','Unconfirmed')};
       document.getElementById('notices-status').textContent =
-        [info.enabled ? text('已开启','On') : text('已关闭','Off'),modes[info.mode]].join(' · ');
+        [info.enabled ? text('已开启','On') : text('已关闭','Off'),modes[info.mode],info.pendingResend && retryText(info.pendingResend)].filter(Boolean).join(' · ');
       document.getElementById('notices-types').textContent = info.types.map(k=>types[k]).join(english?', ':'、');
       const q = info.quiet;
       document.getElementById('notices-quiet').textContent = q
@@ -242,7 +264,7 @@
       for (const n of info.recent) {
         const li = document.createElement('li');
         const time = new Date(n.created).toLocaleString(english?'en-GB':'zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
-        li.textContent = [time,n.label,types[n.kind],states[n.state]].filter(Boolean).join(' · ');
+        li.textContent = [time,n.label,types[n.kind],n.retry?text('待补发','Awaiting retry'):states[n.state]].filter(Boolean).join(' · ');
         items.append(li);
       }
       if (!items.children.length) {
@@ -254,7 +276,7 @@
     function renderDesk(){
       const home=document.getElementById('desk-home');
       const selected=profile?.conversations?.find(x=>x.selected);
-      const key=JSON.stringify([english,!!profile,profile?.desk,selected,renderDeskAvailability()]);
+      const key=JSON.stringify([english,!!profile,profile?.desk,profile?.notifications?.unreadThrough,profile?.notifications?.pendingResend,selected,renderDeskAvailability()]);
       if(key===deskKey)return;
       deskKey=key;
       home.replaceChildren();home.hidden=!profile;
@@ -289,6 +311,14 @@
           if(typeof deskIcon==='function')a.append(deskIcon(x.icon));
           const pair=translations[x.target];
           make(a,'strong',pair&&pair[0]===x.label?text(...pair):x.label);
+          if(x.target==='notifications'&&profile.notifications){
+            const {unreadThrough,pendingResend}=profile.notifications;
+            if(pendingResend)make(a,'span',retryText(pendingResend),'retry-count');
+            if(unreadThrough){
+              a.classList.add('has-unread');
+              a.setAttribute('aria-label',a.textContent+text('，有未读通知',', unread notifications'));
+            }
+          }
           if(x.kind==='web')make(a,'small',new URL(x.url).hostname);
         }
       }
@@ -301,9 +331,10 @@
       const hash=location.hash;
       const active=profile&&hash&&Array.from(detail.children).find(panel=>
         !panel.hidden && hash==='#'+panel.getAttribute('aria-labelledby') &&
-        Array.from(home.querySelectorAll('a')).some(a=>a.getAttribute('href')===hash));
+        (hash==='#notices-heading'||Array.from(home.querySelectorAll('a')).some(a=>a.getAttribute('href')===hash)));
       for(const panel of detail.children)panel.classList.toggle('current-panel',panel===active);
       detail.hidden=back.hidden=!active;
+      if(active?.id==='notices-panel')void markNotices();
       title.hidden=!!active;
       home.hidden=!profile||!!active;
       message.hidden=!!profile;
@@ -611,7 +642,7 @@
         const response = await fetch('/workbench/profile', { cache: 'no-store',signal:globalThis.AbortSignal?.timeout?.(12000),headers:visit?{'x-wxbr-visit':'1'}:{} });
         if (request !== revision) return;
         if (response.status === 401) profile = undefined;
-        else if (response.ok) {const next=await response.json();if(request!==revision)return;if(!unavailable&&JSON.stringify(next)===JSON.stringify(profile))return;profile=next;}
+        else if (response.ok) {const next=await response.json();if(request!==revision)return;if(!unavailable&&JSON.stringify(next)===JSON.stringify(profile)){if(location.hash==='#notices-heading')showView();return;}profile=next;}
         else throw new Error('workspace unavailable');
         unavailable = false;
       } catch {
@@ -658,11 +689,13 @@
         if (profile) window.alert(text('暂时无法退出，请重试。', 'Unable to sign out. Try again.'));
       } finally { signOut.disabled = false; }
     });
+    const entryHash=()=>['#wechat','#wechat-notices'].includes(location.hash);
     async function enterWorkspace() {
-      if (location.hash === '#wechat') {
+      if (entryHash()) {
         try {
-          await fetch('/workbench/profile', { method: 'POST', headers: { 'x-wxbr-connect': '1' } });
-          history.replaceState(null, '', '/workbench');
+          const direct=location.hash==='#wechat-notices';
+          const result=await fetch('/workbench/profile', { method: 'POST', headers: { 'x-wxbr-connect': '1' } });
+          history.replaceState(null, '', direct&&result.ok?'/workbench#notices-heading':'/workbench');
         } catch { /* The public workspace can still show how to request a link. */ }
       }
       await loadProfile();
@@ -690,7 +723,7 @@
       else suspendStatus();
     });
     setInterval(refresh,5000);
-    if (location.hash === '#wechat' && document.visibilityState === 'hidden') {
+    if (entryHash() && document.visibilityState === 'hidden') {
       document.addEventListener('visibilitychange', () => { void enterWorkspace(); }, { once: true });
     } else void enterWorkspace();
   </script>

@@ -1,6 +1,8 @@
 import { localize } from './language.mjs';
 
-export const workbenchCommand = /^(?:(?:打开)?(?:微信桥|我的)?工作台(?:呢|在哪(?:里)?)?|\/workbench|open workspace)[？?。！.!]?$/iu;
+export const noticesCommand = /^(?:(?:打开)?我的通知|\/notifications|my notifications)[？?。！.!]?$/iu;
+const homeCommand = /^(?:(?:打开)?(?:微信桥|我的)?工作台(?:呢|在哪(?:里)?)?|\/workbench|open workspace)[？?。！.!]?$/iu;
+export const workbenchCommand = { test: text => homeCommand.test(text) || noticesCommand.test(text) };
 export const welcomeCommand = /^(?:(?:发(?:一下|一次)?\s*)?欢迎语(?:呢)?|\/welcome)[？?。！.!]?$/iu;
 export const helpCommand = /^(?:帮助|使用说明|微信桥(?:帮助|(?:使用)?说明)|\/help)[？?。！.!]?$/iu;
 export const sessionsCommand = /^(?:会话列表|(?:我的)?对话列表|(?:我的)?线路(?:列表|呢|在哪(?:里)?)?|\/sessions)[？?。！.!]?$/iu;

@@ -9,7 +9,7 @@ const manifest = JSON.parse(read(dir + '.codex-plugin/plugin.json'));
 const config = JSON.parse(read(dir + manifest.mcpServers));
 function validate(value) {
   assert.deepEqual(value, {mcpServers: {weixin_bridge_mcp: {
-    command: 'npx', args: ['--yes', '--ignore-scripts', '--package=weixin-bridge-mcp@0.3.13', 'weixin-bridge-mcp'],
+    command: 'npx', args: ['--yes', '--ignore-scripts', '--package=weixin-bridge-mcp@0.3.14', 'weixin-bridge-mcp'],
     startup_timeout_sec: 120
   }}});
 }

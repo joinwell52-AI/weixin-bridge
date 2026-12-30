@@ -9,7 +9,7 @@ import {openChannel} from './channel.mjs';
 import {createChannelServer} from './http.mjs';
 import {openRelaySettings} from './relay-settings.mjs';
 import {DatabaseSync} from 'node:sqlite';
-import {notificationProfile,quietNow,validPolicy} from './notifications.mjs';
+import {readNotifications,notificationProfile,quietNow,validPolicy} from './notifications.mjs';
 import {once} from 'node:events';
 
 test('quiet hours use local clock, wrap at midnight and exclude the end',()=>{
@@ -95,9 +95,18 @@ test('settings, test receipt, per-account permissions, quiet queue, attachments 
  assert.match(sent.at(-1).body,/南京天气 · 待确认/);
  assert.equal(profile(entry).recent[0].label,'南京天气');assert.deepEqual(profile(other).recent,[]);
  assert.ok(!JSON.stringify(profile(entry)).includes('请确认'));
+ const through=profile(entry).unreadThrough;
+ assert.ok(through>0);
+ assert.equal(profile(other).unreadThrough,0);
+ readNotifications(db,other.id,other.epoch,through);
+ assert.equal(profile(entry).unreadThrough,through);
+ readNotifications(db,entry.id,entry.epoch,through);
+ assert.equal(profile(entry).unreadThrough,0);
  db.prepare('INSERT INTO rooms VALUES (?,?,?,?,?,?,?)').run('team','room:team','工作群',entry.id,'mention',1,1);
  db.prepare('INSERT INTO room_members VALUES (?,?,?,?)').run('team',entry.id,'owner',1);
  routed(entry,'room:team','team');
+ readNotifications(db,entry.id,entry.epoch,through);
+ assert.ok(profile(entry).unreadThrough>through);
  db.prepare('DELETE FROM room_members WHERE room_id=?').run('team');
  const count=sent.length;await drain();assert.equal(sent.length,count);
  const dedicated={...host,id:'growth',allowProactive:true};

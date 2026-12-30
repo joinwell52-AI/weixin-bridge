@@ -1,4 +1,5 @@
 import {dashboardSchema,dashboardSpec} from './dashboard.mjs';
+import {noticesCommand} from '../../core/chat-commands.mjs';
 import {iconScript} from '../../core/desk-icons.mjs';
 import { productRequest } from './products.mjs';
 import { htmlType,previewPolicy,verifiedArticle } from './offline-article.mjs';
@@ -462,6 +463,7 @@ export function createFormPublisher({ reviewDetail, readRoomArticle, origin, leg
   async function openWorkbench(args) {
     const { binding, event } = fileEntryEvent(args);
     if (!filesRoot || !binding.libraryKey?.(event.epoch)) throw error('files_unavailable');
+    const notices = noticesCommand.test(event.text?.trim() ?? '');
     const key = [binding.id, event.id, 'workbench'];
     const originalToken = createHmac('sha256', secret).update(JSON.stringify(key)).digest('hex');
     const originalShare = getShare(originalToken);
@@ -470,7 +472,7 @@ export function createFormPublisher({ reviewDetail, readRoomArticle, origin, leg
     let share = token === originalToken ? originalShare : getShare(token);
     if (!share) {
       share = { account: binding.id, epoch: event.epoch, origin, libraryId: randomUUID(), workbenchEntry: true,
-        title: localize(language, '打开我的工作台', 'Open my workspace'),
+        notices, title: notices ? localize(language,'打开我的通知','Open my notifications') : localize(language, '打开我的工作台', 'Open my workspace'),
         expiresAt: Date.now() + Math.min(ttlSeconds, 600) * 1000 };
       store.put(scope, 'share', token, share);
     }

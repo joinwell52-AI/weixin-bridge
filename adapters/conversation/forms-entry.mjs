@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { addTaskStatus, taskStatus } from './task-status.mjs';
 import { productSource } from './products.mjs';
-import { notificationProfile } from '../../core/notifications.mjs';
+import { notificationProfile, readNotifications } from '../../core/notifications.mjs';
 import { groupBudget } from '../../core/group-policy.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
@@ -128,6 +128,11 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
         },
         loginDays(epoch){return loginDays(env.WX_MCP_DATA_DIR,db,item.account,epoch)},
         desk(epoch,reportId){return mobileDesk(env.WX_MCP_DATA_DIR,db,item.account,epoch,reportId)},
+        readNotifications(epoch,through) {
+          const writer=new DatabaseSync(channelDbPath);
+          try { return readNotifications(writer,item.account,epoch,through); }
+          finally { writer.close(); }
+        },
         workbenchProfile(epoch) {
           const row = account.get(item.account);
           if (row?.epoch !== epoch) return { conversations: [] };
@@ -377,7 +382,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           return events.all(row.epoch).filter(({ id }) => createHash('sha256').update(id).digest('hex').slice(0,12) === marker)
             .map(({ id }) => {
               const content = JSON.parse(eventContent.get(row.epoch, id).content);
-              return { ...row, id, attachments: content.attachments,
+              return { ...row, id, text: content.text, attachments: content.attachments,
                 group: Boolean(content.room_id || content.delegated_room || content.route_key?.startsWith('room:')) };
             });
         },

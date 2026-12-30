@@ -3,6 +3,13 @@ export const notificationSchema = `
  CREATE TABLE IF NOT EXISTS notification_defaults(id INTEGER PRIMARY KEY CHECK(id=1),policy TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS notification_accounts(epoch TEXT PRIMARY KEY,mode TEXT NOT NULL,policy TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS notification_sources(delivery_id TEXT PRIMARY KEY,route TEXT,label TEXT,created INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS notification_unread(seq INTEGER PRIMARY KEY AUTOINCREMENT, delivery_id TEXT UNIQUE NOT NULL);
+ CREATE TRIGGER IF NOT EXISTS notification_arrived AFTER INSERT ON notification_sources BEGIN
+   INSERT INTO notification_unread(delivery_id) VALUES(NEW.delivery_id);
+ END;
+ CREATE TRIGGER IF NOT EXISTS notification_removed AFTER DELETE ON notification_sources BEGIN
+   DELETE FROM notification_unread WHERE delivery_id=OLD.delivery_id;
+ END;
  CREATE TABLE IF NOT EXISTS notification_legacy_hosts(account TEXT,host TEXT,media INTEGER,PRIMARY KEY(account,host));
  CREATE TABLE IF NOT EXISTS notification_policy(
    host TEXT, account TEXT, epoch TEXT NOT NULL, policy TEXT NOT NULL, PRIMARY KEY(host,account));
@@ -48,16 +55,28 @@ export function accountSummary(db,row,hosts){
   }
   return {mode:'pending',policy:{...defaults(db),enabled:false}};
 }
+export function readNotifications(db,id,epoch,through){
+  if(!Number.isSafeInteger(through)||through<=0)return false;
+  db.prepare(`DELETE FROM notification_unread WHERE seq<=? AND delivery_id IN (
+    SELECT d.delivery_id FROM deliveries d JOIN accounts a ON a.epoch=d.epoch AND a.id=d.account_id
+    WHERE a.active=1 AND a.id=? AND a.epoch=?)`).run(through,id,epoch);
+  return true;
+}
 export function notificationProfile(db,id,epoch){
   if(!db.prepare("SELECT 1 FROM sqlite_master WHERE name='notification_accounts'").get())return;
   if(!db.prepare('SELECT 1 FROM accounts WHERE active=1 AND id=? AND epoch=?').get(id,epoch))return;
   const hosts=db.prepare('SELECT host AS id,media AS mediaDirectory FROM notification_legacy_hosts WHERE account=?').all(id)
     .map(h=>({...h,allowProactive:true}));
   const {mode,policy}=accountSummary(db,{id,epoch},[{id:'local'},...hosts]);
-  const recent=db.prepare(`SELECT k.kind,s.created,s.label,d.state FROM notification_sources s
+  const waiting="d.state='queued' AND (d.reconciliation='notification_wait_context' OR d.reconciliation LIKE 'task_wait_-2:%' OR d.reconciliation='task_retry')";
+  const counts=db.prepare(`SELECT coalesce(max(u.seq),0) AS unreadThrough,
+    count(CASE WHEN ${waiting} THEN 1 END) AS pendingResend
+    FROM deliveries d JOIN notification_sources s USING(delivery_id) LEFT JOIN notification_unread u USING(delivery_id)
+    WHERE d.epoch=? AND d.account_id=?`).get(epoch,id);
+  const recent=db.prepare(`SELECT k.kind,s.created,s.label,d.state, CASE WHEN ${waiting} THEN 1 ELSE 0 END AS retry FROM notification_sources s
     JOIN deliveries d USING(delivery_id) JOIN notification_kinds k USING(delivery_id)
-    WHERE d.epoch=? AND d.account_id=? ORDER BY s.created DESC,s.rowid DESC LIMIT 5`).all(epoch,id);
-  return {mode,enabled:policy.enabled,types:policy.enabled?[...notificationKinds,'files'].filter(k=>policy[k]):[],
+    WHERE d.epoch=? AND d.account_id=? ORDER BY retry DESC,s.created DESC,s.rowid DESC LIMIT 20`).all(epoch,id);
+  return {...counts,mode,enabled:policy.enabled,types:policy.enabled?[...notificationKinds,'files'].filter(k=>policy[k]):[],
     quiet:policy.enabled&&policy.quiet?{start:policy.start,end:policy.end,active:quietNow(policy)}:null,recent};
 }
 export function notificationSource(db,row,key){
