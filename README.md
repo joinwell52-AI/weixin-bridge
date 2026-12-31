@@ -100,7 +100,7 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 - **离线安装包** — [下载 0.3.15 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.15/weixin-bridge-mcp-0.3.15.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.15)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **MCP 目录** — [魔搭 MCP 广场](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
-- **开源项目清单** — [中国独立开发者项目列表（程序员版）](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md)
+- **开源项目清单** — [中国独立开发者项目列表（程序员版）](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md) · [Awesome Agent Clients · 移动与远程控制客户端](https://github.com/arach/awesome-agent-clients#mobile--remote-control-clients)
 - **项目推荐** — [OpenGithubs · 用微信接续电脑上已有的 AI 对话](https://github.com/OpenGithubs/weekly/blob/main/recommend/weixin-bridge-20261227.md)
 
 ## 个人工作台 · 添加自己的应用
