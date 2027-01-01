@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {configureReport} from '../../core/work-reports.mjs';
 import { addTaskStatus, taskStatus } from './task-status.mjs';
 import { productSource } from './products.mjs';
 import { notificationProfile, readNotifications } from '../../core/notifications.mjs';
@@ -149,6 +150,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           const hasRoomMembers = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_members'").get();
           const hasRoomAssistants = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_assistants'").get();
           const hasPersonalAssistants = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_personal_assistants'").get();
+          const hasReports=hasPersonalAssistants && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='report_grants'").get();
           const personalAiRoutes = hasPersonalAssistants ? db.prepare(`SELECT c.route_key AS id,
             COALESCE((SELECT r.label FROM chat_routes r WHERE r.epoch=? AND r.route_key=c.route_key
               ORDER BY last_seen_at DESC LIMIT 1),c.route_key) AS label
@@ -197,7 +199,10 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
                   ? db.prepare('SELECT name FROM room_assistants WHERE room_id=? ORDER BY name').all(rm.room_id).map(a => a.name) : [],
                 personal_assistants: hasPersonalAssistants ? db.prepare(`SELECT authorization_id,name,account_id,approved
                   FROM room_personal_assistants WHERE room_id=? AND (approved=1 OR account_id=? OR ?=1) ORDER BY name`)
-                  .all(rm.room_id, item.account, Number(rm.owner_account_id === item.account)).map(a=>({...a,queued:!!(hasQueue && db.prepare('SELECT 1 FROM codex_queue_routes q JOIN room_personal_assistants p USING(account_id,route_key) WHERE p.authorization_id=?').get(a.authorization_id))})) : [],
+                  .all(rm.room_id, item.account, Number(rm.owner_account_id === item.account)).map(a=>({...a,...(a.account_id===item.account&&{
+                    route:db.prepare('SELECT route_key FROM room_personal_assistants WHERE authorization_id=?').get(a.authorization_id)?.route_key,
+                    reporting:hasReports?db.prepare('SELECT review,files,daily FROM report_grants WHERE auth=? AND epoch=?').get(a.authorization_id,epoch)??null:null
+                  }),queued:!!(hasQueue && db.prepare('SELECT 1 FROM codex_queue_routes q JOIN room_personal_assistants p USING(account_id,route_key) WHERE p.authorization_id=?').get(a.authorization_id))})) : [],
                 is_owner: rm.owner_account_id === item.account,
                 is_member: rms.some(m => m.account_id === item.account),
                 members: rms.map(m => ({ account_id: m.account_id, name: memberNameById.get(m.account_id) ?? m.account_id, role: m.role, activated:members.find(a=>a.account_id===m.account_id)?.activated }))
@@ -205,8 +210,10 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             })
             : [];
           if (!linked && hasChatRoutes) {
-            const routes = db.prepare(
-              'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT 20'
+            const retained = db.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='registered_chat_routes'").get();
+            const routes = db.prepare(retained
+              ? 'SELECT route_key,label,MAX(last_seen_at) AS last_seen_at, MAX(expires_at) AS until FROM registered_chat_routes WHERE epoch=? AND (expires_at>? OR retained) GROUP BY route_key ORDER BY label,route_key LIMIT 20'
+              : 'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT 20'
             ).all(epoch, now).filter(({ label }) => !/(?:[a-z][a-z0-9+.-]*:\/\/|\bwww\.)/iu.test(label));
             const joinedRooms = rooms.filter(r => r.is_member);
             const roomKeys = new Set(joinedRooms.map(r => r.route_key));
@@ -223,12 +230,13 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
               ? db.prepare('SELECT route_key FROM active_windows WHERE epoch=?').get(epoch) : undefined;
             const activeKey = merged.some(r => r.route_key === activeRow?.route_key)
               ? activeRow.route_key
-              : merged.filter(r => !r.route_key.startsWith('room:'))
+              : merged.filter(r => !r.route_key.startsWith('room:') && !(r.until <= now))
                 .sort((a, b) => b.last_seen_at - a.last_seen_at)[0]?.route_key;
-            const conversations = merged.map(({ route_key, label }) => ({
-              name: route_key, label, selected: route_key === activeKey, listening: true
+            const conversations = merged.map(({ route_key, label, until }) => ({
+              name: route_key, label: until <= now ? label + (language === 'en' ? ' (offline)' : '（离线）') : label,
+              selected: route_key === activeKey, listening: !(until <= now)
             }));
-            if (hasQueue) {
+            if (hasQueue || hasWindows) {
               try { addTaskStatus(db,item.account,epoch,conversations,reviewDetail,now); }
               catch { /* Missing source must not break the rest of the workspace. */ }
             }
@@ -266,8 +274,10 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
           if (hasChatRoutes && !name.startsWith('room:')) {
             const hasPersonalRoutes = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_routes'").get();
             if (hasPersonalRoutes && !db.prepare('SELECT 1 FROM personal_routes WHERE route_key=? AND account_id=?').get(name, item.account)) return false;
-            const route = db.prepare(
-              'SELECT route_key, label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1'
+            const retained = db.prepare("SELECT 1 FROM sqlite_master WHERE type='view' AND name='registered_chat_routes'").get();
+            const route = db.prepare(retained
+              ? 'SELECT route_key,label FROM registered_chat_routes WHERE epoch=? AND route_key=? AND (expires_at>? OR retained) ORDER BY last_seen_at DESC LIMIT 1'
+              : 'SELECT route_key, label FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>? ORDER BY last_seen_at DESC LIMIT 1'
             ).get(epoch, name, Date.now());
             if (route) targetLabel = route.label;
           }
@@ -304,6 +314,7 @@ export async function serveFormPublisher(config, secret, { signal, onReady, conv
             if (!room) return { ok: false, code: 'room_not_found' };
             const member = writer.prepare('SELECT 1 FROM room_members WHERE room_id=? AND account_id=?');
             if (!member.get(room.room_id, item.account)) return { ok: false, code: 'room_not_found' };
+            if(payload.action==='configure_report')return configureReport(writer,room,{id:item.account,epoch},payload);
             if (['register_personal_assistant', 'approve_personal_assistant', 'remove_personal_assistant'].includes(payload.action)) {
               return managePersonalAssistant(writer, room, { id: item.account, epoch }, payload);
             }

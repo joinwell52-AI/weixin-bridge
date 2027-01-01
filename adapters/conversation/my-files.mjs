@@ -567,7 +567,9 @@ export function createMyFiles({ reviewDetail, root, byAccount, getShare, putShar
   function index(res, share, key, nonce) {
     const url = base(share);
     const groups = folders(key).map(({ name, folder, namespace }, index) => {
-      const items = listedFiles(folder, namespace).sort((a, b) => a.name.localeCompare(b.name, language, { numeric: true })).slice(0, numberOfFiles);
+      const items = listedFiles(folder, namespace)
+        .sort((a, b) => b.info.mtimeMs - a.info.mtimeMs || a.name.localeCompare(b.name, language, { numeric: true }))
+        .slice(0, numberOfFiles);
       const rows = items.map(file => {
         const link = url + '/records/' + file.id;
         let actions = t('文件超过 ' + maxLabel, 'File exceeds ' + maxLabel);

@@ -219,7 +219,7 @@ export async function watchDesktopQueues({ channel, directory, grant, signal, au
                 if(!active())throw Error('route_disconnected');
                 return channel.queueRoomFile(grant,event,key,file,data);
               }, defer:deferTurn(event,row,target,Date.now()), targets: new Map([[name, target]]),
-              ask: (to, input, options) => reliableAsk(ask,to, '这是公开群聊委托。只返回公开答复正文，由微信桥自动发回原群。\n' + input,
+              ask: (to, input, options) => reliableAsk(ask,to, event.room.workReport ? input : '这是公开群聊委托。只返回公开答复正文，由微信桥自动发回原群。\n' + input,
                 { ...options, stopSignal:signal, queueTimeoutMs:imageContext ? 300000 : 30000, groupImageContext:imageContext, eventId: event.event_id, language, sourceName: event.preferred_name,
                   onEvidence:observeGroup(db,event.room.room_id,to,active,imageContext),
                   onGeneratedImage: data => { if (!active()) throw Error('route_disconnected'); return channel.queueRoomImage(grant,event,to.sessionId,data); },

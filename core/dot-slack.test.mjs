@@ -1,0 +1,180 @@
+import {flushHeld,checkWakeTimeouts,reconcileReplies,slackSender,take,answer,receipt} from './dot-slack.mjs';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {installWake,enableWake,dispatch,claim,gmailSender} from './dot-wake.mjs';
+
+test('personal wake: no replay, no command/room/foreign leakage, lease, retry and one claim',async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE events(seq INTEGER PRIMARY KEY,id TEXT,epoch TEXT,content TEXT);
+    CREATE TABLE dot_reply_events(event_id PRIMARY KEY,epoch,nonce); CREATE TABLE accounts(id,epoch,active,conversation); CREATE TABLE deliveries(delivery_id,state,epoch,host,reply,request_id,account_id);
+    CREATE TABLE retained_personal_routes(epoch,route_key);
+    CREATE TABLE personal_routes(account_id,route_key);
+    CREATE TABLE route_subscriptions(host,epoch,route_key,ack);
+    CREATE TABLE stopped_routes(route_key);
+    INSERT INTO accounts VALUES('a','e',1,'peer');
+    INSERT INTO personal_routes VALUES('a','k');
+    INSERT INTO route_subscriptions VALUES('local','e','k',0);
+    INSERT INTO retained_personal_routes VALUES('e','k');`);
+  const add=(id,extra={},epoch='e')=>db.prepare('INSERT INTO events(id,epoch,content) VALUES(?,?,?)')
+    .run(id,epoch,JSON.stringify({route_key:'k',text:'private',...extra}));
+  installWake(db);add('old');
+  assert.equal(enableWake(db,'other','k'),0);
+  assert.equal(enableWake(db,'a','k'),1);
+  add('foreign',{},'f');add('command',{bridge_command:'list'});add('room',{room_id:'r'});
+  add('other',{route_key:'b'});add('new');
+  const now=Date.now(),subjects=[];
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM wake_outbox').get().n,1);
+  await dispatch(db,async s=>{subjects.push(s);throw Error('offline')},now);
+  assert.equal(await dispatch(db,async()=>{},now),false);
+  await Promise.all([1,2].map(()=>dispatch(db,async s=>subjects.push(s),now+12000)));
+  assert.equal(subjects.length,2);assert.equal(subjects[0],subjects[1]);
+  assert.match(subjects[0],/^WXBR-DOT-WAKE [a-f0-9]{32}$/);
+  const nonce=subjects[0].split(' ')[1];
+  assert.equal(claim(db,nonce,'other','k'),undefined);
+  assert.equal(claim(db,nonce,'a','k',now+910000),undefined);
+  const cfg={account:'a',key:'k'};
+  const personal=take(db,cfg,nonce);assert.equal(personal.text,'private');assert.equal(personal.bridgeReplyScope,undefined);
+  assert.equal(take(db,cfg,nonce),null);
+  let calls=0;
+  const send=async(name,args)=>{
+    calls++;
+    assert.equal(name,'weixin_send_message');assert.equal(args.reply_to,'new');
+    assert.equal(args.conversation_id,'peer');
+    db.prepare("INSERT INTO deliveries VALUES('d','accepted','e','local','new',?,'a')").run(args.request_id);
+    return {delivery_id:'d',state:'queued'};
+  };
+  assert.equal((await answer(db,cfg,nonce,'ok',send)).state,'queued');
+  assert.equal(await answer(db,cfg,nonce,'ok',send),null);
+  const timing=db.prepare("SELECT * FROM wake_timing WHERE nonce=?").get(nonce);
+  assert.ok(timing.queued>0&&timing.queued<=timing.dispatch&&timing.dispatch<=timing.slack_ack&&timing.slack_ack<=timing.claimed&&timing.claimed<=timing.replying&&timing.replying<=timing.accepted);
+  assert.equal(calls,1);assert.equal(receipt(db,cfg,nonce).state,'accepted');
+  assert.equal(claim(db,nonce,'a','k'),undefined);
+  assert.equal(db.prepare("SELECT count(*) n FROM dot_reply_events").get().n,1);
+  add('late');await dispatch(db,async()=>{});
+  const second=db.prepare("SELECT nonce FROM wake_outbox WHERE event_id='late'").get().nonce;
+  assert.ok(take(db,cfg,second));
+  await assert.rejects(answer(db,cfg,second,'ok',async()=>{throw Error('timeout')}));
+  assert.equal(await answer(db,cfg,second,'ok',send),null);
+  db.prepare("INSERT INTO deliveries VALUES('d2','accepted','e','local','late',?,'a')").run('dot-'+second);
+  assert.equal(reconcileReplies(db,{...cfg,account:'other'}),0);
+  assert.equal(reconcileReplies(db,cfg),1);
+  assert.equal(reconcileReplies(db,cfg),0);
+  assert.equal(db.prepare('SELECT count(*) n FROM dot_reply_events').get().n,2);
+  assert.equal(calls,1);
+  add('unclaimed');
+  const tick=Date.now(),alerts=[],sent=[];
+  const sendSignal=async msg=>sent.push(msg);
+  const notify=(account,id,body)=>{
+    alerts.push(body);
+    db.prepare("INSERT INTO deliveries VALUES('alert','queued','e','$binding',NULL,?,?)").run(id,account);
+  };
+  for(const delta of [0,59999,60000,120000,180000,240000]){
+    checkWakeTimeouts(db,cfg,notify,tick+delta);
+    await dispatch(db,sendSignal,tick+delta,cfg);
+    if(delta===59999)assert.equal(sent.length,1);
+  }
+  assert.equal(sent.length,3);
+  assert.equal(new Set(sent).size,1);
+  assert.equal(alerts.length,1);
+  const late=sent[0].split(' ')[1];
+  assert.ok(take(db,cfg,late));assert.equal(take(db,cfg,late),null);
+  checkWakeTimeouts(db,cfg,notify,tick+300000);
+  assert.equal(await dispatch(db,sendSignal,tick+300000,cfg),false);
+  assert.equal(alerts.length,1);
+  add('slow');
+  const slow=db.prepare("SELECT nonce FROM wake_outbox WHERE event_id='slow'").get().nonce;
+  assert.ok(take(db,cfg,slow));
+  const deadline=db.prepare("SELECT due FROM wake_outbox WHERE nonce=?").get(slow).due;
+  checkWakeTimeouts(db,cfg,notify,deadline-1);
+  assert.equal(alerts.length,1);
+  checkWakeTimeouts(db,cfg,notify,deadline);
+  checkWakeTimeouts(db,cfg,notify,deadline+1);
+  assert.equal(alerts.length,2);
+  assert.match(alerts[1],/已领取/);
+  assert.equal(await dispatch(db,sendSignal,deadline+1,cfg),false);
+  add('read');db.exec('UPDATE route_subscriptions SET ack=999');
+  assert.equal(await dispatch(db,async()=>{}),false);
+  db.exec('DELETE FROM retained_personal_routes');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM wake_outbox').get().n,0);
+});
+
+test('Slack user OAuth sends a nonce only to a verified DM',async()=>{
+ const cfg={token:'xoxp-example',team:'T123456789',dm:'D123456789',user:'U1'};
+ const text='WXBR-DOT-WAKE '+'a'.repeat(32);
+ let n=0;
+ const request=async(url,opts)=>{
+   assert.equal(opts.redirect,'error');
+   if(url==='https://slack.com/api/auth.test')return Response.json({ok:true,team_id:cfg.team,user_id:'U1'});
+   assert.equal(url,'https://slack.com/api/chat.postMessage');
+   assert.deepEqual(JSON.parse(opts.body),{channel:cfg.dm,text,unfurl_links:false,unfurl_media:false,mrkdwn:false});
+   n++;return Response.json({ok:true,channel:cfg.dm,ts:'1.1'});
+ };
+ assert.throws(()=>slackSender({...cfg,dm:'C123456789'}));
+ assert.throws(()=>slackSender({...cfg,token:'xoxb-example'}));
+ await assert.rejects(slackSender({...cfg,team:'T123456788'},request)(text));
+ await assert.rejects(slackSender({...cfg,user:'U2'},request)(text));
+ await assert.rejects(slackSender(cfg,request)(text+' private'));
+ assert.equal((await slackSender(cfg,request)(text)).ts,'1.1');
+ assert.equal(n,1);
+});
+test('channel probe isolates target and reports actual sender markers',async()=>{
+ const cfg={token:'xoxp-example',team:'T123456789',dm:'D123456789',user:'U1'};
+ const channel='C123456789',text='WXBR-DOT-WAKE '+'b'.repeat(32);
+ const request=async(url,opt)=>{
+   if(url.endsWith('/auth.test'))return Response.json({ok:true,team_id:cfg.team,user_id:'U1'});
+   assert.deepEqual(JSON.parse(opt.body),{channel,text,mrkdwn:false,unfurl_media:false,unfurl_links:false});
+   return Response.json({ok:true,channel,ts:'2.1',message:{bot_id:'B1'}});
+ };
+ assert.throws(()=>slackSender(cfg,request,cfg.dm));
+ await assert.rejects(slackSender(cfg,request,channel)(text+' more'));
+ assert.equal((await slackSender(cfg,request,channel)(text)).botMarked,true);
+});
+
+test('out-of-order completion: persist second reply, wait for actual acceptance and release once',async t=>{
+  const db=new DatabaseSync(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE events(seq INTEGER PRIMARY KEY,id TEXT,epoch TEXT,content TEXT);
+    CREATE TABLE dot_reply_events(event_id PRIMARY KEY,epoch,nonce); CREATE TABLE accounts(id,epoch,active,conversation); CREATE TABLE deliveries(delivery_id,state,epoch,host,reply,request_id,account_id);
+    CREATE TABLE retained_personal_routes(epoch,route_key);
+    CREATE TABLE personal_routes(account_id,route_key);
+    CREATE TABLE route_subscriptions(host,epoch,route_key,ack);
+    CREATE TABLE stopped_routes(route_key);
+    INSERT INTO accounts VALUES('a','e',1,'peer');
+    INSERT INTO personal_routes VALUES('a','k');
+    INSERT INTO route_subscriptions VALUES('local','e','k',0);
+    INSERT INTO retained_personal_routes VALUES('e','k');`);
+  const add=(id,extra={},epoch='e')=>db.prepare('INSERT INTO events(id,epoch,content) VALUES(?,?,?)')
+    .run(id,epoch,JSON.stringify({route_key:'k',text:'private',...extra}));
+  installWake(db);add('old');
+  assert.equal(enableWake(db,'other','k'),0);
+  assert.equal(enableWake(db,'a','k'),1);
+
+  const cfg={account:'a',key:'k'},sent=[];
+  const send=async(_,args)=>{
+    sent.push([args.reply_to,args.content.text]);
+    db.prepare("INSERT INTO deliveries VALUES(?,'queued','e','local',?,?,'a')").run(args.reply_to,args.reply_to,args.request_id);
+    return {state:'queued',delivery_id:args.reply_to};
+  };
+  add('first');add('second');
+  const [one,two]=db.prepare("SELECT nonce FROM wake_outbox ORDER BY rowid").all().map(r=>r.nonce);
+  assert.ok(take(db,cfg,two));
+  assert.equal((await answer(db,cfg,two,'B',send)).state,'queued');
+  assert.equal(receipt(db,cfg,two).state,'queued');
+  await answer(db,cfg,two,'duplicate',send);
+  await flushHeld(db,cfg,send);assert.deepEqual(sent,[]);
+  assert.ok(take(db,cfg,one));await answer(db,cfg,one,'A',send);
+  await flushHeld(db,cfg,send);assert.deepEqual(sent,[['first','A']]);
+  db.exec("UPDATE deliveries SET state='accepted'");
+  reconcileReplies(db,cfg);
+  await Promise.all([flushHeld(db,cfg,send),flushHeld(db,cfg,send)]);
+  assert.deepEqual(sent,[['first','A'],['second','B']]);
+  assert.equal(db.prepare('SELECT count(*) n FROM dot_held').get().n,0);
+  add('third');add('fourth');
+  const four=db.prepare("SELECT nonce FROM wake_outbox WHERE event_id='fourth'").get().nonce;
+  take(db,cfg,four);await answer(db,cfg,four,'D',send);
+  db.exec("DELETE FROM retained_personal_routes");
+  await flushHeld(db,cfg,send);assert.equal(sent.length,2);
+  assert.equal(db.prepare('SELECT count(*) n FROM dot_held').get().n,0);
+});

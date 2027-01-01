@@ -1,3 +1,5 @@
+import {createReports,reportCommand,reportSchema} from './work-reports.mjs';
+import {startSlack,enqueueDotMention} from './dot-slack.mjs';
 import {queueSchema,transfer,deliveryBytes,sweep} from './queue-objects.mjs';
 import {dirname} from 'node:path';
 import {historySchema,deliveryHistory} from './delivery-history.mjs';
@@ -87,6 +89,12 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       label TEXT NOT NULL, last_seen_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       PRIMARY KEY(host,epoch,route_key)
     );
+    CREATE TABLE IF NOT EXISTS retained_personal_routes (
+      epoch TEXT NOT NULL, route_key TEXT NOT NULL, PRIMARY KEY(epoch,route_key)
+    );
+    CREATE VIEW IF NOT EXISTS registered_chat_routes AS
+      SELECT c.*, EXISTS(SELECT 1 FROM retained_personal_routes r WHERE r.epoch=c.epoch AND r.route_key=c.route_key) retained
+      FROM chat_routes c;
     CREATE TABLE IF NOT EXISTS active_windows (
       epoch TEXT PRIMARY KEY, route_key TEXT NOT NULL, label TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
@@ -94,6 +102,9 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     CREATE TABLE IF NOT EXISTS personal_routes (
       route_key TEXT PRIMARY KEY, account_id TEXT NOT NULL
     );
+    CREATE TRIGGER IF NOT EXISTS forget_retained_route AFTER DELETE ON personal_routes
+      BEGIN DELETE FROM retained_personal_routes WHERE route_key=OLD.route_key; END;
+
     CREATE TABLE IF NOT EXISTS personal_route_chat_ids (
       route_key TEXT PRIMARY KEY, account_id TEXT NOT NULL
     );
@@ -165,6 +176,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       delivery_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, assistant TEXT
     );
     DELETE FROM waiting_windows;
+    CREATE TABLE IF NOT EXISTS dot_reply_events (event_id TEXT PRIMARY KEY,epoch TEXT NOT NULL,nonce TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS dot_reply_cleanup AFTER DELETE ON events BEGIN
+      DELETE FROM dot_reply_events WHERE event_id=OLD.id AND epoch=OLD.epoch;
+    END;
     CREATE TABLE IF NOT EXISTS deliveries (
       delivery_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
       epoch TEXT NOT NULL, host TEXT NOT NULL, request_id TEXT NOT NULL, body TEXT NOT NULL,
@@ -207,6 +222,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       JOIN room_reply_deliveries r ON r.delivery_id=d.delivery_id AND r.room_id=m.room_id
       WHERE d.request_id LIKE 'room-ai-personal-%';
     ${queueSchema}
+    ${reportSchema}
     UPDATE deliveries SET state='unknown' WHERE state='sending';
     DELETE FROM delivery_files WHERE delivery_id IN (SELECT delivery_id FROM deliveries WHERE state<>'queued');
     `);
@@ -413,6 +429,12 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     }
     db.exec('BEGIN IMMEDIATE');
     try {
+      if(turn.delegated_room.report){
+        const delivery=reports.draft(row,room,turn,args.reply_to,input.text);
+        run('INSERT INTO room_delegated_replies VALUES (?,?,?,?,?,?)',row.epoch,host.id,args.request_id,args.reply_to,body,delivery);
+        db.exec('COMMIT');
+        return delegatedReceipt(row,{request_id:args.request_id,delivery_id:delivery});
+      }
       const recipients = roomPeers(room, '').filter(peer => lastReplyableEvent(peer.epoch));
       if (!recipients.length) fail('no_room_recipient');
       const replyId = randomUUID();
@@ -431,6 +453,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       storeRoomMessage(room.room_id, replyId, assistant.name, input.text);
       run('INSERT INTO room_answer_links VALUES (?,?,?)',replyId,turn.delegated_room.original_event_id,input.text);
       db.exec('COMMIT');
+      for (const peer of recipients) wakeDelivery(peer.id);
       return delegatedReceipt(row, { request_id: args.request_id, delivery_id: deliveryId });
     } catch (error) {
       db.exec('ROLLBACK');
@@ -499,8 +522,8 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
   }
   function listActiveRoutes(epoch, now = Date.now(), accountId, limit=20) {
     const windowRoutes = list(
-      'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at FROM chat_routes WHERE epoch=? AND expires_at>? GROUP BY route_key ORDER BY label, route_key LIMIT ?',
-      epoch, now, limit
+      'SELECT route_key, label, MAX(last_seen_at) AS last_seen_at, MAX(expires_at)<=? offline FROM registered_chat_routes WHERE epoch=? AND (expires_at>? OR retained) GROUP BY route_key ORDER BY label, route_key LIMIT ?',
+      now, epoch, now, limit
     ).filter(({ label, route_key }) => safeLabel(label) && !route_key.startsWith('room:') &&
       get('SELECT account_id FROM personal_routes WHERE route_key=?', route_key)?.account_id === accountId);
     const joinedRooms = accountId
@@ -520,6 +543,8 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     return routes.sort((a, b) => a.label.localeCompare(b.label) || a.route_key.localeCompare(b.route_key));
   }
   function setActiveRoute(epoch, routeKey, label, now = Date.now()) {
+    run('DELETE FROM report_choices WHERE epoch=? AND room_id NOT IN (SELECT room_id FROM rooms WHERE route_key=?)',epoch,routeKey);
+    run('DELETE FROM pending_chat_ai WHERE epoch=? AND room_id NOT IN (SELECT room_id FROM rooms WHERE route_key=?)',epoch,routeKey);
     run(`INSERT INTO active_windows VALUES (?,?,?,?)
       ON CONFLICT(epoch) DO UPDATE SET route_key=excluded.route_key, label=excluded.label, updated_at=excluded.updated_at`,
       epoch, routeKey, label, now);
@@ -530,14 +555,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     const current = get('SELECT route_key, label FROM active_windows WHERE epoch=?', epoch);
     let activeRoute = current && routes.find(r => r.route_key === current.route_key);
     if (!activeRoute) {
-      activeRoute = routes.filter(route => !route.room_id).sort((a, b) => b.last_seen_at - a.last_seen_at)[0];
+      activeRoute = routes.filter(route => !route.room_id && !route.offline).sort((a, b) => b.last_seen_at - a.last_seen_at)[0];
       if (activeRoute) setActiveRoute(epoch, activeRoute.route_key, activeRoute.label, now);
     }
     return { routes, active: activeRoute };
   }
   function routeStillStands(epoch, routeKey, now) {
     if (!routeKey.startsWith('room:')) return Boolean(
-      get('SELECT 1 FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>?', epoch, routeKey, now));
+      get('SELECT 1 FROM registered_chat_routes WHERE epoch=? AND route_key=? AND (expires_at>? OR retained)', epoch, routeKey, now));
     const owner = get('SELECT id FROM accounts WHERE epoch=?', epoch);
     if (!owner) return false;
     return Boolean(get(
@@ -580,6 +605,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     const rows = routeKey
       ? list(`SELECT * FROM events WHERE epoch=? AND seq>? AND json_extract(content, '$.bridge_command') IS NULL
         AND json_extract(content, '$.room_broadcast_only') IS NULL
+        AND (json_extract(content,'$.delegated_room.report') IS NULL OR EXISTS(
+          SELECT 1 FROM work_reports j JOIN report_grants g ON g.auth=j.auth AND g.version=j.version
+          WHERE j.event=events.id AND j.state='waiting' AND j.created>unixepoch()*1000-1800000))
+        AND NOT EXISTS(SELECT 1 FROM dot_reply_events d WHERE d.epoch=events.epoch AND d.event_id=events.id)
         AND (json_extract(content,'$.delegated_room') IS NULL OR EXISTS
           (SELECT 1 FROM room_personal_assistants p JOIN room_members m ON m.room_id=p.room_id AND m.account_id=p.account_id
            JOIN personal_route_chat_ids c ON c.route_key=p.route_key AND c.account_id=p.account_id
@@ -611,7 +640,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       return { event_id: item.id, account_id: row.id, conversation_id: row.conversation,
         message_id: item.upstream_id, time_ms, content, can_reply: Boolean(item.token || delegated), ...(preferred_name && { preferred_name }),
         ...(room_id && { room: { ...readRoomTurn(room_id, room_name, delegated?.original_event_id ?? item.id,
-          room_assistants ?? [], room_mentions ?? ['小桥']), ...(delegated && { delegated: true }) } }),
+          room_assistants ?? [], room_mentions ?? ['小桥']), ...(delegated && { delegated: true }), ...(delegated?.report&&{workReport:true,history:[]}) } }),
         ...(host.mediaDirectory && attachments?.length && {
           attachments: attachments.map(({ id, type, name }) => ({ attachment_id: id, type, name }))
         })
@@ -719,10 +748,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       row.epoch, id, JSON.stringify(value), now + 300000);
     const draft = JSON.parse(get('SELECT draft FROM pending_chat_ai WHERE epoch=? AND room_id=? AND expires_at>?',
       row.epoch, id, now)?.draft ?? '{}');
-    const routes = listActiveRoutes(row.epoch, now, row.id).filter(r => !r.room_id &&
+    const routes = listActiveRoutes(row.epoch, now, row.id).filter(r => !r.room_id && !r.offline &&
       get('SELECT 1 FROM personal_route_chat_ids WHERE account_id=? AND route_key=?', row.id, r.route_key));
     const restart = t('请重新发「登记我的AI」选择个人线路。','Send /group ai to choose a personal route again.');
-    if (/^(?:确认登记(?:我的)?AI|confirm)$/iu.test(action)) {
+    const finish = draft => {
       if (!draft.name || !routes.some(r => r.route_key === draft.key)) return restart;
       clear();
       const result = managePersonalAssistant(db, room, row, { action: 'register_personal_assistant', name: draft.name, route_key: draft.key });
@@ -733,6 +762,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           room.name + ' · ' + memberDisplayName(row) + ' requested @' + draft.name + '. In that group reply /group ai approve ' + draft.name));
       return t('已申请登记 @' + draft.name + '，等待群主批准。','Awaiting owner approval for @' + draft.name);
     }
+    if (/^(?:确认登记(?:我的)?AI|confirm)$/iu.test(action)) return finish(draft);
     const args = action.replace(/^登记我的(?:个人)?AI/iu,'').trim();
     if (!args) {
       clear();
@@ -740,10 +770,19 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       const mine = assistants.filter(a => a.account_id === row.id).map(a => '@' + a.name +
         (a.approved ? t('（已加入）',' (active)') : t('（待审批）',' (pending)')));
       if (!available.length) return mine.join('\n') || t('没有可用的个人线路，请先连接一个个人聊天。','Connect a personal chat first.');
-      save({ keys: available.map(r => r.route_key) });
+      const names=available.map(r=>r.label.split('·').at(-1).trim().replace(/[^\p{L}\p{M}\p{N}_-]/gu,'').slice(0,24));
+      save({ keys: available.map(r => r.route_key), names, request:eventId });
       return [t('「' + room.name + '」请选择你的个人线路','Select your personal route for ' + room.name),
-        ...available.map((r,i) => (i+1) + '. ' + r.label),
-        t('5 分钟内回复「登记我的AI 1 助手名」，把助手名换成你喜欢的名字。','Within 5 minutes reply /group ai 1 NAME.')].join('\n');
+        ...available.map((r,i) => (i+1) + '. ' + r.label+' → @'+names[i]),
+        t('点名后，群问题和近期群聊记录会进入该个人对话，答复公开到群里。工作汇报默认关闭。5 分钟内回复「1」或「1 昵称」直接登记，发「取消登记AI」退出。','Mentions share recent group context with this chat and publish answers to the group. Reports are off. Reply 1 or 1 NAME within 5 minutes to register, or /group ai cancel.')].join('\n');
+    }
+    const short = /^([1-9]\d{0,3})(?:\s+@?(\S+))?$/u.exec(action);
+    if(short){
+      const i=Number(short[1])-1,key=draft.keys?.[i],name=short[2]??draft.names?.[i];
+      if(!key||!draft.names||!get("SELECT 1 FROM deliveries WHERE epoch=? AND request_id=? AND state='accepted'",row.epoch,'command-'+draft.request))return restart;
+      if(!name||!roomAssistantName.test(name)||/^(小桥|xiaoqiao)$/iu.test(name))return t('请回复编号和有效昵称，如「1 分析」。','Reply with a number and valid name.');
+      if(assistants.some(a=>a.name.toLowerCase()===name.toLowerCase()))return t('昵称已占用，请回复编号和新昵称。','Name taken. Reply with number and a new name.');
+      return finish({key,name});
     }
     const match = /^(?:(\d+)\s+)?@?(\S+)$/u.exec(args);
     const name = match?.[2];
@@ -876,6 +915,15 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         answer = room ? t('本群暂无可补看的失败消息。','No missed messages.') : t('请先切换到群聊。','Switch to a group first.');
         break;
       }
+      case 'report_media_denied':
+        answer='未分享。请先在本群开启本人助手的成果附件权限，随本次附件发送「分享成果 @昵称」。';
+        break;
+      case 'report_media':
+        answer='成果附件已登记，只转交本群其他成员，不读取个人文件夹。';
+        break;
+      case 'work_report':
+        answer=reports.handle(row,eventId,text.trim());
+        break;
       case 'personal_ai':
         answer = personalAiCommand(row, eventId, text.trim());
         break;
@@ -890,12 +938,27 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           : t('你好，我是小桥。微信已经连上啦！', 'Hi, I’m Xiaoqiao. Your WeChat is connected!'),
         ...(!name ? [namePrompt(language)] : []), remarkTip(language)].join('\n');
         break;
+      case 'my_groups': {
+        const current=get('SELECT route_key FROM active_windows WHERE epoch=?',row.epoch);
+        displayedRoutes=listActiveRoutes(row.epoch,Date.now(),row.id).filter(r=>r.room_id);
+        const lines=displayedRoutes.map((r,i)=>{
+          const group=roomById(r.room_id);
+          const names=roomAssistantNames(r.room_id);
+          const role=group.owner_account_id===row.id?t('群主','owner'):t('成员','member');
+          const active=current?.route_key===r.route_key?t('（当前）',' (current)'):'';
+          return (i+1)+'. '+r.label+active+' · '+role+'\n'+t('群助手：小桥','Group assistant: Xiaoqiao')+
+            (names.length?' · '+names.map(n=>'@'+n).join(' '):'');
+        });
+        answer=lines.length?[t('我的群聊','My groups'),...lines,t('回复「选 1」进入对应群聊。','Reply “select 1” to enter a group.')].join('\n')
+          :t('你还没有加入群聊。','You have not joined any groups.');
+        break;
+      }
       case 'sessions': {
         const { routes, active: current } = resolveActiveRoute(row.epoch, Date.now(), row.id);
         displayedRoutes = routes;
         answer = routes.length
           ? [t('当前聊天线路', 'Chat routes'),
-            ...routes.map((route, index) => (index + 1) + '. ' + route.label +
+            ...routes.map((route, index) => (index + 1) + '. ' + route.label + (route.offline ? t('（离线）', ' (offline)') : '') +
               (route.room_id ? '' : t('（个人）', ' (personal)')) +
               (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
             t('回复「选 1」切换，「停掉 1」断开。', 'Reply “select 1” to switch or “stop 1” to disconnect.')].join('\n')
@@ -930,12 +993,15 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         if (selecting) {
           if (target) {
             setActiveRoute(row.epoch, target.route_key, target.label);
-            answer = t('已切换到「' + target.label + '」，接下来发的消息会直接发给这个聊天。',
+            answer = target.offline
+              ? t('已切换到「' + target.label + '」。当前离线，消息会保留，等原对话恢复监听后读取。',
+                  'Switched to “' + target.label + '”. Offline. Messages will wait for the original chat to reconnect.')
+              : t('已切换到「' + target.label + '」，接下来发的消息会直接发给这个聊天。',
               'Switched to “' + target.label + '”. Your next messages will go to this chat.');
           } else {
             displayedRoutes = routes;
             answer = [t('没有找到对应的聊天线路。当前可用线路：', 'No matching chat route. Available routes:'),
-              ...routes.map((route, index) => (index + 1) + '. ' + route.label +
+              ...routes.map((route, index) => (index + 1) + '. ' + route.label + (route.offline ? t('（离线）', ' (offline)') : '') +
                 (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
               t('回复「选 1」可切换到对应聊天。', 'Reply “select 1” to switch chats.')].join('\n');
           }
@@ -957,14 +1023,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           displayedRoutes = remaining.routes;
           answer = remaining.routes.length
             ? [t('已停掉线路「' + target.label + '」。当前在线线路：', 'Disconnected “' + target.label + '”. Active routes:'),
-              ...remaining.routes.map((route, index) => (index + 1) + '. ' + route.label +
+              ...remaining.routes.map((route, index) => (index + 1) + '. ' + route.label + (route.offline ? t('（离线）', ' (offline)') : '') +
                 (remaining.active?.route_key === route.route_key ? t('（当前）', ' (current)') : ''))].join('\n')
             : t('已停掉线路「' + target.label + '」。当前没有其他在线聊天线路。',
               'Disconnected “' + target.label + '”. No other active chat routes remain.');
         } else {
           displayedRoutes = routes;
           answer = [t('没有找到要停掉的线路。当前在线线路：', 'No matching chat route to disconnect. Active routes:'),
-            ...routes.map((route, index) => (index + 1) + '. ' + route.label +
+            ...routes.map((route, index) => (index + 1) + '. ' + route.label + (route.offline ? t('（离线）', ' (offline)') : '') +
               (current?.route_key === route.route_key ? t('（当前）', ' (current)') : '')),
             t('回复「停掉 1」可断开对应聊天。', 'Reply “stop 1” to disconnect a chat.')].join('\n');
         }
@@ -1178,8 +1244,11 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           '「补看」私下补收漏发消息',
           '',
           '【线路和助手】',
+          '「我的群聊」查看已加入的群',
           '「线路」查看列表，发「选 1」切换',
-          '「登记我的AI」添加助手',
+          '「登记我的AI」后回复编号或「编号 昵称」',
+          '「开启汇报 @昵称」「关闭汇报 @昵称」撤销',
+          '「@所有 汇报工作」「@小桥 汇总工作」',
           '「撤销AI 名称」移除助手',
           '「加群 群名」或「加群 邀请编号」',
           '「退群」退出当前群',
@@ -1329,14 +1398,22 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
     outgoing.add(id);
     changes.emit('outgoing:'+id);
   }
+  const reports=createReports({db,account,get,run,list,roomById,roomByRouteKey,roomPeers,isRoomMember,queueSystemText,markRoomDelivery,storeRoomMessage,wakeDelivery,changes,fail});
+  const reportTimer=currentChat&&file!==':memory:'?setInterval(()=>{
+    try{reports.tick();}catch{console.error('work_report_schedule_failed');}
+  },30000).unref():null;
   const approvals=createApprovals(db,{directory:typeof file==='string'&&file!==':memory:'?dirname(file):undefined,account,event,enqueue:queueSystemText,
     inRoom:row=>!!roomByRouteKey(get('SELECT route_key FROM active_windows WHERE epoch=?',row.epoch)?.route_key)});
   const articles = roomArticles(db);
+  const stopWake=currentChat && typeof file==='string' && file!==':memory:'
+    ? startSlack(db,dirname(file),(id,request,text)=>{
+        if(queueSystemText(account(id),request,text))wakeDelivery(id);
+      }) : undefined;
   return {
     setArticleRelay: articles.setRelay,
     readRoomArticle: articles.read,
     reviewDetail: approvals.reviewDetail, setReviewOrigin: approvals.setReviewOrigin,
-    close: () => { approvals.close();db.close(); },
+    close: () => { clearInterval(reportTimer);stopWake?.();approvals.close();db.close(); },
     requestOperation: approvals.request,
     requestDesktopOperation: approvals.desktopRequest,
     desktopReveal: approvals.desktopReveal,
@@ -1351,6 +1428,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       const roomId = turn.room.room_id;
       if (meta.room_id !== roomId || !isRoomMember(roomId, recipient.id)) return '';
       const delegation = meta.delegated_room;
+      if(delegation?.report)return '';
       if (delegation && !personalAssistant(delegation.authorization, roomId, recipient.id, meta.route_key)) return '';
       const origin = delegation ? get('SELECT * FROM events WHERE id=?', delegation.original_event_id) : entry;
       if (!origin) return '';
@@ -1369,7 +1447,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
               JOIN accounts a ON a.epoch=e.epoch AND a.active=1
               JOIN room_messages m ON m.message_id=e.id AND m.room_id=?
               WHERE e.seq<? AND json_extract(e.content,'$.room_id')=?
-              AND json_extract(e.content,'$.delegated_room') IS NULL
+              AND json_extract(e.content,'$.delegated_room') IS NULL AND json_extract(e.content,'$.bridge_command') IS NULL
               AND EXISTS(SELECT 1 FROM json_each(e.content,'$.attachments') j WHERE json_extract(j.value,'$.type')=?)
               ORDER BY e.seq DESC LIMIT 1`, roomId, origin.seq, roomId, kind);
         source = previous ? JSON.parse(previous.content) : {};
@@ -1435,6 +1513,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       const room = roomId && roomById(roomId);
       if (!room || !host.mediaDirectory || meta?.room_id !== roomId || !isRoomMember(roomId,actor.id)) fail('not_found');
       const delegated = meta.delegated_room;
+      if(delegated?.report)fail('not_found');
       const origin = delegated ? get('SELECT * FROM events WHERE id=?', delegated.original_event_id) : entry;
       const author = origin && get('SELECT id FROM accounts WHERE epoch=? AND active=1',origin.epoch);
       if (!author || !host.accounts.includes(author.id) || !isRoomMember(roomId,author.id)) fail('not_found');
@@ -1478,7 +1557,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       const delegate = meta.delegated_room;
       const origin = delegate ? get('SELECT * FROM events WHERE id=?', delegate.original_event_id) : e;
       const author = origin && get('SELECT * FROM accounts WHERE epoch=? AND active=1', origin.epoch);
-      if (!room || !actor || !author || !origin.token || !host.accounts.includes(actor.id) ||
+      if (!room || !actor || !author || (!origin.token&&!delegate?.report) || !host.accounts.includes(actor.id) ||
           !host.accounts.includes(author.id) || !isRoomMember(room.room_id, actor.id) ||
           !isRoomMember(room.room_id, author.id) || JSON.parse(origin.content).room_id !== room.room_id) return;
       const name = delegate ? personalAssistant(delegate.authorization,room.room_id,actor.id,session)?.name : '小桥';
@@ -1487,7 +1566,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       if (notify) queueSystemText(author, 'group-wait-' + origin.id,
         '【' + room.name + '】还有助手在排队或处理，已等了 15 分钟。小桥会继续跟进，答案出来后逐条发到群里，无需重发。', origin.id);
       return { event_id:id, account_id:actor.id, conversation_id:actor.conversation, preferred_name:meta.preferred_name, content:{type:meta.type,text:meta.text},
-        room:{ room_id:room.room_id, name:room.name, mentions:[name], delegated:!!delegate } };
+        room:{ room_id:room.room_id, name:room.name, mentions:[name], delegated:!!delegate,...(delegate?.report&&{workReport:true}) } };
     },
     groupQueueEvent(host, roomId, after) {
       const room = roomById(roomId);
@@ -1595,14 +1674,13 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
       const delegatedAccounts = new Set();
       db.exec('BEGIN IMMEDIATE');
       try {
-        for (const message of messages) {
+        for (let message of messages) {
           if (message.peer !== row.peer) continue;
           const attachments = (message.attachments ?? []).map(attachment => ({ ...attachment, id: randomUUID() }));
           const text = nonempty(message.text, 16384);
           if (!nonempty(message.id, 512) || (!text && !attachments.length) ||
               typeof message.token !== 'string' || message.token.length > 4096 ||
               !number(message.time)) fail('invalid_upstream_message');
-          const body = text ? { type: 'text', text: message.text } : { type: 'attachments' };
           let command = currentChat && message.token && !attachments.length && chatCommand(message.text);
           if(message.token&&text&&!attachments.length&&approvals.handles(row,message.text.trim()))command='operation_permission';
           const name = currentChat && preferredName(row.epoch);
@@ -1610,10 +1688,27 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           const targetRoute = activeRoute?.route_key;
           const activeRoom = !command && targetRoute ? roomByRouteKey(targetRoute) : undefined;
           const inRoom = Boolean(activeRoom && isRoomMember(activeRoom.room_id, row.id));
+          const selection=inRoom&&currentChat&&message.token&&text&&!attachments.length&&reports.selection(row,activeRoom,message.text.trim());
+          if(selection?.group)message={...message,text:selection.group};
+          else if(selection)command='work_report';
+          const body = text ? { type: 'text', text: message.text } : { type: 'attachments' };
           if (inRoom && currentChat && message.token && text && !attachments.length && isRoomHelp(message.text)) command = 'group_help';
           if(inRoom && currentChat && message.token && text && !attachments.length){
             if(/^(?:继续|\/group continue)[。！!]?$/iu.test(message.text.trim()))command='room_continue';
             if(/^(?:协作状态|\/collab status)[？?]?$/iu.test(message.text.trim()))command='collab_status';
+          }
+          if(currentChat && inRoom && !command && message.token && text && !attachments.length &&
+            /^[1-9]\d{0,3}(?:\s+@?\S+)?$/u.test(message.text.trim()) &&
+            get("SELECT 1 FROM pending_chat_ai WHERE epoch=? AND room_id=? AND expires_at>? AND json_extract(draft,'$.names') IS NOT NULL",row.epoch,activeRoom.room_id,Date.now()))command='personal_ai';
+          if(currentChat&&message.token&&text&&!attachments.length&&!command&&reportCommand(message.text.trim(),inRoom))command='work_report';
+          let fileGrant;
+          if(currentChat&&text&&/^分享成果(?:\s|$)/u.test(message.text.trim())){
+            const caption=/^分享成果\s+[@＠]?([^\s]+)$/u.exec(message.text.trim());
+            if(caption&&message.token&&attachments.length&&inRoom)
+              fileGrant=get(`SELECT g.auth,g.version,p.name FROM room_personal_assistants p JOIN report_grants g ON p.authorization_id=g.auth
+                WHERE p.room_id=? AND p.name=? AND p.account_id=? AND g.epoch=? AND p.approved=1 AND g.files=1`,
+                activeRoom.room_id,caption[1],row.id,row.epoch);
+            command=fileGrant?'report_media':'report_media_denied';
           }
           const collab = inRoom ? collaborationQuestion(message.text) : null;
           if (collab !== null) {
@@ -1631,12 +1726,15 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
           const collaborators=plan?.people;
           const personal = inRoom && !command ? list('SELECT * FROM room_personal_assistants WHERE room_id=? AND approved=1', activeRoom.room_id)
             .filter(assistant => mentions.includes(assistant.name)) : [];
-          const hostMentions = mentions.filter(mention => !personal.some(assistant => assistant.name === mention));
+          const rollCall=inRoom&&!command&&currentChat&&message.token&&!attachments.length&&text&&
+            /^[@＠]\s*(?:所有人?|小桥|all|xiaoqiao)[\s,，:：]+(?:谁在|谁在线|有谁在|都有谁|哪些助手在|在吗)[？?。！!；;]*$/iu.test(message.text.trim())&&mentions.includes('小桥');
+          const hostMentions = mentions.filter(mention => !(rollCall&&mention==='小桥')&&!personal.some(assistant => assistant.name === mention));
           const wakeAi = !inRoom || hostMentions.length > 0;
           const eventId = randomUUID();
           const result = run('INSERT OR IGNORE INTO events (id,epoch,upstream_id,content,token) VALUES (?,?,?,?,?)',
             eventId, row.epoch, message.id, JSON.stringify({
-              ...body, time_ms: message.time, ...(attachments.length && { attachments }),
+              ...body, time_ms: message.time, ...(attachments.length && command!=='report_media_denied' && { attachments }),
+              ...(fileGrant&&{report_file:fileGrant}),
               ...(command && { bridge_command: command }), ...(name && { preferred_name: name }),
               ...(targetRoute && { route_key: targetRoute }),
               ...(inRoom && { room_id: activeRoom.room_id, room_name: activeRoom.name,
@@ -1644,14 +1742,33 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
               ...(inRoom && !wakeAi && { room_broadcast_only: true })
             }), message.token);
           if (result.changes) {
+            if(selection?.group||command==='personal_ai')run('DELETE FROM report_choices WHERE epoch=?',row.epoch);
             if(collaborators){
               const data={phase:'等待处理',lines:['小桥 · 主持、汇总',...collaborators.map(p=>p.name+' · '+p.role)]};
               run('INSERT OR REPLACE INTO group_progress VALUES (?,?,?,?)',activeRoom.room_id,eventId,Date.now(),JSON.stringify(data));
               const key='collab-start-'+eventId;
               if(queueSystemText(row,key,('【协作开始】\n'+data.lines.join('\n')+'\n发「协作状态」查看进度。').slice(0,3800),eventId))markRoomDelivery(activeRoom.room_id,row,key);
             }
-            if (inRoom && !command && attachments.length) {
+            if (inRoom && (!command||fileGrant) && attachments.length) {
               for (const peer of roomPeers(activeRoom,row.id)) run('INSERT OR IGNORE INTO room_media_audience VALUES (?,?)',eventId,peer.epoch);
+            }
+            if(rollCall){
+              // Answer locally. Other named assistants still get their own turn.
+              const hasWake=get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wake_outbox'");
+              const lines=assistants.map(n=>{
+                const previous=get(`SELECT e.id,EXISTS(SELECT 1 FROM room_delegated_replies d WHERE d.event_id=e.id) replied
+                  FROM room_personal_assistants p JOIN events e ON json_extract(e.content,'$.delegated_room.authorization')=p.authorization_id
+                  WHERE p.room_id=? AND p.name=? AND p.approved=1 AND json_extract(e.content,'$.delegated_room.report') IS NULL
+                    AND json_extract(e.content,'$.time_ms') >= (SELECT joined_at FROM room_members WHERE room_id=p.room_id AND account_id=?)
+                  ORDER BY e.seq DESC LIMIT 1`,activeRoom.room_id,n,row.id);
+                const wake=previous&&hasWake&&get('SELECT state FROM wake_outbox WHERE event_id=?',previous.id);
+                const note=wake?.state==='failed'?'上次唤醒失败':previous?.replied?'上次已回复':previous?'上次回复未确认':'已登记';
+                return '@'+n+' · '+note;
+              });
+              const key='rollcall-'+eventId;
+              const roster=['【'+activeRoom.name+' · 小桥】','小桥在，群管家已响应。',...lines,
+                '以上为上次点名记录，当前以各助手实际回复为准。'].join('\n');
+              if(queueSystemText(row,key,roster,eventId))markRoomDelivery(activeRoom.room_id,row,key,'小桥',eventId);
             }
             if (inRoom && !command && message.token) catchUp(row,activeRoom,eventId,false);
             if (inRoom && !command) storeRoomMessage(activeRoom.room_id, eventId, memberDisplayName(row),
@@ -1659,12 +1776,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
             for (const assistant of personal) {
               const delegate = account(assistant.account_id);
               if (!delegate?.active) continue;
+              const delegatedId=randomUUID();
               run('INSERT INTO events (id,epoch,upstream_id,content,token) VALUES (?,?,?,?,?)',
-                randomUUID(), delegate.epoch, 'room-assist:' + eventId + ':' + assistant.authorization_id,
+                delegatedId, delegate.epoch, 'room-assist:' + eventId + ':' + assistant.authorization_id,
                 JSON.stringify({ ...body, time_ms: message.time, preferred_name: name || row.id.slice(0, 24),
                   route_key: assistant.route_key, room_id: activeRoom.room_id, room_name: activeRoom.name,
                   room_assistants: assistants, room_mentions: [assistant.name],
                   delegated_room: { authorization: assistant.authorization_id, original_event_id: eventId } }), '');
+              enqueueDotMention(db,delegate,assistant,delegatedId);
               delegatedAccounts.add(delegate.id);
             }
             if (command) {
@@ -1696,7 +1815,7 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         db.exec('ROLLBACK');
         throw error;
       }
-      if (inserted) { changes.emit('account:' + id); wakeDelivery(id); }
+      if (inserted) { changes.emit('account:' + id); wakeDelivery(id); stopWake?.kick(); }
       for (const delegateId of delegatedAccounts) if (delegateId !== id) changes.emit('account:' + delegateId);
     },
     // Zero-quota media relay: download room members' images/files and forward them to the other members.
@@ -1711,6 +1830,11 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         const room = roomById(meta.room_id);
         run('INSERT OR IGNORE INTO room_media_relayed VALUES (?)', item.id);
         if (!room) continue;
+        const canShare=()=>!meta.report_file||get(`SELECT 1 FROM report_grants g JOIN room_personal_assistants p ON p.authorization_id=g.auth
+          JOIN room_members m ON m.room_id=p.room_id AND m.account_id=p.account_id
+          WHERE p.room_id=? AND p.account_id=? AND p.approved=1 AND g.auth=? AND g.version=? AND g.epoch=? AND g.files=1`,
+          room.room_id,row.id,meta.report_file.auth,meta.report_file.version,row.epoch);
+        if(!canShare())continue;
         for (const attachment of meta.attachments ?? []) {
           let data;
           try { ({data} = await roomDownload(attachment, row.epoch, room.room_id)); }
@@ -1723,12 +1847,14 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
             continue;
           }
           const name = attachment.type === 'image' ? 'image' + imageSuffix(data) : attachment.name;
-          if (!validFileName(name)) continue;
+          if (!validFileName(name)||!canShare()) continue;
           for (const peerAcc of roomPeers(room, row.id)) {
             if (!get('SELECT 1 FROM room_media_audience WHERE event_id=? AND epoch=?',item.id,peerAcc.epoch)) continue;
             const requestId = 'room-media-' + item.id + '-' + attachment.id + '-' + peerAcc.id;
             if (queueSystemMedia(peerAcc, requestId, { type: attachment.type === 'image' ? 'image' : 'file', name }, data)) {
               markRoomDelivery(room.room_id, peerAcc, requestId);
+              if(meta.report_file)run('INSERT INTO report_delivery SELECT delivery_id,?,? FROM deliveries WHERE epoch=? AND host=? AND request_id=?',
+                meta.report_file.auth,meta.report_file.version,peerAcc.epoch,bindingHost,requestId);
               sent++;
             }
           }
@@ -1793,8 +1919,10 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         if (visible) run('DELETE FROM waiting_windows WHERE host=? AND epoch=? AND route_key=?', host.id, initial.epoch, routeKey);
         if (routeKey) {
           if (signal.aborted || routeStop.signal.aborted) {
-            run('DELETE FROM chat_routes WHERE host=? AND epoch=? AND route_key=?', host.id, initial.epoch, routeKey);
-            const stillAlive = get('SELECT 1 FROM chat_routes WHERE epoch=? AND route_key=? AND expires_at>?',
+            if (get('SELECT 1 FROM retained_personal_routes WHERE epoch=? AND route_key=?', initial.epoch, routeKey)) {
+              run('UPDATE chat_routes SET expires_at=0 WHERE host=? AND epoch=? AND route_key=?', host.id, initial.epoch, routeKey);
+            } else run('DELETE FROM chat_routes WHERE host=? AND epoch=? AND route_key=?', host.id, initial.epoch, routeKey);
+            const stillAlive = get('SELECT 1 FROM registered_chat_routes WHERE epoch=? AND route_key=? AND (expires_at>? OR retained)',
               initial.epoch, routeKey, Date.now());
             if (!stillAlive) run('DELETE FROM active_windows WHERE epoch=? AND route_key=?', initial.epoch, routeKey);
           } else {
@@ -1812,14 +1940,27 @@ export function openChannel(file, { notificationGrants, updates, fetchAttachment
         const a=account(id);
         if (!a?.active) continue;
         const {epoch}=a;
-        const chats=listActiveRoutes(epoch,now,id,-1).map(r=>({name:r.route_key,label:r.label}));
-        if (get("SELECT 1 FROM sqlite_master WHERE name='codex_queue_routes'"))
-          addTaskStatus(db,id,epoch,chats,approvals.reviewDetail,now);
-        for (const {name,label,taskStatus:s} of chats) {
+        const chats=listActiveRoutes(epoch,now,id,-1).map(r=>({name:r.route_key,label:r.label,offline:r.offline}));
+        addTaskStatus(db,id,epoch,chats,approvals.reviewDetail,now);
+        for (const {name,label,offline,taskStatus:s} of chats) {
           const line=createHash('sha256').update(JSON.stringify([epoch,name])).digest('hex').slice(0,12);
           const online=status.get(id)==='online';
-          const info=online && s ? s : {state:'unknown',lastConfirmedAt:s?.lastConfirmedAt};
-          rows.push({line,label,id,account:preferredName(epoch)||id,online,supported:!!s,...info,
+          const info=online && !offline && s ? s : {state:'unknown',lastConfirmedAt:s?.lastConfirmedAt};
+          const retained=get('SELECT 1 FROM retained_personal_routes WHERE epoch=? AND route_key=?',epoch,name);
+          let display=label;
+          if(retained){
+            const listening=!!get('SELECT 1 FROM waiting_windows WHERE epoch=? AND route_key=? AND expires_at>?',epoch,name,now);
+            const {n}=get(`SELECT count(*) n FROM route_subscriptions s JOIN events e ON e.epoch=s.epoch AND e.seq>s.ack
+              WHERE s.host='local' AND s.epoch=? AND s.route_key=? AND json_extract(e.content,'$.route_key')=s.route_key
+              AND (json_extract(content,'$.delegated_room.report') IS NULL OR EXISTS(
+          SELECT 1 FROM work_reports j JOIN report_grants g ON g.auth=j.auth AND g.version=j.version
+          WHERE j.event=events.id AND j.state='waiting' AND j.created>unixepoch()*1000-1800000))
+        AND NOT EXISTS(SELECT 1 FROM dot_reply_events d WHERE d.epoch=e.epoch AND d.event_id=e.id)
+              AND json_extract(e.content,'$.bridge_command') IS NULL AND json_extract(e.content,'$.room_id') IS NULL`,epoch,name);
+            display+=listening?t('（监听中）',' (listening)'):offline?t('（离线）',' (offline)'):t('（当前未监听）',' (not listening)');
+            if(n)display+=t(' · '+n+' 条未确认',' · '+n+' unacknowledged');
+          }
+          rows.push({line,label:display,id,account:preferredName(epoch)||id,online,supported:!!s,...info,
             ...monitorActivity(id,epoch,name,info.state)});
         }
       }

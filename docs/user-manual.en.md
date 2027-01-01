@@ -12,6 +12,10 @@ To set your own display name for the bot, edit its remark name in WeChat’s cha
 
 Replies show the chat that handled the message. A reply from an earlier turn keeps its original chat name even after you switch targets. You can use the title displayed in Codex when registering a chat.
 
+### Dot direct connection · Preview
+
+In the Dot conversation you want to connect, say **加入微信**. In WeChat, send `/sessions` to select it. Requires a paired WeChat account and access to the Windows computer. [Step-by-step guide to connecting, adding a group and resuming a conversation](dot-wechat.en.md).
+
 ### Receive WeChat messages in the active Antigravity IDE chat
 
 Open the Antigravity chat where you want to receive messages and connect Weixin Bridge. You can reuse existing WeChat authorization. Ask in that chat:

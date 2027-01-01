@@ -107,6 +107,16 @@
     dd { margin: 2px 0 0; color: var(--muted); }
     .room-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-top: 10px; background: #fbfdfb; }
     .room-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .ai-settings{width:100%;padding:12px;border:1px solid #d5e4de;border-radius:12px;background:#fff;color:#163f37}
+    .ai-settings summary{cursor:pointer;font-weight:600;color:#086956}
+    .ai-settings label{display:flex;align-items:center;justify-content:space-between;margin-top:14px;gap:10px}
+    .ai-settings input[type=checkbox]{appearance:none;width:40px;height:24px;border:0;padding:3px;border-radius:16px;background:#9aaca7;cursor:pointer;flex-shrink:0}
+    .ai-settings input[type=checkbox]::before{content:"";display:block;width:18px;height:18px;border-radius:50%;background:white;transition:transform .15s}
+    .ai-settings input:checked{background:#007864}
+    .ai-settings input:checked::before{transform:translateX(16px)}
+    .ai-settings input:disabled{opacity:.5}
+    .ai-settings select,.ai-settings input:not([type=checkbox]){margin-top:10px;width:100%;padding:9px;border:1px solid #bdcec9;border-radius:8px;font:inherit}
+    .ai-settings p{font-size:14px;color:#455e57;line-height:1.6}
     .room-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
     .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 0.82rem; font-weight: 600; margin: 2px 4px 2px 0; }
     @media (max-width: 720px) {
@@ -537,29 +547,67 @@
         const actions = document.createElement('div');
         actions.className = 'room-actions';
         if (r.is_member) {
-          const routes = profile?.personalAiRoutes ?? [];
-          const add = document.createElement('button');
-          add.type = 'button';
-          add.className = 'locale';
-          add.textContent = text('登记我的个人 AI', 'Register my personal AI');
-          add.addEventListener('click', () => {
-            if (!routes.length) {
-              roomStatus.textContent = text('请先用实际会话 ID 连接个人线路。', 'Connect a personal line with its chat ID first.');
-              return;
-            }
-            const choices = routes.map((route, i) => (i + 1) + '. ' + route.label).join('\n');
-            const choice = window.prompt(text('选择已有的个人线路，输入序号。', 'Enter the number of an existing personal line.') + '\n' + choices);
-            const route = routes[Number(choice) - 1];
-            if (!route) return;
-            const name = window.prompt(text('输入群聊里用于 @ 的名称。', 'Choose a name to mention in this room.'));
-            if (!name?.trim()) return;
-            if (!window.confirm(text('群聊点名时，问题和群聊上下文将进入这个个人聊天，答复会公开到群聊。确认授权？',
-              'When mentioned, this personal chat will receive the room question and context, and its answer will be public in this room. Authorize?'))) return;
-            void runRoomAction({ action: 'register_personal_assistant', room_id: r.room_id, name: name.trim(), route_key: route.id });
+          const routes = (profile?.personalAiRoutes ?? []).filter(line=>!personal.some(a=>a.route===line.id));
+          const panel=document.createElement('details'), add=document.createElement('summary');
+          panel.className='ai-settings';
+          add.textContent=text('＋ 添加我的 AI','＋ Add my AI');
+          panel.append(add);
+          const choose=document.createElement('select'), alias=document.createElement('input');
+          choose.setAttribute('aria-label',text('个人线路','Personal chat'));
+          alias.placeholder=text('群内昵称','Name in group');
+          alias.setAttribute('aria-label',alias.placeholder);
+          alias.maxLength=24;
+          const notice=document.createElement('p');
+          notice.textContent=routes.length?text('被点名时，群问题与近期群聊记录将发给该助手，回答会公开到本群。工作汇报默认关闭。','Mentions share the question and recent group history with this assistant. Answers are public to this group. Work reports are off by default.'):text('暂无可添加的个人线路。','No available personal chats.');
+          for(const route of routes){
+            const opt=document.createElement('option');opt.value=route.id;opt.textContent=route.label;choose.append(opt);
+          }
+          function suggest(){alias.value=(routes[choose.selectedIndex]?.label||'').split('·').pop().trim().replace(/[^\p{L}\p{M}\p{N}_-]/gu,'').slice(0,24);}
+          choose.addEventListener('change',suggest);suggest();
+          const join=document.createElement('button');
+          join.type='button';join.textContent=r.is_owner?text('加入群聊','Join group'):text('申请加入','Request to join');
+          join.addEventListener('click',()=>{
+            if(!alias.value.trim()||!choose.value)return;
+            void runRoomAction({action:'register_personal_assistant',room_id:r.room_id,route_key:choose.value,name:alias.value.trim()});
           });
-          actions.append(add);
+          if(routes.length)panel.append(choose,alias);
+          panel.append(notice);
+          if(routes.length)panel.append(join);
+          actions.append(panel);
         }
         for (const assistant of personal) {
+          if(assistant.approved&&assistant.account_id===profile?.selfAccount){
+            const panel=document.createElement('details'), head=document.createElement('summary');
+            panel.className='ai-settings';
+            const cfg=assistant.reporting;
+            head.textContent='@'+assistant.name+text(' · 工作汇报',' · Reports')+ (cfg?text(' · 已开启',' · On'):text(' · 未开启',' · Off'));
+            panel.append(head);
+            const toggle=(label,on)=>{
+              const line=document.createElement('label'),box=document.createElement('input');
+              box.type='checkbox';box.checked=!!on;line.append(label,box);panel.append(line);return box;
+            };
+            const enabled=toggle(text('向本群汇报工作','Report to this group'),cfg);
+            const review=toggle(text('公开前由我审核','Review before sharing'),cfg?.review??true);
+            const files=toggle(text('允许手动分享成果附件','Allow explicit result attachments'),cfg?.files);
+            const schedule=toggle(text('每天定时汇报','Daily report'),cfg?.daily);
+            const time=document.createElement('input');time.type='time';time.value=cfg?.daily||'18:00';time.setAttribute('aria-label',text('电脑当地时间','Computer local time'));
+            const tip=document.createElement('p'),save=document.createElement('button');
+            save.type='button';save.textContent=text('保存汇报设置','Save settings');
+            const update=()=>{
+              review.disabled=files.disabled=schedule.disabled=!enabled.checked;
+              time.hidden=!enabled.checked||!schedule.checked;
+              tip.textContent=text('本群成员可请求工作摘要。修改权限会清除旧授权的待办和汇总索引。','Group members can request work summaries. Changing permissions clears pending reports and the summary index.')+
+                (enabled.checked&&!review.checked?text(' 关闭审核后，摘要将自动公开。',' Summaries will be published automatically.'):'')+
+                (!time.hidden?text(' 按电脑当地时间。',' Uses computer local time.'):'')+
+                (enabled.checked&&files.checked?text(' 在本群随附件发送「分享成果 @',' In this group, caption the attachment “分享成果 @')+assistant.name+text('」，仅分享本次附件。','”. Only this attachment is shared.'):'');
+            };
+            panel.append(time,tip,save);panel.addEventListener('change',update);update();
+            save.addEventListener('click',()=>{
+              if(enabled.checked&&schedule.checked&&!time.value){time.focus();return;}
+              void runRoomAction({action:'configure_report',room_id:r.room_id,authorization_id:assistant.authorization_id,enabled:enabled.checked,review:review.checked,files:files.checked,daily:schedule.checked?time.value:''});
+            });
+            actions.append(panel);
+          }
           if (!assistant.approved && r.is_owner) {
             const approve = document.createElement('button');
             approve.type = 'button';

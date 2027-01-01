@@ -38,7 +38,7 @@
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/#demo"><img src="./docs/assets/weixin-bridge-workbench.jpg" width="320" alt="微信桥，你的AI工作台！ (1:00)"></a><br>
   <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/#demo">▶ 微信桥，你的 AI 工作台！(1:00)</a></strong><br>
-  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">实测图文与附件｜调查报告、Excel 价格表</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 微信桥操作实测 (1:07)</a>
+  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">实测图文与附件｜调查报告、Excel 价格表</a> &nbsp; · &nbsp; <a href="#dot-wechat">Dot 接入教程</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 微信桥操作实测 (1:07)</a>
 </p>
 
 <p align="center"><strong><a href="#install-with-ai">立即安装</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 67 秒操作实测</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/">团队协作示例</a> &nbsp; · &nbsp; <a href="docs/user-manual.md">使用手册</a></strong></p>
@@ -93,11 +93,42 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 
 <p align="center"><strong><a href="https://github.com/joinwell52-AI/weixin-bridge/discussions/new?category=q-a">提问</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/issues/new">问题反馈</a> &nbsp; · &nbsp; <a href="https://github.com/joinwell52-AI/weixin-bridge/compare">提交 PR</a></strong></p>
 
+<a id="dot-wechat"></a>
+
+## 怎样把 ChatGPT · Dot 接到微信
+
+**第一句话发给 Dot。** 打开你想接入的那段 ChatGPT · Dot 对话，发送 `加入微信`。例如，要在微信里问推广进度，就打开负责推广的 Dot 对话。
+
+第一次使用前，请在 Windows 电脑上安装微信桥并[配对微信](docs/user-manual.md#第一次连接)，授权 Dot 连接这台电脑。电脑要保持联网、唤醒，微信桥要保持运行。已配对的账号可以复用，无需再扫码，也不用配置 Slack。
+
+### 先和 Dot 单独聊
+
+| 在哪里 | 你要做什么 | 看到什么再继续 |
+| --- | --- | --- |
+| ChatGPT 里的 Dot 对话 | 发 `加入微信`，点「个人聊天」，选择已配对的微信账号 | Dot 确认「正在监听」 |
+| 手机微信里的「微信桥」 | 发 `线路`，找到「ChatGPT · Dot」或你接入的工作对话 | 记下它在这次列表中的编号，例如 2 |
+| 同一个微信聊天 | 发 `选 2`，把 2 换成实际编号 | 微信桥回复「已切换到『ChatGPT · Dot』」 |
+| 同一个微信聊天 | 发 `在吗？今天忙吗？` | 在手机上看到 Dot 的回答 |
+
+以后只要这条线路标着「当前」，直接发消息即可。想接入另一段 Dot 工作对话，就在那段对话里重复以上步骤。每段对话有自己的线路。
+
+### 让 Dot 加入已有的微信桥协作群
+
+1. **在 Dot 里**发 `加入群聊`，点选「项目讨论群」等已有协作群，再选群内昵称，例如 `@Dot`。群主登记后立即生效。其他成员需等群主在目标群里发 `待审批AI`，再按提示发 `批准AI Dot`。
+2. **在微信里的「微信桥」**发 `我的群聊`。如果「项目讨论群」排第 1，发 `选 1`。
+3. **等微信桥回复「已切换到『项目讨论群』」**，再发 `@Dot 在吗？`。看到回答带有「【项目讨论群 · Dot】」，就说明这次回复来自群聊。
+
+> **「我的群聊」只列出群，不会自动切换。** 如果当前仍是个人线路，输入 `@Dot` 也不会把消息转到群里。群内点名会把问题和近期群聊记录交给 Dot，回答对群成员公开。私人问题请先切回个人线路。
+
+**暂停和恢复**　在原 Dot 对话里说 `退出微信`，按提示确认。以后在同一段对话说 `加入微信` 即可恢复。微信里的「停掉」会移除线路和群助手登记，临时暂停请用「退出微信」。
+
+[查看完整教程和收不到回复时的排查方法](docs/dot-wechat.md)
+
 ## 哪里可以找到微信桥
 
 - **开源源码** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge)，采用 [MIT 许可证](LICENSE)。
 - **本机 MCP** — 从 [npm · weixin-bridge-mcp](https://www.npmjs.com/package/weixin-bridge-mcp) 安装，按 [快速安装与连接](#快速安装与连接) 启动微信通道并扫码。
-- **离线安装包** — [下载 0.3.15 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.15/weixin-bridge-mcp-0.3.15.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.15)。
+- **离线安装包** — [下载 0.3.16 安装包](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.16/weixin-bridge-mcp-0.3.16.tgz) · [发布说明与 SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.16)。
 - **官方 MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest)，登记的是 npm 上的本机 stdio MCP。
 - **MCP 目录** — [魔搭 MCP 广场](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **开源项目清单** — [中国独立开发者项目列表（程序员版）](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md) · [Awesome Agent Clients · 移动与远程控制客户端](https://github.com/arach/awesome-agent-clients#mobile--remote-control-clients)
@@ -122,6 +153,15 @@ AI 会检查 Node.js 版本、安装 MCP 并配置当前宿主。按提示重新
 [配置、迁移与回滚指南](docs/personal-workbench.md)
 
 ## 版本更新
+
+<details>
+<summary><strong>0.3.16 · 云端 Dot 直连微信，独立对话也能加入协作群</strong></summary>
+
+在已连接这台电脑的 Dot 对话里说「加入微信」，选个人聊天和已配对账号。再说「加入群聊」，选已有协作群和昵称。回微信发「线路」，选中群后再 @ 它。[查看接入、退出与恢复步骤](docs/dot-wechat.md)
+
+每个工作对话可以独立监听。微信发「我的群聊」可查群。群内可选择汇报本群工作或个人线路工作，个人摘要由本人审核后才公开。「我的文件」按修改时间倒序排列。
+
+</details>
 
 <details>
 <summary><strong>0.3.15 · 「我的文件」显示修改时间，同名文件自动编号</strong></summary>
@@ -485,7 +525,8 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 1. **在电脑上选模型。** [安装 CodexMM](https://github.com/joinwell52-AI/CodexMM/releases/latest)，配置要使用的模型服务，并在 CodexMM 独立配置中[接入微信桥](#快速安装与连接)。新开两个聊天，分别选择模型，各自连接为个人线路。已有微信账号可复用。
 2. **另开一个聊天建群。** 连接微信时选择「群聊线路」，填写群名并选择群主微信。手机上发 `线路`，按列表回复 `选 2` 进入群聊（以实际序号为准）。
-3. **把个人助手登记到群里。** 在群里发 `登记我的AI`，按返回的序号发 `登记我的AI 1 财务助手`，再发 `确认登记AI`。重新查看可选线路，登记「运营助手」。如需审批，群主发 `待审批AI`，再发 `批准AI 运营助手`。发 `成员` 核对名单。
+3. **把个人助手登记到群里。** 在群里发 `登记我的AI`，5 分钟内回复列表编号，如 `1` 使用默认昵称，或 `1 财务助手` 自定昵称。群主直接加入，其他成员由群主发 `待审批AI`、`批准AI 财务助手`。也可在工作台「成员与群聊」点「＋ 添加我的 AI」。被点名后，问题和近期群聊记录会进入该对话，答复公开到群里。
+4. **按群分享工作进展。** 线路本人发 `开启汇报 @财务助手` 后，群成员可发 `@财务助手 汇报今天的工作` 或 `@所有 汇报工作`。默认先将草稿私发给本人，按提示在申请后 30 分钟内确认发布或取消。发 `@小桥 汇总工作` 查看今天每位已授权助手最近公开的一份汇报。定时汇报和成果文件默认关闭。
 
 > **群聊范围**　这是微信桥在 ClawBot 中提供的群聊。被点名的助手会收到问题和近期群聊记录，答复会分享给群成员。想单独讨论，请切回个人线路。使用「@协作」需接通群聊的桌面队列。请保持对应的电脑会话在线，模型用量按各自服务商的规则计算。
 
@@ -637,7 +678,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 
 ### 命令行手工安装与联调（PowerShell 示例）
 
-使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.15) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
+使用 Node.js 22.13 或更新版本。也可以从 [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.16) 下载 `.tgz`，将下面 `npm install` 命令里的包名和版本换成下载文件的完整路径。
 
 已有绑定升级时，在原安装位置更新 npm 包，使用原来的配置和数据目录重启微信桥服务及对话适配器。CodeFlowMu 用户可在「设置 → MCP 插件」升级微信桥，再重启该宿主的微信接入。原授权仍有效时无需重新扫码。
 
@@ -645,7 +686,7 @@ npm install -g --ignore-scripts weixin-bridge-mcp
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.15'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.16'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

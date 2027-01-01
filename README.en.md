@@ -38,7 +38,7 @@ For individuals who only use ChatGPT, the official app may already be enough.
 <p align="center">
   <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo"><img src="https://joinwell52-ai.github.io/weixin-bridge/weixin-bridge-workbench-en.jpg" width="320" alt="Weixin Bridge, your AI workspace (1:00, English audio and captions)"></a><br>
   <strong><a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#demo">▶ Weixin Bridge, your AI workspace (1:00, English)</a> · <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html#connect">English walkthrough</a></strong><br>
-  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Field test, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, Mandarin)</a>
+  <a href="https://joinwell52-ai.github.io/joinwell52/zh/research/2026-12-19-weixin-bridge-workbench">Field test, report and spreadsheet (Chinese)</a> &nbsp; · &nbsp; <a href="#dot-wechat">Connect Dot</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ Product demo (1:07, Mandarin)</a>
 </p>
 
 <p align="center"><strong><a href="#install-with-ai">Get started</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/wechat-demo.mp4">▶ 67-second demo (Mandarin)</a> &nbsp; · &nbsp; <a href="https://joinwell52-ai.github.io/weixin-bridge/en.html">Team workspace walkthrough (English)</a> &nbsp; · &nbsp; <a href="docs/user-manual.en.md">User guide</a></strong></p>
@@ -97,11 +97,42 @@ If you get stuck, tell us which client you used and which step failed.
 
 ![Weixin Bridge connects a WeChat conversation on a phone with the conversation list and personal files in the desktop workbench.](./docs/assets/weixin-bridge-promo.png)
 
+<a id="dot-wechat"></a>
+
+## Connect ChatGPT · Dot to WeChat
+
+**Start in Dot.** Open the ChatGPT · Dot conversation you want to reach from WeChat and send `加入微信` (Connect to WeChat). For example, open your outreach conversation if you want to ask about outreach progress.
+
+First, install Weixin Bridge on Windows, [pair your WeChat account](docs/user-manual.en.md#connect-and-chat) and authorize Dot to connect to that computer. Keep the computer awake and online with the bridge running. You can reuse a paired account without scanning again or setting up Slack.
+
+### Chat privately with Dot
+
+| Where | What to do | What to look for |
+| --- | --- | --- |
+| Your Dot conversation in ChatGPT | Send `加入微信`, choose Personal chat, then select your paired WeChat account | Dot confirms it is listening |
+| The Weixin Bridge chat on your phone | Send `/sessions` (线路) and find ChatGPT · Dot or the work conversation you connected | Its number in the current list, for example 2 |
+| The same WeChat chat | Send `选 2` using the actual number | A confirmation naming the selected Dot conversation |
+| The same WeChat chat | Ask “What are you working on today?” | Dot’s answer on your phone |
+
+Keep chatting while this conversation is marked as current. To connect another Dot conversation, repeat the steps from that conversation. Each gets its own route.
+
+### Add Dot to an existing Weixin Bridge group
+
+1. **In Dot**, send `加入群聊` (Join a group). Choose an existing Weixin Bridge group, such as Project Discussion, and a nickname such as `@Dot`. Owners can register immediately. For other members, the owner sends `/group ai pending` and then `/group ai approve Dot` in the target group.
+2. **In the Weixin Bridge chat in WeChat**, send `/groups` (我的群聊). If Project Discussion is first in the list, send `选 1`.
+3. **Wait for confirmation that the group is selected**, then send `@Dot Are you there?`. Check that the reply shows both the group name and Dot’s nickname.
+
+> **Listing groups does not switch chats.** If a personal route is selected, typing `@Dot` still sends a private message. In a group, a mention shares the question and recent group context with Dot. All members can see the answer. Switch back to the personal route for private questions.
+
+**Pause and resume** by saying `退出微信` in the original Dot conversation, confirming the pause, then saying `加入微信` in that conversation when you want to reconnect. The WeChat command `停掉` removes the route and its group registrations.
+
+[Full Dot guide and troubleshooting](docs/dot-wechat.en.md)
+
 ## Where to find Weixin Bridge
 
 - **Open source** — [GitHub · joinwell52-AI/weixin-bridge](https://github.com/joinwell52-AI/weixin-bridge), under the [MIT License](LICENSE).
 - **Local MCP** — Install [weixin-bridge-mcp on npm](https://www.npmjs.com/package/weixin-bridge-mcp) and follow [Quick start & installation](#quick-start--installation) to start the channel and pair WeChat.
-- **Offline package** — [Download 0.3.15](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.15/weixin-bridge-mcp-0.3.15.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.15).
+- **Offline package** — [Download 0.3.16](https://github.com/joinwell52-AI/weixin-bridge/releases/download/v0.3.16/weixin-bridge-mcp-0.3.16.tgz) · [Release notes and SHA-256](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.16).
 - **Official MCP Registry** — [io.github.joinwell52-AI/weixin-bridge](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.joinwell52-AI%2Fweixin-bridge/versions/latest) identifies the local stdio MCP package on npm.
 - **MCP directories** — [ModelScope](https://modelscope.cn/mcp/servers/joinwell52/weixin-bridge) · [MCP Servers](https://mcpservers.org/zh-CN/servers/joinwell52-ai/weixin-bridge) · [Glama](https://glama.ai/mcp/servers/joinwell52-AI/weixin-bridge) · [LobeHub](https://lobehub.com/mcp/joinwell52-ai-weixin-bridge) · [MCPBeat](https://mcpbeat.com/mcp-servers/joinwell52-ai/weixin-bridge/) · [MCP Server Hub](https://mcpserver.dev/s/weixin-bridge-wxbr_jid8ing)
 - **Community lists** — [Chinese Independent Developers](https://github.com/1c7/chinese-independent-developer/blob/master/.github/pages/README-Programmer-Edition.md#joinwell52---github) · [TensorBlock · Awesome MCP Servers](https://github.com/TensorBlock/awesome-mcp-servers/blob/main/docs/communication--messaging.md) · [Awesome Agent Clients · Mobile & Remote-Control Clients](https://github.com/arach/awesome-agent-clients#mobile--remote-control-clients)
@@ -126,6 +157,15 @@ Give Alex a **Team wiki** shortcut on the phone without changing anyone else’s
 [Setup, migration and rollback guide (Chinese)](docs/personal-workbench.md)
 
 ## Release notes
+
+<details>
+<summary><strong>0.3.16 · Connect cloud Dot to WeChat and add independent chats to rooms</strong></summary>
+
+In Dot, connect to the computer running Weixin Bridge and say `加入微信`. Choose personal chat and a paired account. Say `加入群聊` to pick an existing room and a nickname. In WeChat, send `线路` and select the room before mentioning Dot. [Setup, exit and recovery](docs/dot-wechat.en.md)
+
+Each work conversation can listen independently. Send `我的群聊` to list rooms. Choose between room and personal work reports. Personal summaries require owner review before sharing. My Files now lists recently modified files first.
+
+</details>
 
 <details>
 <summary><strong>0.3.15 · Modification times and numbered copies in My Files</strong></summary>
@@ -456,7 +496,8 @@ Send a personal message first, then use **发送测试通知** (Send test notifi
 
 1. **Choose your models.** [Install CodexMM](https://github.com/joinwell52-AI/CodexMM/releases/latest), configure your model providers and [connect Weixin Bridge](#quick-start--installation) in CodexMM’s separate profile. Open two chats, choose a model for each and connect each as a personal route. You can reuse a linked WeChat account.
 2. **Create a group in a new chat.** Choose the group route when connecting WeChat, name the group and select the owner’s account. On your phone, send `/sessions` and then `select 2`, replacing 2 with the group’s number.
-3. **Register your assistants.** In the group, send `/group ai`, use the listed number in `/group ai 1 Finance`, then send `/group ai confirm`. Request the list again and repeat for Operations. If approval is needed, the owner can send `/group ai pending` and `/group ai approve Operations`. Check the roster with `/members`.
+3. **Register your assistants.** Send `/group ai` in the group. Within five minutes, reply `1` for the listed name or `1 Finance` for a custom name. Group owners join directly. Other members need the owner to run `/group ai pending` and `/group ai approve Finance`. Mentions share the question and recent group context with that chat and publish the answer to the group.
+4. **Share progress by group.** The assistant owner opts in with `开启汇报 @Finance`. Members can then send `@Finance 汇报今天的工作` or `@所有 汇报工作`. By default the owner receives a private draft and has 30 minutes from the request to publish or cancel. Send `@小桥 汇总工作` for the latest report published today by each authorized assistant. Daily scheduling and file sharing are off by default.
 
 > **Who can see what?** The group runs inside ClawBot through Weixin Bridge. Mentioned assistants receive the question and recent group messages. Members can see their replies. Switch to a personal route for private questions. Connect the group desktop queue for `@collab`. Keep the relevant desktop sessions online. Each provider’s usage terms apply.
 
@@ -590,7 +631,7 @@ The first two options preserve accounts, group membership, other hosts’ routes
 
 ### Manual CLI installation (PowerShell example)
 
-Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.15), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
+Use Node.js 22.13 or later. To install from [GitHub Releases](https://github.com/joinwell52-AI/weixin-bridge/releases/tag/v0.3.16), download the `.tgz` and replace the package name and version in the `npm install` command below with the full path to the file.
 
 To upgrade an existing binding, update the package in its current installation and restart the bridge service and conversation adapter with your existing configuration and data directories. In CodeFlowMu, upgrade Weixin Bridge under **Settings → MCP Plugins**, then restart the host's Weixin integration. A binding with valid Weixin authorization can keep using the same QR pairing.
 
@@ -598,7 +639,7 @@ To upgrade an existing binding, update the package in its current installation a
 $wxInstall = Join-Path $env:LOCALAPPDATA 'Weixin-Bridge-App'
 New-Item -ItemType Directory -Force $wxInstall | Out-Null
 Set-Location $wxInstall
-npm install --ignore-scripts 'weixin-bridge-mcp@0.3.15'
+npm install --ignore-scripts 'weixin-bridge-mcp@0.3.16'
 
 $wxPackage = Join-Path $PWD 'node_modules\weixin-bridge-mcp'
 $env:WX_MCP_CONFIG = Join-Path $wxPackage 'examples\core.config.json'

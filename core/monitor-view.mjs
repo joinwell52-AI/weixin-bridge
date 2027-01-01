@@ -67,7 +67,7 @@ function monitor($,api,switchTab){
  function render(){
   const now=Date.now();
   const scoped=rows.filter(r=>!accounts.value||accounts.value===r.id).map(r=>
-    now-observed>=15000||Date.parse(r.validUntil)<=now?{...r,state:'unknown',hasQueue:false}:r);
+    now-observed>=15000||Date.parse(r.validUntil)<=now?{...r,state:'unknown',hasQueue:false,wakePhase:null,windowPhase:null}:r);
   const match=(r,s)=>s==='all'||r.state===s||(s==='queued'&&r.hasQueue);
   for(const [s,b] of cards){
    b.setAttribute('aria-pressed',String(s===filter));
@@ -81,6 +81,10 @@ function monitor($,api,switchTab){
   for(const r of list){
    const n=el('div','','line'),label=el('b',r.label),state=el('span',labels[r.state],'dot');
    state.dataset.s=r.state;
+   const phase={dispatch:'正在发送唤醒请求',sent:'等待领取',retry:'正在重试唤醒',timeout:'唤醒超时，未领取',slow:'已领取，回复超时',unconfirmed:'回复待核对',claimed:'已领取，等待回复',replying:'正在回传微信',failed:'投递失败'}[r.wakePhase];
+   if(phase)state.append(el('small',phase));
+   const windowText={waiting:'等待宿主领取',claimed:'已领取，等待回复',replying:'正在回传微信',confirming:'等待宿主确认',listening:'监听中',failed:'回复投递异常',disconnected:'等待宿主监听'}[r.windowPhase];
+   if(windowText)state.append(el('small',windowText));
    if(r.hasQueue)state.append(el('small','另有排队'));
    if(r.state==='approval_pending')state.append(el('small',r.pendingCount+' 项 · '+time(r.validUntil)+' 到期'));
    if(!r.online||!r.supported)label.append(el('small',!r.online?'账号未在线':'未接入任务状态'));

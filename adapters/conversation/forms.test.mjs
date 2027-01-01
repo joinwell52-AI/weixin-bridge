@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { once } from 'node:events';
-import { link as hardLink, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { link as hardLink, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -170,7 +170,14 @@ test('我的文件按微信用户隔离，手机可上传下载，管理员授�
     assert.equal(copy.body, '资料-' + n + '.txt');
     assert.equal(await readFile(join(root, a.userKey, copy.body), 'utf8'), '修改稿' + n);
   }
+  // Editing an earlier copy must put it ahead of later uploads.
+  const order = ['资料-2.txt', '资料.txt', '资料-3.txt', '资料-1.txt'];
+  for (const [i, name] of order.entries()) {
+    const time = 1700000000 - i;
+    await utimes(join(root, a.userKey, name), time, time);
+  }
   const copies = await visit(link, { cookie: session });
+  assert.deepEqual([...copies.body.matchAll(/<li><strong>([^<]+)<\/strong>/gu)].map(m => m[1]), order);
   assert.match(copies.body, /KiB · 修改时间 \d{4}-\d\d-\d\d \d\d:\d\d:\d\d/u);
   for (const n of [1, 2, 3]) await rm(join(root, a.userKey, '资料-' + n + '.txt'));
   assert.equal(await readFile(join(root, a.userKey, '资料.txt'), 'utf8'), '手机上传');
