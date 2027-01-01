@@ -42,16 +42,21 @@ try{
  db.exec=sql=>{exec(sql);if(sql==='BEGIN IMMEDIATE')start=performance.now();if(sql==='COMMIT')locks.push(performance.now()-start)};
  stats.initial=sample();
  for(let i=0;i<count;i++){
+  // A slow write must not make this turn's attachment look older than the task.
+  const started=new Date().toISOString();
   const data=Buffer.alloc(size,i+1);expected.push(sha(data));writeFileSync(input,data);
-  const timestamp=new Date().toISOString();
-  for(const type of ['task_started','task_complete'])appendFileSync(log,JSON.stringify({type:'event_msg',timestamp,payload:{type,turn_id:String(i),turn_attribution:{turn_trigger:'composer'},last_agent_message:'[example](outputs/example.zip)'}})+'\n');
+  const completed=new Date().toISOString();
+  for(const [type,timestamp] of [['task_started',started],['task_complete',completed]])
+   appendFileSync(log,JSON.stringify({type:'event_msg',timestamp,payload:{type,turn_id:String(i),turn_attribution:{turn_trigger:'composer'},last_agent_message:'[example](outputs/example.zip)'}})+'\n');
   t.size=bytes(log);
   const watch=one('select * from task_watch where enabled=1'),now=performance.now();
   const ix=locks.length;ingest(db,watch,t);latencies.push(performance.now()-now);locks.push(locks.splice(ix).reduce((n,x)=>n+x,0));
   pump(db,ch,grants);sample();
  }
  stats.quiet=sample();
- assert.equal(one("select count(*) n from task_parts where status='quiet'").n,2*count);
+ const unexpected=db.prepare("select r.turn,p.n,p.status from task_parts p join task_runs r on r.id=p.run where p.status<>'quiet'").all();
+ assert.equal(one("select count(*) n from task_parts where status='quiet'").n,2*count,
+  'Expected one quiet summary and attachment per turn. Non-quiet parts: '+JSON.stringify(unexpected));
  stats.taskBytes=one('select sum(length(bytes)) n from task_parts').n;
  writeFileSync(input,'overwritten');
  db.close();ch.close();db=ch=null;
@@ -63,22 +68,31 @@ try{
  }
  ch=openChannel(file);db=new DatabaseSync(file);
  quiet(false);
- const received=[],attempts=[];
+ const received=[],attempts=[],byDelivery=new Map();
  const requests=new Map(db.prepare('select request,n,run from task_parts where n=1 order by rowid').all().map((r,i)=>[r.request,expected[i]]));
- const drain=async reject=>{pump(db,ch,grants);sample();await ch.drain(a,{send:async x=>{
+ const drain=async reject=>{pump(db,ch,grants);sample();
+  const observed=[];
+  await ch.drain(a,{send:async x=>{
   if(x.attachment){
    const digest=sha(x.attachment.data);attempts.push(digest);
+   observed.push([x.id,digest]);
    if(reject){x.onRejected('upload');return 'failed'}
    received.push(digest);
   }
   return 'accepted';
- }},grants);sample();pump(db,ch,grants);sample()};
+ }},grants);
+ // drain handles transport exceptions, so assert outside the mock send callback.
+ for(const [id,digest] of observed)assert.equal(digest,byDelivery.get(id),'attachment mismatch for delivery '+id);
+ sample();pump(db,ch,grants);sample()};
  const now=performance.now();
  await drain(false);
  stats.queued=sample();stats.deliveryBytes=one('select sum(length(data)) n from delivery_files').n;
- const digests=db.prepare("select d.request_id,h.digest from deliveries d join delivery_history h on d.delivery_id=h.id where d.state='queued'").all();
+ const digests=db.prepare("select d.delivery_id,d.request_id,h.digest from deliveries d join delivery_history h on d.delivery_id=h.id where d.state='queued'").all();
  assert.equal(digests.length,count);
- for(const d of digests)assert.equal(d.digest,requests.get(d.request_id));
+ for(const d of digests){
+  assert.equal(d.digest,requests.get(d.request_id));
+  byDelivery.set(d.delivery_id,requests.get(d.request_id));
+ }
  await drain(true);
  stats.failed=sample();stats.retryCount=one("select count(*) n from task_parts where tries>0").n;
  assert.ok(stats.retryCount>0);

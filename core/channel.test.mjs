@@ -1,7 +1,7 @@
 import {linkSettings} from './links.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -829,6 +829,67 @@ test('通道收到微信上线确认后无需等第一条消息即可报告在�
   }finally{worker.kill();await stopped;await rm(directory,{recursive:true,force:true});}
 });
 
+// The authorization and original digest come from the sender, never from the observed request.
+function verifyAttachment(expected, observed) {
+  assert.equal(observed.id, expected.id);
+  const contentMatches = observed.digest === expected.digest;
+  const targetMatches = observed.peer === expected.peer;
+  return {
+    contentMatches, targetMatches,
+    phoneVerified: observed.state === 'delivered' || observed.state === 'read',
+    verified: contentMatches && targetMatches && observed.state === 'accepted',
+  };
+}
+
+for (const [id, changeBytes, redirect] of [
+  ['WXBR-ATT-01', true, false],
+  ['WXBR-ATT-02', false, true],
+  ['WXBR-ATT-03', false, false],
+]) {
+  test(id + ' HTTP 200 和平台受理不证明附件、目标或手机实收', async () => {
+    const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+    const original = Buffer.from('report-A');
+    const expected = { id, peer: 'person-a', digest: sha(original) };
+    let upload, finalMessage, httpStatus;
+    const objects = new Map();
+    const wire = createILinkTransport({ baseUrl: 'https://ilinkai.weixin.qq.com', userId: expected.peer, token: 'local' },
+      async (url, request) => {
+        if (url.pathname.endsWith('getuploadurl')) {
+          upload = JSON.parse(request.body);
+          return Response.json({ upload_param: 'upload-' + id });
+        }
+        if (url.pathname.endsWith('/upload')) {
+          const decipher = createDecipheriv('aes-128-ecb', Buffer.from(upload.aeskey, 'hex'), null);
+          const bytes = Buffer.concat([decipher.update(request.body), decipher.final()]);
+          const ref = 'sent-' + id;
+          objects.set(ref, sha(bytes));
+          return new Response('', { headers: { 'x-encrypted-param': ref } });
+        }
+        assert.ok(url.pathname.endsWith('sendmessage'));
+        // Simulate misrouting only on the final hop. The upload still targets A.
+        const { msg } = JSON.parse(request.body);
+        finalMessage = redirect ? { ...msg, to_user_id: 'person-b' } : msg;
+        const response = Response.json({ ret: 0 });
+        httpStatus = response.status;
+        return response;
+      });
+    const state = await wire.send({
+      id, peer: expected.peer, token: 'private-context',
+      attachment: { type: 'file', name: 'report.txt', data: changeBytes ? Buffer.from('report-B') : original },
+    });
+    assert.equal(upload.to_user_id, expected.peer);
+    assert.equal(finalMessage.context_token, 'private-context');
+    assert.equal(httpStatus, 200);
+    assert.equal(state, 'accepted');
+    const ref = finalMessage.item_list[0].file_item.media.encrypt_query_param;
+    assert.ok(objects.has(ref));
+    const observed = { id: finalMessage.client_id, peer: finalMessage.to_user_id, digest: objects.get(ref), state, httpStatus };
+    assert.deepEqual(verifyAttachment(expected, observed), {
+      phoneVerified: false, contentMatches: !changeBytes, targetMatches: !redirect, verified: !changeBytes && !redirect,
+    });
+  });
+}
+
 test('图片和文件通过实际 MCP 下载及入队，重启后按首次快照投递', { timeout: 15000 }, async t => {
   const { fetchMedia } = await load('core/media.mjs');
   const directory = await mkdtemp(join(tmpdir(), 'wx-media-'));
@@ -869,6 +930,7 @@ test('图片和文件通过实际 MCP 下载及入队，重启后按首次快照
       }
       const { msg } = JSON.parse(request.body);
       assert.equal(msg.context_token, 'private-context');
+      assert.equal(msg.to_user_id, 'person-a');
       transportCalls.push(msg);
       return Response.json({ ret: 0 });
     });
@@ -943,8 +1005,13 @@ test('图片和文件通过实际 MCP 下载及入队，重启后按首次快照
   assert.deepEqual(transportCalls.map(msg => msg.client_id), receipts.map(item => item.delivery_id));
   assert.equal(transportCalls[0].item_list[0].image_item.media.encrypt_query_param, 'sent-1');
   assert.equal(transportCalls[1].item_list[0].file_item.file_name, '说明.txt');
-  for (const receipt of receipts) assert.equal(channel.invoke(grant, 'weixin_delivery_status',
-    { account_id: 'training', delivery_id: receipt.delivery_id }).state, 'accepted');
+  for (const receipt of receipts) {
+    const status = channel.invoke(grant, 'weixin_delivery_status',
+      { account_id: 'training', delivery_id: receipt.delivery_id });
+    assert.equal(status.state, 'accepted');
+    for (const field of ['delivered', 'read', 'device_receipt', 'delivered_at', 'read_at'])
+      assert.ok(!status[field], 'no device evidence for ' + field);
+  }
 });
 
 test('同一宿主多聊天窗口按聊天分线路，互不撞锁，微信侧可查看并切换线路且不串话', { timeout: 15000 }, async t => {
